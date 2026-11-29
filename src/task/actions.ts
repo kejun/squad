@@ -1,9 +1,9 @@
-import { applySupervision } from './resilience.js';
+import { applySupervision, initialResilience, openHumanGate } from './resilience.js';
 import type { Phase } from '../types.js';
 import { failHostRetryBoundary, retireHostRetryBatch, startHostRetryBatch, synchronizeHostRetryBatch } from '../host-retry.js';
 import { type TaskContext, type TaskEvent } from '../types.js';
 import { reduce } from './reducer.js';
-import { discussionActive, fresh, reject } from './facts.js';
+import { discussionActive, fresh, ok, reject, unavailableQueuedMember } from './facts.js';
 import { permissionProblem } from './policy.js';
 import { discussionFailed } from './discussion.js';
 import { cancelWork, coordinate, message, release } from './operations.js';
@@ -48,6 +48,19 @@ export const taskActions = {
       const c = structuredClone(context);
       startInitialWork(c, c.queuedStartup!, event.at);
       c.reply = { ok: true, code: 'OK', detail: 'started' };
+      return c;
+    },
+    blockQueued: ({ context, event }) => {
+      const c = structuredClone(context);
+      const member = unavailableQueuedMember(c, event)!;
+      c.queuedStartup = undefined;
+      c.lastActivityAt = event.at;
+      c.resilience = initialResilience(c, event.at);
+      c.reason = `委托所需成员 ${member} 在当前配置中不可用。请跳过剩余工作或停止委托。`;
+      openHumanGate(c, event, { kind: 'recovery', cause: 'incompatibleExecution', code: 'QUEUED_MEMBER_UNAVAILABLE',
+        decisions: ['skip', 'stop'], question: c.reason });
+      message(c, event, 'facilitator', c.reason, 'notice');
+      ok(c, 'waiting for member availability decision');
       return c;
     },
     failCheckClaim: ({ context, event }) => {

@@ -30,6 +30,11 @@ export const hasOrdinary = (c: TaskContext) => c.usage.ordinary < c.config.limit
 
 export const isBot = (c: TaskContext, id: string) => c.config.bots.some(b => b.id === id);
 
+export function unavailableQueuedMember(c: TaskContext, event: TaskEvent): string | undefined {
+  if (!c.queuedStartup || event.type !== 'START_QUEUED' || !Array.isArray(event.availableMembers)) return undefined;
+  return [c.owner, ...(c.queuedStartup.reviewTargets ?? [])].find(member => !event.availableMembers.includes(member));
+}
+
 export const capabilities = (c: TaskContext, target = c.owner) => ({ localTools: localEnabled(c.config, target), findSkills: c.config.skillSearch?.enabled !== false,
   webSearch: c.config.webTools?.enabled !== false, webFetch: c.config.webTools?.enabled !== false });
 

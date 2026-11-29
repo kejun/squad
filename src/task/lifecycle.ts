@@ -93,7 +93,10 @@ export const taskLifecycle = {
     queued: {
       always: { guard: 'taskIsAdmitted', target: 'running' },
       on: {
-        START_QUEUED: { guard: 'taskIsQueued', target: 'running', actions: 'startQueued' },
+        START_QUEUED: [
+          { guard: 'queuedMemberUnavailable', target: 'waitingHuman', actions: 'blockQueued' },
+          { guard: 'taskIsQueued', target: 'running', actions: 'startQueued' },
+        ],
         STOP: { guard: 'valid', target: 'stopping', actions: 'apply' },
         EXECUTION_RECONCILE: {},
         '*': { actions: 'reject' },
@@ -169,6 +172,7 @@ export const taskLifecycle = {
       },
     },
     waitingHuman: { on: { SUPERVISE: supervision('waitingHuman'), CONTINUE: { guard: 'valid', target: 'running', actions: 'apply' },
+      RECORD_RESULT: { guard: 'recordReviewDuringModelGate', actions: 'apply' },
       CONSUME: resumeAfterApproval, LOCAL_REQUEST: resumeAfterApproval } },
     checking: {
       on: {

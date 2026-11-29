@@ -214,7 +214,7 @@ export interface TaskContext extends Fence {
   stopped: boolean; nextSeq: number; lastActivityAt: number; lastProgressAt: number;
   nextCheckAt: number; repeat: { fingerprint: string; count: number };
   deferredCoordination: boolean; reply: Reply;
-  queuedStartup?: { reviewTargets?: string[]; reviewParallel?: true; analyzeRequest?: boolean };
+  queuedStartup?: { reviewTargets?: string[]; reviewParallel?: true; analyzeRequest?: boolean } | undefined;
   history?: ConversationHistory;
   sourceArtifact?: ArtifactSource;
   review?: ReviewRound;
@@ -237,7 +237,7 @@ export type Decision =
 export type TaskEvent = Envelope & (
   | AcquisitionEvent
   | ResilienceEvent
-  | { type: 'START_QUEUED' }
+  | { type: 'START_QUEUED'; availableMembers: string[] }
   | { type: 'REVOKE_HOST_SESSION'; grantId: string }
   | { type: 'HOST_RETRY_EXPIRE' }
   | { type: 'HOST_RETRY_RECONCILE' }

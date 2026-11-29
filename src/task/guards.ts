@@ -1,9 +1,9 @@
-import { executionNotStartedEnds, progressCoordinationAllowed, safeFailureRetry, taskHumanGate, taskHumanGates, otherTaskHumanGate, directTaskGate, requiredHumanFailure, authorizationFailure, windowExpired, workInCleanup } from './resilience.js';
+import { executionNotStartedEnds, progressCoordinationAllowed, safeFailureRetry, taskHumanGate, taskHumanGates, otherTaskHumanGate, directTaskGate, modelServiceReviewer, requiredHumanFailure, authorizationFailure, windowExpired, workInCleanup } from './resilience.js';
 import { mapQueueNeedsProgress } from './map-queue.js';
 import { canStartHostRetry, findHostRetry, hostRetryBatchNeedsSync, hostRetryBatchRetirable, hostRetryBoundary, pendingHostRetry } from '../host-retry.js';
 import { type TaskContext, type TaskEvent } from '../types.js';
 import { localResumeKind, permissionProblem, valid } from './policy.js';
-import { activeHelp, allInflight, d, discussionActive, fresh, hasOrdinary, incompatibleExecution, inflight, isBot, parallelReviewWork, pendingInput, recoveryIssue, remainingInflight, unresolvedInput } from './facts.js';
+import { activeHelp, allInflight, d, discussionActive, fresh, hasOrdinary, incompatibleExecution, inflight, isBot, parallelReviewWork, pendingInput, recoveryIssue, remainingInflight, unavailableQueuedMember, unresolvedInput } from './facts.js';
 import { localPhysicalPending } from '../local-operation.js';
 import { ownerWebRecoveryExhausted } from './tool-recovery.js';
 import { helpResultContinuesReview, nextReviewer, reviewCanDispatch, savedHelpResult } from './assistance.js';
@@ -18,7 +18,8 @@ const settlingCheck = ({ context, event }: TaskGuardArgs) => event.type === 'SET
 
 export const taskGuards = {
     taskIsAdmitted: ({ context }) => !context.queuedStartup,
-    taskIsQueued: ({ context }) => !!context.queuedStartup,
+    taskIsQueued: ({ context, event }) => !!context.queuedStartup && event.type === 'START_QUEUED' && Array.isArray(event.availableMembers),
+    queuedMemberUnavailable: ({ context, event }) => unavailableQueuedMember(context, event) !== undefined,
     safeFailureRetry: args => valid(args) && safeFailureRetry(args.context, args.event),
     activeWindowExpired: args => valid(args) && !args.context.stopped && args.context.outcome === null && windowExpired(args.context, args.event.at),
     windowFailed: args => args.event.type === 'WORK_FAILED' && valid(args) && !args.context.stopped && args.context.outcome === null && windowExpired(args.context, args.event.at),
@@ -28,7 +29,7 @@ export const taskGuards = {
       const gate = args.context.resilience?.gates.find(gate => gate.id === (args.event as Extract<TaskEvent, { type: 'HUMAN_GATE_DECISION' }>).gateId);
       return gate?.scope === 'task' && (args.event.decision === 'reply'
         || args.event.decision === 'skip' && gate.cause !== 'windowExpired' && gate.cause !== 'incompatibleExecution'
-          && (gate.cause !== 'modelServiceError' || !!args.context.discussion?.mapReduce?.queue?.some(p => p.workId === gate.workId)));
+          && (gate.cause !== 'modelServiceError' || !!modelServiceReviewer(args.context, gate) || !!args.context.discussion?.mapReduce?.queue?.some(p => p.workId === gate.workId)));
     },
     notStartedEnds: args => args.event.type === 'EXECUTION_NOT_STARTED' && valid(args) && executionNotStartedEnds(args.context, args.event),
     hasTaskHumanGate: ({ context }) => !!taskHumanGate(context),
@@ -49,12 +50,14 @@ export const taskGuards = {
       if (gate.cause === 'incompatibleExecution') return true;
       if (otherTaskHumanGate(context, gate.id)) return false;
       return gate.cause === 'windowExpired' && windowExpired(context, event.at)
-        || gate.cause === 'modelServiceError' && !context.discussion?.mapReduce?.queue?.some(p => p.workId === gate.workId);
+        || gate.cause === 'modelServiceError' && !modelServiceReviewer(context, gate) && !context.discussion?.mapReduce?.queue?.some(p => p.workId === gate.workId);
     },
     gateDecisionHelp: ({ context, event }) => {
       if (event.type !== 'HUMAN_GATE_DECISION' || event.decision !== 'skip' || !valid({ context, event })) return false;
       const gate = context.resilience?.gates.find(item => item.id === event.gateId);
       if (gate?.kind === 'clarification') return !!activeHelp(context);
+      const reviewer = modelServiceReviewer(context, gate);
+      if (reviewer) return !otherTaskHumanGate(context, event.gateId) && helpResultContinuesReview(context, reviewer.id);
       const work = gate?.approvalId && context.intents.find(item => item.id === gate.workId);
       return !!work && parallelReviewWork(context, work) && helpResultContinuesReview(context, String(work.payload.requestId));
     },
@@ -102,6 +105,13 @@ export const taskGuards = {
     resultAtBoundary: args => valid(args) && !args.context.stopped && args.context.outcome === null && inflight(args.context).length === 0,
     reviewResultAtBoundary: args => valid(args) && !args.context.stopped && args.context.outcome === null && inflight(args.context).length === 0
       && args.event.type === 'HELP_RESULT' && helpResultContinuesReview(args.context, args.event.requestId),
+    recordReviewDuringModelGate: ({ context, event }) => {
+      if (event.type !== 'RECORD_RESULT' || !valid({ context, event })) return false;
+      const work = context.intents.find(item => item.id === event.workId && item.payload.requestId === event.requestId);
+      const reviewId = context.assists.find(help => help.id === event.requestId)?.reviewId;
+      return work?.kind === 'assistance' && !work.discussionId && !!reviewId
+        && taskHumanGates(context).some(gate => gate.workId !== work.id && modelServiceReviewer(context, gate)?.reviewId === reviewId);
+    },
     stoppedSettled: ({ context }) => context.stopped && allInflight(context).length === 0 && !context.intents.some(i => i.status === 'uncertain'),
     canCoordinate: args => valid(args) && !discussionActive(args.context) && remainingInflight(args.context, args.event).length === 0,
     isCurrent: ({ context, event }) => fresh(context, event) && !context.stopped && (!event.workId || context.intents.some(i => i.id === event.workId && i.status === 'inflight' && (event.attempt === undefined || event.attempt === i.attempt))),

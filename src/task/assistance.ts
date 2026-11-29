@@ -3,6 +3,7 @@ import { activeHelp, capabilities, fence, hasOrdinary, inflight, isBot } from '.
 import { cancelWork, conversationInput, intent, message, owner, release, saveReports } from './operations.js';
 import { modelSignature } from '../model-config.js';
 import { hostRetryReservation } from '../host-retry.js';
+import { taskHumanGate } from './resilience.js';
 
 export function helpProblem(c: TaskContext, caller: string, target: string, question: string, expected: string, requiredTools: string[] = []): string | null {
   if (caller !== c.owner) return 'NESTED_ASSISTANCE';
@@ -81,6 +82,17 @@ export function requestReview(c: TaskContext, id: string, request: string, targe
   const members = [...new Set(targets)];
   c.review = { id: `review:${id}`, request, targets: members, completed: [], status: 'pending', ...fence(c),
     ...(parallel && members.length > 1 ? { parallel: true } : {}) };
+  cancelUnclaimedReplacedReview(c);
+}
+
+export function cancelUnclaimedReplacedReview(c: TaskContext) {
+  if (c.review?.status !== 'pending' || !c.inputs.some(note => !note.applied)) return;
+  for (const work of c.intents.filter(work => work.kind === 'assistance' && !work.discussionId && work.status === 'pending' && work.attempt === 0)) {
+    const help = c.assists.find(help => help.id === work.payload.requestId);
+    if (help?.status !== 'pending' || !help.reviewId || help.reviewId === c.review.id) continue;
+    work.status = 'cancelled';
+    help.status = 'cancelled';
+  }
 }
 
 function parallelReviewCapacity(c: TaskContext) {
@@ -105,7 +117,7 @@ function reviewHasPeers(c: TaskContext, completing: Assistance) {
     && (help.status === 'answered' || (updating ? started.some(work => work.payload.requestId === help.id) : ['pending', 'running'].includes(help.status))));
 }
 
-function reviewWasReplaced(c: TaskContext, help: Assistance) {
+export function reviewWasReplaced(c: TaskContext, help: Assistance) {
   return !!help.reviewId && c.review?.status === 'pending' && c.review.id !== help.reviewId && c.inputs.some(note => !note.applied);
 }
 
@@ -134,7 +146,7 @@ export function advanceReview(c: TaskContext, e: TaskEvent, completed?: Assistan
     if (!review.completed.includes(completed.target)) review.completed.push(completed.target);
     refreshReviewFailures(c);
     if (review.parallel) {
-      if (reviewHasPeers(c, completed)) return;
+      if (taskHumanGate(c) || reviewHasPeers(c, completed)) return;
       if (c.inputs.some(note => !note.applied)) {
         for (const note of c.inputs) note.applied = true;
         resetReviewAtBoundary(c, e);

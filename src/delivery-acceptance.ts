@@ -193,6 +193,25 @@ function matchesRequestedFile(requirement: RequestedFile, name: string): boolean
   }
 }
 
+function currentFileInputs(c: TaskContext): string[] {
+  const analyses = c.inputAnalyses ?? [];
+  const firstInput = new Map<number, InputAnalysis>();
+  for (const input of analyses) if (!firstInput.has(input.goalVersion)) firstInput.set(input.goalVersion, input);
+  const decisions = new Set(c.trace.filter(entry => entry.event === 'HUMAN_DECISION').map(entry => entry.detail));
+  // A version begun by a human decision continues the same goal. A goal replacement starts a new set of requirements.
+  let version = c.goalVersion;
+  while (version > 1) {
+    const input = firstInput.get(version);
+    if (!input || !decisions.has(input.id)) break;
+    version--;
+  }
+  const initial = firstInput.get(version);
+  const inputs = analyses.filter(input => input.goalVersion >= version && input.goalVersion <= c.goalVersion
+    && input.status === 'resolved' && input.action !== 'review').map(input => input.rawText);
+  if (!initial || initial.status === 'cancelled' && initial.action !== 'review') inputs.unshift(c.goal.text);
+  return inputs;
+}
+
 export function deliveryPreflight(c: TaskContext, e: Delivery) {
   const revision = deliveryRevision(c, e);
   const drafts = e.artifacts?.length ? e.artifacts : !c.sourceArtifact && isLongResult(e.text) ? [{ name: 'result.md', content: e.text }] : [];
@@ -200,9 +219,7 @@ export function deliveryPreflight(c: TaskContext, e: Delivery) {
   const gaps: DeliveryGap[] = [];
   const available = c.artifacts.filter(artifact => listed.has(artifact.id) && artifact.goalVersion === c.goalVersion
     && artifact.id !== c.sourceArtifact?.artifactId && !!artifact.content.trim());
-  const inputs = c.inputAnalyses?.filter(input => input.goalVersion === c.goalVersion && input.status === 'resolved' && input.action !== 'review')
-    .map(input => input.rawText) ?? [c.goal.text];
-  const required = inputs.flatMap(requestedFiles);
+  const required = requestedFiles(currentFileInputs(c));
   const deliverableFiles = [...available, ...drafts.filter(draft => !!draft.content.trim())];
   const missing = new Set(required.filter(requirement => !deliverableFiles.some(file => matchesRequestedFile(requirement, file.name)))
     .map(fileRequirementLabel));

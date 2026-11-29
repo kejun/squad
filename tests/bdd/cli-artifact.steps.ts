@@ -131,7 +131,7 @@ Given('用户直接提出{string}且主笔已准备好结论', async function (t
 When('主笔交付结论及{string}', async function (this: SpecWorld, name: string) {
   const request = fileRequests.get(this)!;
   const automatic = name === '自动保存的长结果';
-  request.files = automatic ? ['result.md'] : name === '无' ? [] : [name];
+  request.files = automatic ? ['result.md'] : name === '无' ? [] : name.split('、');
   if (automatic) request.text = fileConclusion.repeat(100);
   request.fixture.replies.push({ type: 'answer', text: request.text, ...(automatic ? {} : {
     artifacts: request.files.map(file => ({ name: file, content: file.endsWith('.html') ? page : '# 可用文件' })),
@@ -144,6 +144,36 @@ Then('群聊应以对应状态保留原结果和有效文件并{string}', functi
   assert.equal(fixture.view().phase, 'ended');
   assertFileConclusion(fixture.context(), files, notice.startsWith('说明缺少') ? notice.slice('说明缺少'.length) : undefined, text);
   assert.deepEqual(fixture.requests.map(request => request.kind), ['interpretation', 'owner']);
+});
+
+When('用户在交付前{string}', async function (this: SpecWorld, update: string) {
+  const { fixture } = fileRequests.get(this)!;
+  const submit = async (text: string, intent: 'decision' | 'supplement' = 'supplement', replace = false) => {
+    assert(fixture.engine.submit(fixture.room, { id: `files:${++fixture.seq}`, replyToTaskId: fixture.task, intent, text,
+      ...(replace ? { goal: { text, constraints: [], criteria: [], requiredArtifacts: 0 } } : {}) }).ok);
+    if (fixture.view().phase === 'interpreting') {
+      const input = fixture.context().inputAnalyses!.at(-1)!;
+      fixture.replies.push({ type: 'interpretation', spec: parsedIntent(input.action, { objective: text, expectedOutputs: [] }) });
+      assert(await fixture.run());
+    }
+  };
+  if (update === '先指定文件名再澄清受众') await submit('请另存为 定稿.html。');
+  if (update.includes('澄清')) {
+    fixture.replies.push({ type: 'askUser', question: '结论是给谁看的？' });
+    assert(await fixture.run());
+    assert.equal(fixture.view().phase, 'waitingHuman');
+    await submit('给项目组。', 'decision');
+  }
+  if (update === '澄清后明确改为只发正文' || update === '取消附件后要求另存为定稿.html') await submit('改为只发正文，不用附件。');
+  if (update === '再说请不要附上附件') await submit('请不要附上附件。');
+  if (update === '取消附件后要求另存为定稿.html') await submit('请另存为 定稿.html。');
+  if (update === '以无需文件的新目标替换旧目标') await submit('改为解释执行计划。', 'supplement', true);
+});
+
+Then('群聊应按最新要求保留正文并{string}', function (this: SpecWorld, notice: string) {
+  const { fixture, text } = fileRequests.get(this)!;
+  assert.equal(fixture.view().phase, 'ended');
+  assertFileConclusion(fixture.context(), [], notice.startsWith('说明缺少') ? notice.slice('说明缺少'.length) : undefined, text);
 });
 
 Given('首次主笔的获准命令已保存本轮网页', function (this: SpecWorld) {

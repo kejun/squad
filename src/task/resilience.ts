@@ -8,7 +8,7 @@ import { currentDeliveryCheck, deliveryInterruptionPending } from './delivery.js
 import { permissionProblem } from './policy.js';
 import { recordInput } from './input.js';
 import { activeHelp, discussionActive, inflight, parallelReviewWork } from './facts.js';
-import { advanceReview } from './assistance.js';
+import { advanceReview, reviewWasReplaced, settleReplacedReviewHelp } from './assistance.js';
 import { requestBudgetProblem } from './budget.js';
 import { artifactVerification, savedResourceAcquisitions } from '../resource-acquisition.js';
 import { unconfinedEffectsKey } from '../local-resource-policy.js';
@@ -126,6 +126,14 @@ export const taskHumanGates = (c: TaskContext) => c.resilience?.gates.filter(g =
   && g.epoch === c.epoch && g.goalVersion === c.goalVersion && !approvalGateSuperseded(c, g)) ?? [];
 export const taskHumanGate = (c: TaskContext) => taskHumanGates(c)[0];
 export const otherTaskHumanGate = (c: TaskContext, id: string) => taskHumanGates(c).find(g => g.id !== id);
+export function modelServiceReviewer(c: TaskContext, gate: HumanGate | undefined): Assistance | undefined {
+  if (gate?.cause !== 'modelServiceError') return undefined;
+  const work = c.intents.find(item => item.id === gate.workId);
+  if (work?.kind !== 'assistance' || work.discussionId) return undefined;
+  const reviewer = c.assists.find(help => help.id === work.payload.requestId && help.status === 'failed'
+    && help.epoch === c.epoch && help.goalVersion === c.goalVersion);
+  return reviewer && (parallelReviewWork(c, work) || reviewWasReplaced(c, reviewer)) ? reviewer : undefined;
+}
 export function windowExpired(c: TaskContext, at: number): boolean { return at >= processingWindow(c).hardDeadline; }
 /** A direct answer records intent; execution permissions remain checked by the original approval model. */
 export function directTaskGate(c: TaskContext, e: TaskEvent): HumanGate | undefined {
@@ -415,7 +423,18 @@ export function decideHumanGate(c: TaskContext, e: Extract<TaskEvent, { type: 'H
   if (gate.cause === 'modelServiceError' && e.decision === 'skip') {
     r.skips.push({ id: `${gate.id}:skip`, windowId: r.window.id, targetKind: 'work', targetId: gate.workId!,
       reason: `用户跳过模型失败：${gate.question}`, at: e.at, authorization: 'human', gateId: gate.id, epoch: c.epoch, goalVersion: c.goalVersion });
-    if (skipCurrentPartition(c, gate.workId!, gate.question)) {
+    const reviewer = modelServiceReviewer(c, gate);
+    if (reviewer) {
+      if (!taskHumanGate(c)) {
+        if (windowExpired(c, e.at)) requestNewWindow(c, e);
+        else {
+          c.reason = '';
+          r.nextSupervisionAt = Math.min(r.window.hardDeadline, e.at + resiliencePolicy(c).repairTimeoutMs);
+          if (settleReplacedReviewHelp(c, e, reviewer)) return;
+        }
+      }
+      if (!reviewWasReplaced(c, reviewer)) advanceReview(c, e, reviewer);
+    } else if (skipCurrentPartition(c, gate.workId!, gate.question)) {
       if (!taskHumanGate(c)) {
         if (windowExpired(c, e.at)) requestNewWindow(c, e);
         else { c.reason = ''; advanceMapQueue(c, e); }

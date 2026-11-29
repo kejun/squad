@@ -7,7 +7,7 @@ import { requestBudgetProblem } from './budget.js';
 import { allInflight, discussionActive, fresh, hasOrdinary, incompatibleExecution, isBot, workLaneAvailable } from './facts.js';
 import { validArtifactDrafts, validSummary } from '../presentation.js';
 import { validInputIntent } from '../input-intent.js';
-import { assistanceRetryProblem, helpProblem } from './assistance.js';
+import { assistanceRetryProblem, helpProblem, reviewWasReplaced } from './assistance.js';
 import { hostRetryProblem } from '../host-retry.js';
 import { legacyTerminalConfig, taskProtocolChanged } from './protocol.js';
 import { toolFailureProblem } from './tool-recovery.js';
@@ -91,6 +91,8 @@ export function permissionProblem(c: TaskContext, e: TaskEvent): string | null {
       if (!h || !['pending', 'running', 'answered'].includes(h.status)) return 'UNKNOWN_OR_SETTLED_HELP';
       if (e.type === 'RECORD_RESULT' && c.results.some(r => r.resultId === e.resultId)) return 'DUPLICATE_RESULT';
       if (h.epoch !== c.epoch || h.goalVersion !== c.goalVersion) return 'STALE_HELP';
+      if (e.type === 'HELP_RESULT' && taskHumanGate(c)
+        && (c.review?.parallel && h.reviewId === c.review.id || reviewWasReplaced(c, h))) return 'HUMAN_GATE_REQUIRED';
       return null;
     }
     case 'COORDINATE': {
