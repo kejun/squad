@@ -6,7 +6,7 @@
     "package.json": "3083d7df97ecdc601e3845f099010b2a1d8b835a4b83bfe4f08e1619b7d02e88",
     "src/acquisition-readers.ts": "57bd457c918ef30aeccf579564eaa8d7f9b03562a9a614877c1ce4399019c985",
     "src/agent-behavior.ts": "beb9035c1894c6953e3bd811d4600da865bc7f9831c6c6ffd22efdb617b537d7",
-    "src/artifact-request.ts": "724c6be8b50fb31c3f2c05f69cdc08de21d78b8116652ace8209d20bbdd6240b",
+    "src/artifact-request.ts": "1639e0e36d9512d4aeea03a645a56272132a3c2ea3fd4b04cd33921d59dcbe4a",
     "src/assistance-retry.ts": "6ce57d14e5b40ec99d56f248216e8d33138dd96ee32a2eb47cde9991e74d05d2",
     "src/automatic-cli-catalog.ts": "51912aee4691520072a111e9b8850bf91e9c988be88bb758394c7a74e087ec75",
     "src/budget-defaults.ts": "7b3ddd66ca771f70769e50ab2dc356cb5927019b8e744cdb37550af99f8bdc32",

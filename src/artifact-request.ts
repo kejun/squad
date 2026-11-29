@@ -38,15 +38,16 @@ export type RequestedFile = { kind: 'attachment' }
   | { kind: 'name'; name: string }
   | { kind: 'format'; format: 'html' | 'markdown' };
 
-const outputCommand = /输出(?:为|到)?|另存为|保存为|发布为|导出为|写入|命名为|附上(?:文件)?|\b(?:export|save|write)\s+(?:as|to)\b|\battach(?: the file)?\b/gi;
+const outputCommand = /输出(?:为|到)?|另存为|保存为|发布为|导出为|写入|命名为|附上(?:文件)?|附带(?!在)(?:文件)?|\b(?:export|save|write)\s+(?:as|to)\b|\battach(?: the file)?\b/gi;
 const clauseBoundary = /[\n，,。；！？;!?]|\.(?=\s|$)|$/g;
+const deliveryQuote = `${quotedFilename.source}|${/‘([^’\n]+)’/.source}`;
 const outputName = new RegExp(/^\s*[:：]?\s*/.source
-  + `(?:${quotedFilename.source}|([^\\s，,。；;！？!?]+))`);
+  + `(?:${deliveryQuote}|([^\\s，,。；;！？!?]+))`);
 const attachmentRequest = /附上|附带|附在|另附|作为附件|以附件|\battach\b|\bas an attachment\b/i;
 const fileOutput = /(?:交付|输出|提供|生成|发送|给我|导出|转成|转换[成为]|\b(?:deliver|return|provide|generate|send|export)\b)[^。；;]{0,32}(?:文件(?!的|内容|概要|说明)|附件|\b(?:file|attachment)s?\b)/i;
 const conversionFormat = /(?:转成|转为|转换[成为]|\bconvert\b[^,，]{0,24}\bto\b)\s*(网页|html?|markdown)/i;
 const filename = /\.[a-z][a-z0-9]{0,9}$/i;
-const onlyBody = /^(?:(?:请|改为|改成)\s*)*(?:(?:只|仅)(?:发(?:送)?|提供|交付)正文|(?:不用|不需要|无需|不必|不要|取消)(?:再)?(?:提供|生成|发送|交付)?(?:实际|任何)?附件(?:了)?|(?:body|text) only|(?:no|without) attachments?)$/i;
+const onlyBody = /^(?:(?:请|改为|改成)\s*)*(?:(?:只|仅)(?:发(?:送)?|提供|交付)正文|(?:不用|不需要|无需|不必|不要|取消)(?:再)?(?:提供|生成|发送|交付|附上)?(?:实际|任何)?附件(?:了)?|(?:body|text) only|(?:no|without) attachments?)$/i;
 const noFile = /(?:不要|不用|无需|不需要|不必|禁止|\b(?:do not|don't|no need to|without)\b).{0,24}(?:附件|文件|附上|附带|输出|另存|保存|写入|\b(?:file|attachment|attach|save|export|write)\b)/i;
 
 function attachmentRequirement(text: string, converted?: 'html' | 'markdown'): RequestedFile | undefined {
@@ -59,7 +60,7 @@ function attachmentRequirement(text: string, converted?: 'html' | 'markdown'): R
 /** Apply direct user file instructions in input order, retaining only requirements after the last explicit waiver. */
 export function requestedFiles(inputs: readonly string[]): RequestedFile[] {
   const requirements: RequestedFile[] = [];
-  const quotes = new RegExp(quotedFilename.source, 'g');
+  const quotes = new RegExp(deliveryQuote, 'g');
   for (const text of inputs) {
     const original = directArtifactText(text);
     // Keep offsets for quoted filenames following a command outside the quote.

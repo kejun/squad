@@ -36,3 +36,9 @@
 - 原有 38 个 TLC 配置均完成状态探索及适用的时序检查。`ReviewQueue` 和两种 `InputBoundary` 配置的 455 条边分别在内存与 SQLite 上重放通过。九份覆盖清单的 918 项源码指纹已与当前工作区核对。
 - `.agents/skills/verify-squad-delivery/scripts/check.py` 在修复后的源码上通过完整交付验证。独立读回 `--verify-evidence` 核对了 329 件证据，本地记录在 `/workspace/scratch/squad-first-fixes/formal-delivery-final`。
 - 当前宿主不能建立原生 sandbox 所需的 Linux 用户命名空间，原生工具启动和隔离验收受阻。相关功能改动通过受控服务、实际 XState、内存和 SQLite 验收。
+
+## PR #86 文件交付复核
+
+以 `3d7021d` 为基线。BT_A75 的「附带 HTML 文件」与中文单引号引文，以及 BT_A77 的「请不要附上附件」，分别复现漏查、误查和取消无效。修复仅扩大对应直接指令的识别范围；现有 XState 状态、事件、转移、授权及发布事务不变。九份形式化覆盖清单仅更新该解析器指纹，保留现有域、性质和负对照。这三条中文表达的行为由 Gherkin 验收，不属于既有 TLC 有限域。
+
+原解析器的 A75–A77 定向执行为 27 通过、3 失败；修复后交付文件契约整份执行 82 通过。真实 XState 的既有交付路径通过 `node --import tsx tests/cli-artifact-model-fixture.ts` 复验。
