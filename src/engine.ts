@@ -97,7 +97,8 @@ export class TeamEngine {
     const value = Object.values(tx.room.tasks).find(queuedTask);
     if (!value) return;
     const snapshot = decode(value);
-    const next = this.step(snapshot, { type: 'START_QUEUED', id: `start:${snapshot.context.taskId}`, at: this.clock() });
+    const next = this.step(snapshot, { type: 'START_QUEUED', id: `start:${snapshot.context.taskId}`, at: this.clock(),
+      availableMembers: this.config.bots.map(bot => bot.id) });
     storeTask(tx, next, true);
   }
 

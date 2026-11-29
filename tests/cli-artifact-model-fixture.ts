@@ -20,10 +20,11 @@ export function assertFileConclusion(context: TaskContext, files: readonly strin
   assert.deepEqual(names, files);
   const summary = [...context.messages].reverse().find(message => message.kind === 'notice' && message.text.startsWith('执行摘要'));
   assert(summary, 'the room must receive a delivery summary');
-  if (missing) {
-    assert(summary.text.includes('发现严重问题') && summary.text.includes(missing), summary.text);
-    assert(context.candidate?.deliveryFindings?.some(finding => finding.kind === 'missing_requirement' && finding.reason.includes(missing)));
-  } else assert(!summary.text.includes('发现严重问题'), summary.text);
+  const expected = missing?.trim().split('、').map(name => `缺少 ${name}`) ?? [];
+  const findings = context.candidate?.deliveryFindings?.filter(finding => finding.kind === 'missing_requirement') ?? [];
+  assert.deepEqual(findings.map(finding => finding.reason), expected);
+  assert.equal(summary.text.includes('发现严重问题'), expected.length > 0, summary.text);
+  for (const reason of expected) assert(summary.text.includes(reason), summary.text);
 }
 
 export function submitFileConclusion(model: LocalModel, artifacts?: ArtifactDraft[], backgroundArtifactIds?: string[]) {

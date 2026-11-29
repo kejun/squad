@@ -45,6 +45,7 @@ const eventFields: Record<string, Record<string, 'string' | 'number' | 'boolean'
   BOARD_WRITE: { author: 'string', entryId: 'string', text: 'string', kind: 'string', sources: 'array' },
   ARTIFACT: { artifact: 'object' }, CLAIM: { intentId: 'string' }, CONSUME: { intentId: 'string' },
   WORK_FAILED: { intentId: 'string', reason: 'string', transient: 'boolean' }, RECOVER: { config: 'object' },
+  START_QUEUED: { availableMembers: 'array' },
   EXHAUSTED: { reason: 'string' }, RECONCILE: { intentId: 'string', resolution: 'string', detail: 'string' },
   TOOL: { tool: 'string', replay: 'string', payload: 'object' },
   INTERPRETATION_RESULT: { inputId: 'string', spec: 'object' }, REGENERATE_MODEL_OUTPUT: { intentId: 'string', issue: 'string' },
@@ -225,6 +226,7 @@ export function debugEventTemplate(snapshot: TaskSnapshot, type: string): Record
     case 'FAILURE_SIGNAL': return { ...completion, operation: 'read', parameters: '{}', resource: 'fixture', error: '模拟故障', result: '' };
     case 'TICK': return { ...base, at: c.nextCheckAt };
     case 'RECOVER': return { ...base, config: c.config };
+    case 'START_QUEUED': return { ...base, availableMembers: c.config.bots.map(bot => bot.id) };
     case 'RETRY_ASSISTANCE': return { ...base, requestId: help?.id ?? '', text: '重试协助' };
     case 'RECONCILE': return { ...base, intentId: work?.id ?? '', resolution: 'notExecuted', detail: '已确认没有外部写入' };
     case 'INTERPRETATION_RESULT': return { ...completion, inputId: c.inputAnalyses?.find(i => i.status === 'pending' || i.status === 'inflight')?.id ?? '',

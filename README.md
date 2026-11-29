@@ -105,7 +105,7 @@ npm start
 
 群聊新任务在主笔交付时发布正文和文件，并依据已保存的结果生成[执行摘要](docs/state-diagrams.md#交付完成与执行摘要)。影响成果使用的严重问题随交付写入群聊消息（BT_F88–F94）。
 
-明确要求的附件、文件名或格式会在发布前对照本轮实际文件。同一目标的后继工作复用已结算的命令交付文件，保留背景选择、替换关系和目标版本隔离。缺少文件时群聊以部分交付状态提供已有成果，并在执行摘要中说明缺口（BT_A75–A76）。
+明确要求的附件、文件名或格式会在发布前逐项对照本轮实际文件。同一目标的澄清保留此前的直接要求，明确取消可撤销此前的文本要求；引文中的指令不参与核对。后继工作可复用已结算的命令交付文件。缺少文件时群聊以部分交付状态提供已有成果，并在执行摘要中说明缺口（BT_A75–A77）。
 
 独立分片的工具参数修正失败后，可用已取得的材料完成一次有界续办。见[模型请求的上下文与工具修正](docs/state-diagrams.md#模型请求的上下文与工具修正)（BT_M70–M72）。
 
@@ -204,7 +204,7 @@ KEJ-113/114 的持续推进与安全删除按[监督、凭证和删除模型](do
 stateDiagram-v2
     [*] --> queued
     queued --> running: always [可立即开始]
-    queued --> running: START_QUEUED [取得工作位] / 开始窗口与执行意图
+    queued --> running: START_QUEUED [取得工作位且成员可用] / 开始窗口与执行意图
     running --> interpreting: always [analysisReady] / beginInterpretation
     interpreting --> running: INTERPRETATION_RESULT [valid且无需澄清] / apply
     running --> waitingAssistance: HELP [valid] / apply
@@ -221,6 +221,8 @@ stateDiagram-v2
     running --> coordinating: BLOCKED [canCoordinate] / apply
     coordinating --> running: COORDINATE [decisionRun] / apply
     coordinating --> waitingHuman: COORDINATE [decisionAsk] / apply
+    queued --> waitingHuman: START_QUEUED [取得工作位且指定成员不可用] / 保存恢复门
+    waitingHuman --> waitingHuman: RECORD_RESULT [同轮评审等待模型故障决定] / 保存有效意见
     waitingHuman --> running: CONTINUE [valid] / apply
     queued --> stopping: STOP [valid] / 取消等待中的委托
     running --> stopping: STOP [valid] / apply
@@ -234,6 +236,7 @@ stateDiagram-v2
 | --- | --- |
 | STOP | 根级 `[valid] → stopping` 保存取消意图；`stopping`、`ended` 的局部 STOP 为空处理。只有无在途及未知操作才经 `stoppedSettled` 结束 |
 | USER_INPUT / HUMAN_DECISION | 先保存输入，安全边界才应用；根级 `always` 按 `analysisReady → inputsReady` 顺序处理；复杂输入优先解析 |
+| 评审要求替换 | 立即撤销旧轮未领取工作；已开始的工作先结算，安全边界按最新要求组织 |
 | CLAIM / WORK_FAILED | 优先检查当前状态的分支，未命中才回退根级讨论或取消分支；已提交意图才可执行，失败按重试、未知结果或等待用户分支处理 |
 | EXHAUSTED | `[valid] → ended`，保留真实结果与已用预算，不承诺额度外的汇总或重试 |
 | RECOVER | 配置、成员、权限、模型、版本和未决物理操作均须核对；安全恢复保留当前阶段，否则转 `waitingHuman`；`ended` 使用其局部恢复规则 |
@@ -248,7 +251,7 @@ stateDiagram-v2
 | 关心的问题 | 详细模型与验收范围 |
 | --- | --- |
 | 服务恢复、启动失败与幂等关闭 | [服务生命周期](docs/state-diagrams.md#显式服务生命周期bt_k08bt_k09)：独立宿主 XState，BT_K03–K09 |
-| 输入、协助、评审、后台讨论、交付 | [任务上下文](docs/state-diagrams.md#任务拥有的上下文生命周期)：BT_I、BT_H、BT_G01–G14、BT_T、BT_A01–A11 |
+| 输入、协助、评审、后台讨论、交付 | [任务上下文](docs/state-diagrams.md#任务拥有的上下文生命周期)：BT_I、BT_H、BT_G01–G14、BT_G23–G29、BT_T、BT_A01–A11 |
 | 当前交付、文档修订与历史报告 | [候选版本与当前交付](docs/state-diagrams.md#候选版本与当前交付)，BT_A22–BT_A26 |
 | 当前候选与下游直接补救 | [交付验收](docs/state-diagrams.md#候选预检与独立验收)，BT_F03–F04、BT_F07–F08、BT_F10–F11、BT_F14–F21 |
 | 完整材料、全部要求与单次下游交付 | [增量交付复核](docs/state-diagrams.md#增量交付复核bt_f65bt_f70)，BT_F65–BT_F70、BT_F83 |

@@ -41,7 +41,7 @@ export function startInitialWork(c: TaskContext, startup: NonNullable<TaskContex
   c.nextCheckAt = at + c.config.limits.progressIntervalMs;
   c.resilience = initialResilience(c, at);
   c.reason = '';
-  delete c.queuedStartup;
+  if (c.queuedStartup) c.queuedStartup = undefined;
   recordInput(c, id, text, reviewTargets?.length ? 'review' : 'request', planNewTask);
   if (reviewTargets?.length) requestReview(c, id, text, reviewTargets, reviewParallel);
   else owner(c, { type: 'BOUNDARY', id: 'initial', at });

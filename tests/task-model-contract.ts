@@ -138,7 +138,8 @@ function resilienceTransitions(base: MachineTransition[]): MachineTransition[] {
     added.push(projected);
     if (row.source === 'waitingHuman' && row.event === 'CONTINUE') {
       const approvalAdvance = localResumeRules.filter(([guard]) => guard !== 'localCheckExhausted');
-      added.push(...rules(row.source, 'CONSUME', approvalAdvance), ...rules(row.source, 'LOCAL_REQUEST', approvalAdvance));
+      added.push(...rules(row.source, 'RECORD_RESULT', [['recordReviewDuringModelGate', null]]),
+        ...rules(row.source, 'CONSUME', approvalAdvance), ...rules(row.source, 'LOCAL_REQUEST', approvalAdvance));
     }
     if (row.event === 'WORK_FAILED' && row.guards.includes('retryable')) added.push({ id: `${row.source}:WORK_FAILED:${row.order + 3}`,
       source: row.source, event: row.event, order: row.order + 3, target: null, guards: ['safeFailureRetry'], actions: ['apply'] });
@@ -559,7 +560,7 @@ export function verifyLegacyDiagnostics() {
     .flatMap(rule => rule.id === '*:REGENERATE_MODEL_OUTPUT:0' ? [rule, ...toolFailureRules] : [rule]);
   const extended = resilienceTransitions(transitions);
   const queuedRules = [
-    ...rules('queued', 'START_QUEUED', [['taskIsQueued', 'running', 'startQueued']]),
+    ...rules('queued', 'START_QUEUED', [['queuedMemberUnavailable', 'waitingHuman', 'blockQueued'], ['taskIsQueued', 'running', 'startQueued']]),
     ...rules('queued', 'STOP', [['valid', 'stopping']]),
     ...rules('queued', '*', [[null, null, 'reject']]),
     { id: 'queued:@always:0', order: 0, source: 'queued', event: '@always', target: 'running', guards: ['taskIsAdmitted'], actions: [] },

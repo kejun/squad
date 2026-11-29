@@ -11,7 +11,7 @@ import { canRetireDiscussionWork, capabilities, completeProblem, discussionActiv
 import { cancelWork, coordinate, continueOwner, finish, finishDeliveryCheck, finishIncompleteDelivery, intent, message, owner, publishDelivery, release, saveReports } from './operations.js';
 import { applyLocalEvent, cancelLocalOperations, cliArtifactIds, localEnabled, localPhysicalPending, localAwaitingApproval, localRecoveryBlocked, recoverLocalOperations, type LocalEvent } from '../local-operation.js';
 import { acceptDiscussion, discussionFailed, planDiscussion, startDiscussion } from './discussion.js';
-import { acceptHelpResult, advanceReview, helpTools, refreshReviewFailures, requestReview, resetReviewAtBoundary, savedHelpResult, settleReplacedReviewHelp, startHelp } from './assistance.js';
+import { acceptHelpResult, advanceReview, cancelUnclaimedReplacedReview, helpTools, refreshReviewFailures, requestReview, resetReviewAtBoundary, savedHelpResult, settleReplacedReviewHelp, startHelp } from './assistance.js';
 import { recordInput } from './input.js';
 import { checkDisposition, checkReferenceSources, currentDeliveryCheck, deliveryInterruptionPending, deliverySubmissionProblem, deliveryVersionProblem, hasDeliveryRetryPermit, isBoundedCheck, newDeliveryCycle, normalizeDeliveryArtifacts, recoveryCheckExhausted, retainLegacyPublication, saveCheckDiagnostic, settlingDeliveryCheck } from './delivery.js';
 import { canRetryDeliveryCheck, canRetryWork, reserveDeliveryRetry } from './budget.js';
@@ -581,6 +581,7 @@ export function reduce(original: TaskContext, e: TaskEvent): TaskContext {
     }
     case 'RECOVER': {
       c.hostSession = undefined;
+      cancelUnclaimedReplacedReview(c);
       for (const work of c.intents) recoverLocalOperations(work, e.id);
       syncLocalApprovalGate(c, e);
       for (const work of c.intents.filter(work => canRetireDiscussionWork(c, work))) release(c, work.id);
@@ -602,8 +603,13 @@ export function reduce(original: TaskContext, e: TaskEvent): TaskContext {
           if (work.replay === 'unsafe') work.status = 'uncertain';
           else release(c, work.id);
         }
-        cancelWork(c, e, true); cancelHostRetries(c, 'INCOMPATIBLE_EXECUTION'); c.reason = issue;
-        openHumanGate(c, e, { kind: 'recovery', cause: 'incompatibleExecution', decisions: ['skip', 'stop'], question: '当前宿主不支持原执行协议。请跳过剩余业务并交付缺口，或停止；需要继续请建立当前配置的新任务。' });
+        cancelWork(c, e, true); cancelHostRetries(c, 'INCOMPATIBLE_EXECUTION');
+        const gate = taskHumanGate(c);
+        if (gate?.code === 'QUEUED_MEMBER_UNAVAILABLE') c.reason = gate.question;
+        else {
+          c.reason = issue;
+          openHumanGate(c, e, { kind: 'recovery', cause: 'incompatibleExecution', decisions: ['skip', 'stop'], question: '当前宿主不支持原执行协议。请跳过剩余业务并交付缺口，或停止；需要继续请建立当前配置的新任务。' });
+        }
         reject(c, 'INCOMPATIBLE_EXECUTION'); break;
       }
       if (windowExpired(c, e.at)) requestNewWindow(c, e);

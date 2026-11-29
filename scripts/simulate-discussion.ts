@@ -164,7 +164,8 @@ export function runDiscussionSimulations(responseOrdersOnly = false): Simulation
       assert.equal(s.c.intents.length, 0);
       assert.equal(s.c.resilience, undefined);
       s.restore();
-      s.send({ type: 'START_QUEUED' });
+      s.send({ type: 'START_QUEUED', availableMembers: s.c.config.bots.map(bot => bot.id) });
+      assert.equal(s.c.queuedStartup, undefined);
       assert.equal(s.c.resilience!.window.openedAt, s.at);
       assert.equal(s.work('owner').deadline, s.at + s.c.config.limits.workTimeoutMs);
     });

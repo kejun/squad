@@ -4,7 +4,7 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { After, Given, When, Then } from '@cucumber/cucumber';
-import { TeamEngine, MemoryStore, SqliteStore, WorkRunner, initialTask, persistTask, type Intent, type WorkAdapter, type Store } from '../../src/index.js';
+import { TeamEngine, MemoryStore, SqliteStore, WorkFailure, WorkRunner, initialTask, persistTask, type Intent, type WorkAdapter, type Store } from '../../src/index.js';
 import { Harness, configuration, passFixtureCheck } from '../helpers.js';
 import { processingWindow } from '../../src/task/resilience.js';
 import { resilienceReviewReplyGate } from '../task-resilience-model-fixture.js';
@@ -19,7 +19,7 @@ function deferred() {
   return { promise, resolve };
 }
 interface MemberRun { started: ReturnType<typeof deferred>; release: ReturnType<typeof deferred>; job?: Promise<boolean> }
-interface State { oldTask: string; before: number; calls: Intent[]; seq: number; selected?: string; fail?: string; decision?: string; work?: Intent; second?: Intent; directory?: string; store: Store; members?: Map<string, MemberRun>; budgetCode?: string }
+interface State { oldTask: string; before: number; calls: Intent[]; seq: number; selected?: string; fail?: string; modelFailure?: boolean; decision?: string; work?: Intent; second?: Intent; directory?: string; store: Store; members?: Map<string, MemberRun>; budgetCode?: string }
 const states = new WeakMap<SpecWorld, State>();
 const s = (w: SpecWorld) => { const value = states.get(w); assert(value); return value; };
 function fresh(w: SpecWorld, seeded = true, sqlite = false) {
@@ -49,12 +49,25 @@ function adapter(w: SpecWorld): WorkAdapter {
     if (work.kind === 'assistance') {
       const member = state.members?.get(work.target);
       if (member) { member.started.resolve(); await member.release.promise; }
-      if (work.target === state.fail) throw new Error('核查服务不可用');
+      if (work.target === state.fail) {
+        if (state.modelFailure) throw new WorkFailure('模型服务上下文超限', false, false, undefined, 'MODEL_CONTEXT_LIMIT');
+        throw new Error('核查服务不可用');
+      }
       return { type: 'answer', text: `${work.target}：建议验证离线恢复。` };
     }
     if (work.kind === 'check') return fixtureCheck(work.payload.candidate);
     assert.equal(work.kind, 'owner'); return { type: 'deliver', text: '共识为增量同步；分歧与失败成员已列入缺口；下一步验证离线恢复。', artifactIds: [] };
   } };
+}
+async function startParallelMembers(w: SpecWorld, pending: Intent[]) {
+  const members = new Map<string, MemberRun>(pending.map(work => [work.target, { started: deferred(), release: deferred() }]));
+  s(w).members = members;
+  const runner = new WorkRunner(w.h.engine, adapter(w), () => 0);
+  for (const work of pending) {
+    const member = members.get(work.target)!;
+    member.job = runner.runOne(w.h.room, w.h.task, work.id);
+    await Promise.race([member.started.promise, member.job.then(() => assert.fail(`成员未开始：${work.target}`))]);
+  }
 }
 async function drain(w: SpecWorld) { const runner = new WorkRunner(w.h.engine, adapter(w), () => 0); for (let n = 0; n < 30; n++) if (!(await runner.runOne(w.h.room, w.h.task))) return; assert.fail('评审没有在有限步骤内结束'); }
 async function startMember(w: SpecWorld) { request(w); await new WorkRunner(w.h.engine, adapter(w), () => 0).runOne(w.h.room, w.h.task); const work = w.h.engine.pending(w.h.room, w.h.task)[0]!; s(w).work = w.h.engine.claim(w.h.room, w.h.task, work.id)!; assert.equal(s(w).work!.kind, 'assistance'); }
@@ -94,13 +107,7 @@ Then('促进者完成组织后所有评审成员应在首份意见返回前开�
   assert.deepEqual(state.calls.map(work => work.kind), ['facilitator']);
   const pending = this.h.engine.pending(this.h.room, this.h.task);
   assert.deepEqual(pending.map(work => work.target), reviewers);
-  state.members = new Map(reviewers.map(target => [target, { started: deferred(), release: deferred() }]));
-  const runner = new WorkRunner(this.h.engine, adapter(this), () => 0);
-  for (const work of pending) {
-    const member = state.members.get(work.target)!;
-    member.job = runner.runOne(this.h.room, this.h.task, work.id);
-    await Promise.race([member.started.promise, member.job.then(() => assert.fail(`成员未开始：${work.target}`))]);
-  }
+  await startParallelMembers(this, pending);
   assert.equal(this.h.context().results.length, 0);
   assert.equal(this.h.context().intents.filter(work => work.kind === 'assistance' && work.status === 'inflight').length, reviewers.length);
   const reviewWork = state.calls.filter(work => work.kind === 'assistance');
@@ -221,6 +228,78 @@ Then('应保存已有可用意见并用当前要求重新组织评审', function
 Then('不应派发尚未开始的旧轮成员', function (this: SpecWorld) {
   assert(this.h.context().intents.filter(work => work.kind === 'assistance' && reviewers.slice(2).includes(work.target))
     .every(work => work.status === 'cancelled' && work.attempt === 0));
+});
+Given('两位独立评审成员已分配但尚未领取', async function (this: SpecWorld) {
+  fresh(this);
+  this.h.config.limits.ordinary = 4;
+  request(this);
+  assert(await new WorkRunner(this.h.engine, adapter(this), () => 0).runOne(this.h.room, this.h.task));
+  const pending = this.h.engine.pending(this.h.room, this.h.task);
+  assert.deepEqual(pending.map(work => [work.kind, work.attempt]), [['assistance', 0], ['assistance', 0]]);
+});
+Given('有两位独立评审成员的模型请求正在执行', async function (this: SpecWorld) {
+  fresh(this, true, true);
+  this.h.config.limits.ordinary = 4;
+  request(this);
+  assert(await new WorkRunner(this.h.engine, adapter(this), () => 0).runOne(this.h.room, this.h.task));
+  const pending = this.h.engine.pending(this.h.room, this.h.task);
+  assert.deepEqual(pending.map(work => work.target), reviewers.slice(0, 2));
+  s(this).fail = reviewers[0]!;
+  s(this).modelFailure = true;
+  await startParallelMembers(this, pending);
+});
+When('一位成员的模型服务需要人工处理且另一位报告可用意见，顺序为{string}', async function (this: SpecWorld, order: string) {
+  const targets = reviewers.slice(0, 2);
+  if (order === '先返回意见后失败') targets.reverse();
+  for (const target of targets) {
+    const member = s(this).members!.get(target)!;
+    member.release.resolve();
+    assert(await member.job);
+  }
+});
+Then('应保存可用意见并等待人工决定才安排汇总', function (this: SpecWorld) {
+  this.h.reopen();
+  assert.equal(this.h.view().phase, 'waitingHuman');
+  const context = this.h.context();
+  assert.equal(context.results.length, 1);
+  assert.equal(context.results[0]!.answer, `${reviewers[1]}：建议验证离线恢复。`);
+  assert.equal(context.results[0]!.consumed, false);
+  assert.equal(this.h.engine.flushResults(this.h.room, this.h.task), false);
+  assert(!context.intents.some(work => work.kind === 'owner'));
+});
+When('用户明确跳过模型服务失败的成员', function (this: SpecWorld) {
+  const gate = this.h.context().resilience!.gates.find(candidate => candidate.status === 'open' && candidate.code === 'MODEL_CONTEXT_LIMIT');
+  assert(gate);
+  assert(this.h.event({ type: 'HUMAN_GATE_DECISION', gateId: gate.id, decision: 'skip' }).ok);
+});
+Then('负责人应汇总已保存意见一次并记录失败成员的缺口', async function (this: SpecWorld) {
+  await drain(this);
+  const work = s(this).calls.filter(item => item.kind === 'owner');
+  assert.equal(work.length, 1);
+  const review = work[0]!.payload.review as { incomplete: string; results: { target: string; answer?: string }[] };
+  assert(review.incomplete.includes(`成员 ${reviewers[0]}`));
+  assert.equal(review.results.find(result => result.target === reviewers[1])?.answer, `${reviewers[1]}：建议验证离线恢复。`);
+  assert.equal(this.h.context().results[0]?.consumed, true);
+  assert.equal(this.h.engine.flushResults(this.h.room, this.h.task), false);
+});
+Then('应按新要求组织评审并携带旧轮已保存的意见', function (this: SpecWorld) {
+  assert(this.h.engine.flushResults(this.h.room, this.h.task));
+  assert.equal(this.h.view().phase, 'coordinating');
+  const pending = this.h.engine.pending(this.h.room, this.h.task);
+  assert.deepEqual(pending.map(work => work.kind), ['facilitator']);
+  assert(JSON.stringify(pending[0]!.payload.messages).includes(`${reviewers[1]}：建议验证离线恢复。`));
+  assert.equal(this.h.context().review?.parallel, undefined);
+});
+Then('应立即按当前顺序要求重新组织且不启动或重试旧评审', function (this: SpecWorld) {
+  assert.equal(this.h.view().phase, 'coordinating');
+  const pending = this.h.engine.pending(this.h.room, this.h.task);
+  assert.deepEqual(pending.map(work => work.kind), ['facilitator']);
+  const context = this.h.context();
+  assert.equal(context.review?.parallel, undefined);
+  assert.match(context.review!.request, /依次评审/);
+  assert(context.intents.filter(work => work.kind === 'assistance').every(work => work.status === 'cancelled' && work.attempt === 0));
+  assert.equal(context.usage.ordinary, 1);
+  assert.equal(context.usage.retries, 0);
 });
 Given('当前任务由{string}负责且尚未结束', function (this: SpecWorld, owner: string) { request(this, '请处理上述方案'); assert.equal(this.h.context().owner, owner); assert.equal(this.h.context().outcome, null); });
 When('用户仅选择{string}评审方案', async function (this: SpecWorld, id: string) { request(this, `@${id} 评审方案`, [id]); s(this).selected = id; await drain(this); });
