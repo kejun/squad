@@ -6,7 +6,7 @@ import { sharedToolKnowledge } from './task/tool-knowledge.js';
 import { windowExpired } from './task/resilience.js';
 import { resourceInReadingScope } from './task/execution-memory.js';
 import { sharedToolExperiences, type ToolExperience } from './task/tool-experience.js';
-import { cliFailureGuidance, toolGuidanceAllowed } from './task/tool-guidance.js';
+import { cliFailureGuidance, planningSkillObjective, toolGuidanceAllowed } from './task/tool-guidance.js';
 import { withToolInventoryReadiness, type ToolInventoryView } from './cli-readiness.js';
 import { projectModelToolInventory } from './tool-inventory-projection.js';
 import { hostEvidenceReference, observeResourceAcquisition, resourceIdentity, savedAcquisitions, yuqueLoginRedirect, type HostAcquisition } from './resource-acquisition.js';
@@ -54,6 +54,8 @@ export interface WorkScope {
   /** Fresh host execution metadata; observation never grants a scheduling or tool permission. */
   readonly coordinationView?: CoordinationView | undefined;
   readonly localTools?: LocalWorkTools;
+  /** Optional first-decision observation, independent of permission to invoke a tool. */
+  planningSkillHints?(): string | undefined;
   /** Stable conversation identity for provider routing; defaults to the persisted task ID. */
   readonly sessionId?: string;
   /** Call before additional model/tool requests. The runner authorizes the single check request itself. */
@@ -400,6 +402,13 @@ export class WorkRunner {
     let backfillAcquisitions = () => {};
     if (this.localRuntime) {
       const runtime = this.localRuntime;
+      scope.planningSkillHints = () => {
+        this.assertAttached();
+        const current = this.engine.view(roomId, taskId)!.context;
+        const member = current.intents.find(intent => intent.id === work.id && intent.attempt === work.attempt);
+        const objective = member && planningSkillObjective(current, member, this.clock(), this.engine.config);
+        return objective ? runtime.planningSkillHints(objective, current.sourceArtifact?.name) : undefined;
+      };
       const persistCliAcquisitions = (operation: LocalOperation) => {
         this.assertAttached();
         const context = this.engine.view(roomId, taskId)!.context, current = currentWork();

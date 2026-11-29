@@ -4,6 +4,7 @@ import { repeatedCliFailures } from './cli-failure.js';
 import { discoverHostCapabilities } from './host-capabilities.js';
 import { CliCatalogError, type CliCatalogEntry } from './cli-catalog.js';
 import { cliEntryVersion, ToolInventoryStore, type ToolInventorySnapshot } from './tool-inventory.js';
+import { formatPlanningSkillHints } from './planner-skill-hints.js';
 import type { CliDiscoveryOptions } from './automatic-cli-catalog.js';
 import { observeCliAcquisitions, readerForAction, type CliAcquisitionReader } from './acquisition-readers.js';
 import type { ReadingPattern } from './task/execution-memory.js';
@@ -86,6 +87,10 @@ export class LocalRuntime {
         release(), hostIdentity(), accountId ?? null, Object.entries(profile ?? {}).sort(([a], [b]) => a.localeCompare(b))])) };
   }
   refreshToolInventory(): Promise<ToolInventorySnapshot> { return this.inventory.refresh(); }
+  planningSkillHints(objective: string, sourceName?: string): string | undefined {
+    const hints = this.inventory.planningIndex.search(objective, sourceName);
+    return hints.length ? formatPlanningSkillHints(this.clean(hints)) : undefined;
+  }
   /** Synchronous metadata only; no filesystem, executable probes, credential reads or process launches. */
   recommendTools(objective: string) {
     return { metadataOnly: true as const, cli: this.cliCatalog.recommend(objective), skills: this.registry.recommend(objective) };
