@@ -165,3 +165,7 @@ C3最终结果：仅LocalEffects在 `11a1023b8cbb6483fef55af62b5212141eb2d789` �
 ## 首批不变量反例修复
 
 本切片的源码指纹已按基线逐项核对。有限域与新增验收场景的对应见[首批不变量反例修复](../../../../docs/invariant-first-batch-verification.md#既有形式化范围)。
+
+## 规划技能摘要
+
+查询目录索引仅读取内存。命令启动、工作区占用、回执与检查点仍沿用原有事务。[本地技能规划摘要的源码对应审查](../../../../docs/implementation/planner-skill-hints.md#形式化模型与源码的对应关系)

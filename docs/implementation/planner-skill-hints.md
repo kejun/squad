@@ -36,3 +36,16 @@ TSX_TSCONFIG_PATH=tests/bdd/tsconfig.json node --import tsx \
   node_modules/@cucumber/cucumber/bin/cucumber.js features/69_tool_discovery_planning.feature \
   --import 'tests/bdd/*.ts' --format summary
 ```
+
+## 形式化模型与源码的对应关系
+
+基线为 `c23f8ba`，受审功能提交为 `b16680b`。首次 CI 中，九个形式化入口都发现清单内六份源码的 SHA-256 发生变化，停在模型检查之前。[首次 CI 记录](https://github.com/kejun/squad/actions/runs/46283846078)
+
+| 受审文件 | 与形式化模型的关系 |
+| --- | --- |
+| `src/tool-inventory.ts`、`src/planner-skill-hints.ts`、`src/tool-recommendation.ts` | 已发布目录同时持有从元数据构建的索引。查询和格式化只产生字符串，版本冲突时过滤候选。新模块是目录与运行时的直接依赖，九份源码清单均纳入该文件。 |
+| `src/local-runtime.ts`、`src/task/tool-guidance.ts` | 可见性判断读取当前工作、权限、期限与恢复状态。运行时在输出前脱敏。实际读取技能正文仍须经过原有的工具调用和版本固定流程。 |
+| `src/runner.ts` | 在已领取工作的作用域内按工作 ID 和尝试号读取最新快照。回调只返回可选摘要。执行许可、检查点、回执和宿主续办仍由各自原有的事务提交。 |
+| `src/model-adapter.ts` | 首次模型请求在已有额度内可携带一条提示。固定上下文超限仍在原位置报错，仅额外提示会导致超限时省略提示。后续付费请求、输出协议、分片归并和检查交付继续经过原有入口。 |
+
+交接、交付、授权、协调、本地效果和宿主续办沿用原有性质、有限域及真实源码负对照。目录更新、召回、版本固定和消息大小由 BT_Y207–BT_Y212 的实际请求验收覆盖。九份清单记录本次受审的源码字节，完整运行和独立读回的结果见 PR 对应提交的 CI。
