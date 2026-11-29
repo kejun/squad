@@ -7,6 +7,7 @@ import { basename, dirname, join, resolve } from 'node:path';
 import { CliCatalog, type CliCatalogEntry, type CliCatalogConfiguration } from './cli-catalog.js';
 import { discoverCliCatalog, type CliDiscoveryOptions } from './automatic-cli-catalog.js';
 import { LocalToolError, SkillRegistry, type RegistryOptions, type SkillPage } from './local-skills.js';
+import { PlannerSkillIndex } from './planner-skill-hints.js';
 
 export interface ToolInventorySnapshot {
   schemaVersion: 1;
@@ -37,7 +38,7 @@ export interface ToolInventoryOptions {
   clock?: () => number;
 }
 interface SandboxObservation { available: boolean; unavailableReason?: string | undefined }
-interface InventoryGeneration { cli: CliCatalog; registry: SkillRegistry; snapshot: ToolInventorySnapshot }
+interface InventoryGeneration { cli: CliCatalog; registry: SkillRegistry; planningIndex: PlannerSkillIndex; snapshot: ToolInventorySnapshot }
 const partialScanDiagnostics = new Set(['SKILLS_SCAN_LIMIT', 'SKILL_PACKAGE_LIMIT', 'SKILL_BINDING_INVALID', 'SKILL_BINDINGS_UNREADABLE']);
 const refreshFailureCodes = new Set(['CLI_CATALOG_INVALID', 'CLI_CATALOG_UNAVAILABLE', 'SKILLS_ROOT_MISSING',
   'SKILLS_ROOT_UNREADABLE', 'SKILL_METADATA_INVALID', 'SKILL_VERSION_CHANGED', 'SKILL_UNREADABLE',
@@ -81,6 +82,7 @@ export class ToolInventoryStore {
   }
   get cliCatalog(): CliCatalog { return this.current.cli; }
   get registry(): SkillRegistry { return this.current.registry; }
+  get planningIndex(): PlannerSkillIndex { return this.current.planningIndex; }
   snapshot(): ToolInventorySnapshot { return this.current.snapshot; }
   async initialize(): Promise<void> {
     await this.refresh();
@@ -137,7 +139,9 @@ export class ToolInventoryStore {
         skills: skillPage.skills, diagnostics: skillPage.diagnostics },
       refresh: { status: 'current', checkedAt: this.now() } });
     if (this.closed) return this.generation?.snapshot ?? snapshot;
-    this.generation = { cli, registry, snapshot };
+    const planningIndex = this.generation?.registry.catalogVersion === registry.catalogVersion
+      ? this.generation.planningIndex : new PlannerSkillIndex(skillPage.skills);
+    this.generation = { cli, registry, planningIndex, snapshot };
     return snapshot;
   }
   private scheduleRefresh(): void {

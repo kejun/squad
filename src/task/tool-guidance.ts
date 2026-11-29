@@ -1,6 +1,6 @@
 import { classifyCliFailure, repeatedCliFailures, type CliFailureCategory } from '../cli-failure.js';
-import { localParentProblem, localPhysicalPending } from '../local-operation.js';
-import type { Intent, TaskContext } from '../types.js';
+import { localParentProblem, localPhysicalPending, localRecoveryBlocked } from '../local-operation.js';
+import { localEnabled, type Intent, type TaskContext, type TeamConfig } from '../types.js';
 
 /** Current assignment only: historical messages and tool output cannot steer recommendations. */
 export function toolGuidanceObjective(work: Intent): string {
@@ -14,6 +14,21 @@ export function toolGuidanceObjective(work: Intent): string {
 export function toolGuidanceAllowed(c: TaskContext, work: Intent, at: number): boolean {
   return c.outcome === null && ['owner', 'assistance', 'facilitator'].includes(work.kind)
     && work.replay !== 'unsafe' && !localParentProblem(c, work, at) && !localPhysicalPending(work);
+}
+
+/** Interpretation can observe skills usable by the owner, without becoming a local-tool caller. */
+export function planningSkillObjective(c: TaskContext, work: Intent, at: number, liveConfig: TeamConfig): string | undefined {
+  if (work.discussionId || work.localCheckpoint || work.outputRepair || work.payload.resultAggregation
+    || work.payload.hierarchicalSummary || work.payload.summaryHandoff || !localEnabled(liveConfig, work.target)) return;
+  if (work.kind === 'interpretation') {
+    if (!localEnabled(c.config, c.owner) || !localEnabled(liveConfig, c.owner) || !localEnabled(c.config, work.target)
+      || c.stopped || c.outcome !== null || localRecoveryBlocked(c) || work.status !== 'inflight'
+      || work.epoch !== c.epoch || work.goalVersion !== c.goalVersion || work.deadline !== null && at >= work.deadline) return;
+    return (work.payload.input as { rawText?: string } | undefined)?.rawText;
+  }
+  if ((work.kind !== 'owner' && work.kind !== 'facilitator') || !toolGuidanceAllowed(c, work, at)) return;
+  const input = c.inputAnalyses?.filter(item => item.epoch === c.epoch && item.goalVersion === c.goalVersion && item.status === 'resolved').at(-1);
+  return [...new Set([input?.rawText, toolGuidanceObjective(work)].filter(Boolean))].join('\n');
 }
 
 const nextSteps: Record<CliFailureCategory, string> = {
