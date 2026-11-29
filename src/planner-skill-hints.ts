@@ -1,4 +1,5 @@
 import type { SkillMetadata } from './local-skills.js';
+import type { SkillBinding } from './local-operation.js';
 import { metadataTerms } from './tool-recommendation.js';
 
 const maxHints = 3;
@@ -32,7 +33,7 @@ export class PlannerSkillIndex {
     }
   }
 
-  search(objective: string, sourceName = ''): SkillHint[] {
+  search(objective: string, sourceName = '', bindings: readonly SkillBinding[] = []): SkillHint[] {
     const named = new Map<SkillMetadata, number>();
     const scores = new Map<SkillMetadata, number>();
     for (const match of objective.toLowerCase().matchAll(/(\$|`)?(local:[a-f0-9]{20}|[a-z0-9_]+(?:-[a-z0-9_]+)*)/g)) {
@@ -50,7 +51,9 @@ export class PlannerSkillIndex {
       for (const skill of matches) scores.set(skill, (scores.get(skill) ?? 0) + weight);
     }
     const relatedFile = new Set(terms(sourceName).flatMap(term => this.postings.get(term) ?? []));
-    return [...scores.keys()].sort((a, b) =>
+    const pinned = new Map(bindings.map(binding => [binding.skillId, binding.skillVersion]));
+    const candidates = [...scores.keys()].filter(skill => !pinned.has(skill.skillId) || pinned.get(skill.skillId) === skill.skillVersion);
+    return candidates.sort((a, b) =>
       (named.get(a) ?? Number.MAX_SAFE_INTEGER) - (named.get(b) ?? Number.MAX_SAFE_INTEGER)
       || scores.get(b)! - scores.get(a)!
       || Number(relatedFile.has(b)) - Number(relatedFile.has(a))

@@ -407,7 +407,7 @@ export class WorkRunner {
         const current = this.engine.view(roomId, taskId)!.context;
         const member = current.intents.find(intent => intent.id === work.id && intent.attempt === work.attempt);
         const objective = member && planningSkillObjective(current, member, this.clock(), this.engine.config);
-        return objective ? runtime.planningSkillHints(objective, current.sourceArtifact?.name) : undefined;
+        return objective ? runtime.planningSkillHints(objective, current.sourceArtifact?.name, member.localSkills) : undefined;
       };
       const persistCliAcquisitions = (operation: LocalOperation) => {
         this.assertAttached();

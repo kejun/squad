@@ -26,6 +26,9 @@ async function writePackage(root: string, name: string, description: string) {
 interface Fixture { root: string; skills: string; runtime: LocalRuntime; model: InputIntentFixture }
 const fixtures = new WeakMap<SpecWorld, Fixture>();
 const fixture = (world: SpecWorld) => fixtures.get(world)!;
+const runNext = (f: Fixture, workId?: string) =>
+  new WorkRunner(f.model.engine, f.model.adapter, () => f.model.now, undefined, undefined, f.runtime)
+    .runOne(f.model.room, f.model.task, workId);
 
 Given('服务启动时有一百二十个全局技能含多个迁移候选', async function (this: SpecWorld) {
   const root = await mkdtemp(join(tmpdir(), 'squad-planning-'));
@@ -64,8 +67,7 @@ async function plan(f: Fixture, role: string, text = task) {
   const kind = role === '输入理解' ? 'interpretation' : role === '协调员' ? 'facilitator' : 'owner';
   const work = model.engine.pending(model.room, model.task).find(intent => intent.kind === kind);
   assert(work, `缺少 ${role} 的规划工作`);
-  const runner = new WorkRunner(model.engine, model.adapter, () => model.now, undefined, undefined, f.runtime);
-  assert(await runner.runOne(model.room, model.task, work.id));
+  assert(await runNext(f, work.id));
 }
 
 function hintMessage(request: IntentRequest) {
@@ -164,8 +166,7 @@ When('输入理解选出点名技能后出现同名技能且负责人按原摘�
   await f.runtime.refreshToolInventory();
   assert.equal(f.runtime.catalog().skills.filter(skill => skill.name === named).length, 2);
   f.model.replies.push({ type: 'loadSkill', skillId: originalId }, { type: 'answer', text: '已检查技能版本。' });
-  const runner = new WorkRunner(f.model.engine, f.model.adapter, () => f.model.now, undefined, undefined, f.runtime);
-  assert(await runner.runOne(f.model.room, f.model.task));
+  assert(await runNext(f));
 });
 Then('加载回执应对应最初选中的技能及其固定版本', function (this: SpecWorld) {
   const f = fixture(this);
@@ -174,4 +175,24 @@ Then('加载回执应对应最初选中的技能及其固定版本', function (t
   assert.equal(receipt.code, 'loadSkill');
   assert.equal(receipt.data.skillId, original.skillId);
   assert.deepEqual(f.model.context().localSkillVersions, [{ skillId: original.skillId, skillVersion: original.skillVersion }]);
+});
+
+When('负责人加载点名技能后目录发布新版且协调员重新规划', async function (this: SpecWorld) {
+  const f = fixture(this);
+  f.model.replies.push({ type: 'loadSkill', skillId: named }, { type: 'blocked', reason: '需要调整迁移顺序。' });
+  await plan(f, '负责人');
+  const pinned = f.model.context().localSkillVersions![0]!;
+  await writePackage(f.skills, named, '新版要求停机迁移。');
+  const snapshot = await f.runtime.refreshToolInventory();
+  assert.notEqual(snapshot.skills.skills.find(skill => skill.skillId === pinned.skillId)!.skillVersion, pinned.skillVersion);
+  const coordinator = f.model.engine.pending(f.model.room, f.model.task).find(work => work.kind === 'facilitator')!;
+  assert.deepEqual(coordinator.localSkills, [pinned]);
+  assert(await runNext(f, coordinator.id));
+});
+Then('协调员的规划摘要应省略已固定旧版的条目并保留其他迁移候选', function (this: SpecWorld) {
+  const request = fixture(this).model.requests.at(-1)!;
+  assert.equal(request.kind, 'facilitator');
+  const cards = hints(request);
+  assert(!Object.hasOwn(cards, named), '已固定旧版，不能用同 ID 的新版说明参与重规划');
+  assert.match(cards['migration-check']!, /兼容性检查/);
 });

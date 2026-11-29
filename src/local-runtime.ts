@@ -87,8 +87,8 @@ export class LocalRuntime {
         release(), hostIdentity(), accountId ?? null, Object.entries(profile ?? {}).sort(([a], [b]) => a.localeCompare(b))])) };
   }
   refreshToolInventory(): Promise<ToolInventorySnapshot> { return this.inventory.refresh(); }
-  planningSkillHints(objective: string, sourceName?: string): string | undefined {
-    const hints = this.inventory.planningIndex.search(objective, sourceName);
+  planningSkillHints(objective: string, sourceName?: string, bindings?: readonly SkillBinding[]): string | undefined {
+    const hints = this.inventory.planningIndex.search(objective, sourceName, bindings);
     return hints.length ? formatPlanningSkillHints(this.clean(hints)) : undefined;
   }
   /** Synchronous metadata only; no filesystem, executable probes, credential reads or process launches. */
