@@ -188,6 +188,8 @@ KEJ-113/114 的持续推进与安全删除按[监督、凭证和删除模型](do
 
 所有默认模型工作共用[Agent行为规范](docs/implementation/shared-agent-behavior.md)，在原角色、能力和输出协议内约束证据、完成声明、纠错与推进。规范接入复用原状态事件；[流程与验证边界](docs/state-diagrams.md#共享-agent-行为规范)区分提示注入、宿主强制边界与真实模型效果。
 
+模型调用以每次请求至少 80% 的输入 token 命中供应商前缀缓存为目标。运行 `node --import tsx scripts/execution-measurement.ts <任务ID> [数据库]`，在各次运行的 `usage.promptCache` 查看逐次计数、比例和达标结果。首次冷读计入结果，缺少有效计数时标记为未知。机制和计量口径见[执行测量](docs/state-diagrams.md#执行测量)。
+
 宿主命令的批准令牌过期后，原命令丧失执行资格。未答复的权限请求保持可见，直到收到明确决定或同一工作已转入后续操作。迟到决定只适用于原命令，见[授权门模型](docs/implementation/host-approval-gates.md)（BT_Y204）。
 
 可信效果核对后的协调续办接续原负责人检查点，保留原操作回执、身份和执行时间，不重放已结算命令；恢复交叉边界见 BT_Y113 及[恢复细图](docs/implementation/kej-113-task-resilience.md)。
