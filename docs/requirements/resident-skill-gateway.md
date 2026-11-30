@@ -26,7 +26,7 @@
 
 模型先行门槛使用真实 XState，目录代次在恢复后保留，跨代或不匹配的绑定被拒绝。运行 `env -u MODEL_API_KEY npx vitest run tests/skill-gateway.property.test.ts tests/host-scheduling.property.test.ts tests/evidence-pagination.property.test.ts --maxWorkers=1`，67 项通过。属性用例枚举新旧快照及不同绑定，保护序列化后仍不可换代、错误绑定不产生可领取操作。场景 BT_Y211、BT_Y222 验收实际重启及物理效果。
 
-在相同的 120 项中文样本上采集 OpenAI 兼容请求体，按 o200k_base 对序列化 messages 分词。原入口需要查询、加载、交付 3 次模型请求。按名称直接选择说明型技能后为 2 次，目录每轮 2,872 token，原内置接口定义 646 token，现为 0。续办共 9,063 token，其中相同前缀 8,760 token（96.7%）。首轮冷启动单列。该值描述这组请求的前缀复用空间，生产报告按供应商返回的 cached_tokens 与 prompt_tokens 统计。
+在相同的 120 项中文样本上采集 OpenAI 兼容请求体，按 o200k_base 对序列化 messages 分词。原入口需要查询、加载、交付 3 次模型请求。按名称直接选择说明型技能后为 2 次，目录每轮 2,872 token，原内置接口定义 646 token，现为 0。续办共 9,089 token，其中相同前缀 8,784 token（96.6%）。首轮冷启动单列。该值描述这组请求的前缀复用空间，生产报告按供应商返回的 cached_tokens 与 prompt_tokens 统计。
 
 BT_Y207 验证 4 种角色均收到完整目录。BT_Y209 验证 120 项下无检索轮次且续办受控前缀至少 80%；BT_Y221 验证同名消歧。BT_Y222 通过 WebService、SQLite、HTTP 审批和真实脚本读取数据、筛选记录、计算总数，成功路径有两次模型调用和一次进程启动。拒绝和字段错误均零启动。等待审批时重启会重新核对批准且仍只启动一次。固定回复验证可见性、选择解析和执行次数，模型自主选择的准确率需要在实际任务上单独测量。
 
