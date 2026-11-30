@@ -5,6 +5,9 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { configuration } from './helpers.js';
+import { fixtureWorkInput } from './delivery-protocol-fixture.js';
+import type { checkModelInput } from '../src/check-model-input.js';
+import type { DiscussionRound } from '../src/types.js';
 import { parsedIntent } from './input-intent-fixture.js';
 import { OpenAICompatibleAdapter } from '../src/model-adapter.js';
 import { WebService } from '../src/web/service.js';
@@ -29,9 +32,12 @@ export class DirectMapProvider {
       let body = ''; for await (const chunk of req) body += chunk;
       this.requests++; this.bodies.push(body);
       const messages = JSON.parse(body).messages;
-      const context = JSON.parse(messages.find((m: { role: string; content: string }) => m.role === 'user' && m.content.startsWith('{"workId":')).content).context;
+      const { context } = fixtureWorkInput({ messages });
+      const { requirements, sourceIndex, artifacts } = context as ReturnType<typeof checkModelInput>;
+      const discussion = context.discussion as DiscussionRound | undefined;
+      const partition = context.partition as { id: string } | undefined;
       let output: unknown;
-      if (context.requirements) {
+      if (requirements) {
         this.checkModelRequests++;
         if (this.checkFault) {
           this.checks++; res.writeHead(200, { 'content-type': 'application/json' });
@@ -41,7 +47,7 @@ export class DirectMapProvider {
         const acquired = messages.some((m: { role: string; content: string }) => m.role === 'user' && m.content.includes('"type":"web_fetch_result"'))
           || messages.some((message: { content: string }) => message.content.includes('新取得的普通网页正文'));
         if (this.checkRepair && !acquired) {
-          const saved = context.sourceIndex.find((source: { kind: string }) => source.kind === 'webFetch');
+          const saved = sourceIndex.find((source: { kind: string }) => source.kind === 'webFetch');
           if (!saved) this.checkToolRequests++;
           const action = saved ? { type: 'readCheckSource', sourceId: saved.id } : { type: 'web_fetch', url: 'https://docs.example.test/current' };
           res.writeHead(200, { 'content-type': 'application/json' }); res.end(JSON.stringify({ choices: [{ finish_reason: 'stop', message: { content: JSON.stringify(action) } }] })); return;
@@ -52,36 +58,37 @@ export class DirectMapProvider {
         }
         this.checks++;
         assert(!JSON.stringify(context).includes('partitionRecoveries'));
-        assert(context.requirements.every((r: { id: string }) => !r.id.startsWith('map-recovery:')));
-        output = { type: 'check', criteriaResults: context.requirements.map((r: { id: string }) => ({ criterionId: r.id, status: 'passed',
+        assert(requirements.every((r: { id: string }) => !r.id.startsWith('map-recovery:')));
+        output = { type: 'check', criteriaResults: requirements.map((r: { id: string }) => ({ criterionId: r.id, status: 'passed',
           source: { id: 'optional-unlisted-source', quote: '下游检查的非逐字说明' } })),
-          ...(this.checkRepair ? { repair: { text: '检查员已直接补充真实网页资料并交付。', artifacts: [{ name: '修正汇总.md', content: 'doc-7 可用；已补充新取得的普通网页正文；其他资料缺口已声明。', replacesArtifactId: context.artifacts[0].id }] } } : {}) };
+          ...(this.checkRepair ? { repair: { text: '检查员已直接补充真实网页资料并交付。', artifacts: [{ name: '修正汇总.md', content: 'doc-7 可用；已补充新取得的普通网页正文；其他资料缺口已声明。', replacesArtifactId: artifacts[0]!.id }] } } : {}) };
       } else if (context.input) {
         output = { type: 'interpretation', spec: parsedIntent('request', { objective: '汇总可用资料并列出失败项',
           constraints: [], expectedOutputs: ['汇总.md'], acceptanceCriteria: ['保留可用结果并列出失败项'],
           decomposition: { kind: 'mapReduce', synthesis: '汇总可用结果并列出未取得的资料',
             partitions: Array.from({ length: 8 }, (_, n) => ({ id: `doc-${n + 1}`, objective: `读取doc-${n + 1}`, expectedOutput: '可用正文或明确失败' })) } }) };
-      } else if (context.partition) {
-        const id = context.partition.id as string; this.children.push(id);
+      } else if (partition) {
+        const id = partition.id; this.children.push(id);
         output = { type: 'answer', status: id === 'doc-7' ? 'success' : 'failed',
           text: id === 'doc-7' ? 'doc-7 已保存的可用正文' : this.legacyAnswer ? '' : `FAILURE_BODY_${id}`,
           artifacts: id !== 'doc-7' && this.legacyAnswer ? { ignored: `FAILED_FILE_${id}` }
             : [{ name: id + '.md', content: id === 'doc-7' ? 'doc-7 可用文件' : `FAILED_FILE_${id}` }] };
-      } else if (context.discussion?.status === 'summarizing') {
+      } else if (discussion?.status === 'summarizing') {
         this.summaries++; output = { type: 'answer', status: 'partial', text: 'doc-7 可用，其他七片失败且交付为空。' };
       } else {
         if (this.webSource && !messages.some((m: { role: string; content: string }) => m.role === 'user' && m.content.includes('\"type\":\"web_fetch_result\"'))) {
           res.writeHead(200, { 'content-type': 'application/json' }); res.end(JSON.stringify({ choices: [{ finish_reason: 'stop', message: { content: JSON.stringify({ type: 'web_fetch', url: 'https://docs.example.test/current' }) } }] })); return;
         }
         this.ownerCalls++;
-        const results = context.discussion.results as { status: string; answer: string; artifactIds: string[] }[];
+        assert(discussion);
+        const results = discussion.results;
         assert.equal(results.filter(r => r.status === 'failed').length, 7);
         assert(results.filter(r => r.status === 'failed').every(r => r.answer === '' && r.artifactIds.length === 0));
         assert(!JSON.stringify(context.artifacts).includes('FAILED_FILE_'));
         assert(!body.includes('partitionRecoveries'), 'The prompt must no longer request the removed protocol');
         output = { type: this.legacyAnswer ? 'answer' : 'deliver', text: 'doc-7 已汇总，其余七份资料未取得并列入失败项。', artifactIds: [],
           artifacts: [{ name: '汇总.md', content: '# 可用结果\n\ndoc-7 已保存的可用正文\n\n# 失败项\n\ndoc-1、doc-2、doc-3、doc-4、doc-5、doc-6、doc-8 未取得正文。' }],
-          partitionRecoveries: [{ discussionId: context.discussion.id, partitionId: 'doc-7', sourceOperationIds: [] }] };
+          partitionRecoveries: [{ discussionId: discussion.id, partitionId: 'doc-7', sourceOperationIds: [] }] };
       }
       res.writeHead(200, { 'content-type': 'application/json' });
       res.end(JSON.stringify({ choices: [{ finish_reason: 'stop', message: { content: JSON.stringify(output) } }] }));
