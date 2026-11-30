@@ -55,11 +55,12 @@ When('成员收到技能提示并按两轮查询结果完成工作', async funct
 });
 Then('两次续办都应保留可复用目录并收到当前回执', function (this: SpecWorld) {
   const [first, second, third] = cases.get(this)!.requests;
-  assert(userBlocks(first!).some(block => block.type === 'planning_skill_hints'));
+  const directory = userBlocks(first!).find(block => block.skillCatalog)?.skillCatalog;
+  assert(directory?.skills.length);
   assert(userBlocks(first!).some(block => block.type === 'tool_inventory'));
   const inventoryEnd = first!.messages.findIndex(message => message.content.includes('"type":"tool_inventory"')) + 1;
   assert.deepEqual(second!.messages.slice(0, inventoryEnd), first!.messages.slice(0, inventoryEnd));
-  for (const request of [second!, third!]) assert(!userBlocks(request).some(block => block.type === 'planning_skill_hints'));
+  for (const request of [second!, third!]) assert.deepEqual(userBlocks(request).find(block => block.skillCatalog)?.skillCatalog, directory);
   assert.match(second!.messages.at(-1)!.content, /资料甲的回执/);
   assert.match(third!.messages.at(-1)!.content, /资料乙的回执/);
 });
@@ -90,17 +91,15 @@ When('分别发出两轮规划的首个模型请求', async function (this: Spec
     }, new AbortController().signal, scope);
   }
 });
-Then('两次请求应沿用相同缓存路由且各自只提供本轮固定的技能', function (this: SpecWorld) {
+Then('两次请求应沿用相同缓存路由且宿主固定的技能标识留在网关', function (this: SpecWorld) {
   const [first, second] = cases.get(this)!.requests;
   assert.match(first!.prompt_cache_key!, /^[a-f0-9]{64}$/);
   assert.equal(second!.prompt_cache_key, first!.prompt_cache_key);
   assert.deepEqual(first!.messages[0], second!.messages[0]);
   const inputs = [first!, second!].map(request => userBlocks(request).find(block => block.workId));
   assert.deepEqual(inputs.map(input => input.goalVersion), [1, 2]);
-  assert.deepEqual(inputs.map(input => input.pinnedSkills), [
-    [{ skillId: 'local:aaaaaaaaaaaaaaaaaaaa', skillVersion: '1'.repeat(64) }],
-    [{ skillId: 'local:aaaaaaaaaaaaaaaaaaaa', skillVersion: '2'.repeat(64) }],
-  ]);
+  assert(inputs.every(input => !Object.hasOwn(input, 'pinnedSkills')));
+  assert(!JSON.stringify(first!.messages).includes('local:aaaaaaaaaaaaaaaaaaaa'));
 });
 Then('在受控前缀缓存中第二轮规划应至少命中百分之八十的输入', function (this: SpecWorld) {
   const [first, second] = cases.get(this)!.requests;
@@ -136,12 +135,12 @@ When('用户在网页发起技能任务并完成两次工具读取', async funct
   sample.taskId = submit.taskId;
   await hostUntil(() => service.engine.view(room.id, submit.taskId!)?.context.outcome, outcome => outcome === 'complete');
 });
-Then('首次规划应收到技能提示且续办只携带旧工具回执的摘要', function (this: SpecWorld) {
+Then('规划和续办应保留同一目录且旧工具正文收成回执摘要', function (this: SpecWorld) {
   const { requests, local } = cases.get(this)!;
-  const hint = userBlocks(requests[0]!).find(block => block.type === 'planning_skill_hints');
-  assert(hint?.bySkillId[local!.skillId]);
+  const directory = userBlocks(requests[0]!).find(block => block.skillCatalog)?.skillCatalog;
+  assert(Object.hasOwn(Object.fromEntries(directory.skills), local!.runtime.catalog().skills[0]!.name));
   const blocks = userBlocks(requests[2]!);
-  assert(!blocks.some(block => block.type === 'planning_skill_hints'));
+  assert.deepEqual(blocks.find(block => block.skillCatalog)?.skillCatalog, directory);
   const receipts = blocks.filter(block => block.type === 'local_tool_result');
   assert.equal(receipts.length, 2);
   assert.equal(receipts[0].code, 'loadSkill');

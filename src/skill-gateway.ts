@@ -1,0 +1,71 @@
+import { randomUUID } from 'node:crypto';
+import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
+import { join } from 'node:path';
+import { z } from 'zod';
+import { digest, LocalToolError, type SkillMetadata, type SkillRegistry } from './local-skills.js';
+import type { GatewayBinding, LocalAction, LocalToolResult } from './local-operation.js';
+
+type CatalogEntry = Pick<SkillMetadata, 'name' | 'description' | 'skillId' | 'skillVersion'>;
+export interface ResidentCatalog { id: string; entries: CatalogEntry[] }
+export interface SkillInvocation { type: 'invokeSkill'; name: string; inputs: Record<string, unknown> }
+const compare = (a: string, b: string) => a < b ? -1 : a > b ? 1 : 0;
+
+export async function publishSkillCatalog(root: string, skills: readonly SkillMetadata[]): Promise<ResidentCatalog> {
+  const entries = skills.map(({ name, description, skillId, skillVersion }) => ({ name, description, skillId, skillVersion }))
+    .sort((a, b) => compare(a.name, b.name) || compare(a.description, b.description) || compare(a.skillId, b.skillId));
+  const bytes = JSON.stringify(entries), id = digest(bytes);
+  await mkdir(root, { recursive: true, mode: 0o700 });
+  const file = join(root, id), pending = file + '.' + randomUUID();
+  try { await writeFile(pending, bytes, { mode: 0o600 }); await rename(pending, file); }
+  finally { await rm(pending, { force: true }); }
+  return { id, entries };
+}
+
+export async function restoreSkillCatalog(root: string, id: string): Promise<ResidentCatalog> {
+  if (!/^[a-f0-9]{64}$/.test(id)) throw new LocalToolError('SKILL_CATALOG_UNAVAILABLE');
+  try {
+    const bytes = await readFile(join(root, id), 'utf8');
+    if (digest(bytes) === id) return { id, entries: JSON.parse(bytes) as CatalogEntry[] };
+  } catch { /* Missing or unreadable archive must never select a newer version. */ }
+  throw new LocalToolError('SKILL_CATALOG_UNAVAILABLE');
+}
+
+const manifestSchema = z.strictObject({
+  script: z.string().regex(/^scripts\/(?:[\w-]+\/)*[\w-]+\.(?:mjs|cjs|js|py)$/),
+  execution: z.enum(['host', 'sandbox']),
+  inputs: z.record(z.string().regex(/^[a-zA-Z][a-zA-Z0-9_]{0,63}$/), z.enum(['string', 'number', 'boolean', 'string?', 'number?', 'boolean?'])),
+});
+type SkillPlan = { action: LocalAction; binding: GatewayBinding } | { result: LocalToolResult };
+const rejected = (code: string, data: Record<string, unknown> = {}): SkillPlan => ({ result: { ok: false, code, data } });
+
+/** Selection has no execution authority. Only the runner can save and claim the returned operation. */
+export async function resolveSkillInvocation(registry: SkillRegistry, catalog: ResidentCatalog, call: SkillInvocation): Promise<SkillPlan> {
+  const matches = catalog.entries.filter(entry => entry.name === call.name || entry.skillId === call.name);
+  if (!matches.length) return rejected('SKILL_NOT_FOUND');
+  if (matches.length > 1) return rejected('SKILL_AMBIGUOUS', {
+    choices: matches.map(entry => ({ selector: entry.skillId, description: entry.description })),
+  });
+  const { name, skillId, skillVersion } = matches[0]!;
+  const binding = { catalogId: catalog.id, skillId, skillVersion };
+  try {
+    const manifest = await registry.gatewayManifest(skillId, skillVersion);
+    if (manifest === undefined) return Object.keys(call.inputs).length ? rejected('SKILL_INPUT_INVALID', { field: Object.keys(call.inputs)[0] })
+      : { action: { type: 'loadSkill', skillId }, binding };
+    const parsed = manifestSchema.safeParse(manifest);
+    if (!parsed.success || !registry.hasResource(skillId, skillVersion, parsed.data.script)) return rejected('SKILL_GATEWAY_INVALID');
+    const { script, execution, inputs } = parsed.data;
+    for (const field of Object.keys(call.inputs)) if (!Object.hasOwn(inputs, field)) return rejected('SKILL_INPUT_INVALID', { field });
+    for (const [field, rule] of Object.entries(inputs)) {
+      const present = Object.hasOwn(call.inputs, field);
+      if (!present && rule.endsWith('?')) continue;
+      if (!present || typeof call.inputs[field] !== rule.replace(/\?$/, '') || typeof call.inputs[field] === 'number' && !Number.isFinite(call.inputs[field])) return rejected('SKILL_INPUT_INVALID', { field, expected: rule });
+    }
+    // JSON is one data argument. Neither option parsing nor @workspace/@skill expansion can interpret user fields.
+    const data = JSON.stringify(call.inputs);
+    if (Buffer.byteLength(data) > 8192) return rejected('SKILL_INPUT_TOO_LARGE');
+    return { binding, action: { type: 'runCli', skillId, executable: script.endsWith('.py') ? 'python3' : 'node',
+      args: [`@skill/${script}`, data], execution, ...(execution === 'host' ? { reason: `运行所选宿主技能 ${name}` } : {}) } };
+  } catch (error) {
+    return rejected(error instanceof LocalToolError ? error.code : 'SKILL_GATEWAY_UNAVAILABLE');
+  }
+}

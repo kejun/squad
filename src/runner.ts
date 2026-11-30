@@ -1,3 +1,4 @@
+import { resolveSkillInvocation, type ResidentCatalog, type SkillInvocation } from './skill-gateway.js';
 import { createHash, randomUUID } from 'node:crypto';
 import { deliveryObservations, initialModelRequestId, publishObservation, type ExecutionObservation, type MeasurementSink, type ModelObservation } from './measurement.js';
 import { readSavedArtifact, readSavedEvidence } from './evidence-reader.js';
@@ -6,14 +7,15 @@ import { sharedToolKnowledge } from './task/tool-knowledge.js';
 import { windowExpired } from './task/resilience.js';
 import { resourceInReadingScope } from './task/execution-memory.js';
 import { sharedToolExperiences, type ToolExperience } from './task/tool-experience.js';
-import { cliFailureGuidance, planningSkillObjective, toolGuidanceAllowed } from './task/tool-guidance.js';
-import { withToolInventoryReadiness, type ToolInventoryView } from './cli-readiness.js';
+import { cliFailureGuidance, canObserveSkillCatalog, toolGuidanceAllowed } from './task/tool-guidance.js';
+import type { ToolInventorySnapshot } from './tool-inventory.js';
+import type { ToolInventoryView } from './cli-readiness.js';
 import { projectModelToolInventory } from './tool-inventory-projection.js';
 import { hostEvidenceReference, observeResourceAcquisition, resourceIdentity, savedAcquisitions, yuqueLoginRedirect, type HostAcquisition } from './resource-acquisition.js';
 import { deliveryCheckMaterials } from './delivery-check-delta.js';
 import { acceptanceCriteria, checkCitationSources, judgmentsDiagnostic, validCriterionJudgments, type CheckDiagnostic, type CheckMaterials, type CriterionJudgment } from './delivery-acceptance.js';
 import { deliveryValidationOperation, deliveryVerificationEvidence, deliveryVerificationProblem, type DeliveryVerificationPlan } from './task/verification.js';
-import { hostRetrySourceAllowed, isSavedRead, localParentProblem, localAwaitingApproval, localEnabled, localPhysicalPending, type LocalAction, type LocalCheckpoint, type LocalMessage, type LocalOperation, type LocalToolResult } from './local-operation.js';
+import { hostRetrySourceAllowed, isSavedRead, localParentProblem, localAwaitingApproval, localEnabled, localPhysicalPending, type GatewayBinding, type LocalAction, type LocalCheckpoint, type LocalMessage, type LocalOperation, type LocalToolResult } from './local-operation.js';
 import type { LocalRuntime } from './local-runtime.js';
 import type { CoordinationView } from './coordination-view.js';
 import { LocalToolError, type SkillPage } from './local-skills.js';
@@ -42,20 +44,20 @@ export interface WorkAdapter {
 export interface LocalWorkTools {
   readonly catalog: SkillPage;
   readonly toolInventory?: ToolInventoryView | undefined;
-  readonly catalogInventory?: ToolInventoryView | undefined;
+  readonly catalogInventory?: ToolInventorySnapshot | undefined;
   readonly sharedToolKnowledge?: ReturnType<typeof sharedToolKnowledge> | undefined;
   readonly toolExperiences?: ToolExperience[] | undefined;
   readonly toolGuidance?: { failures: ReturnType<typeof cliFailureGuidance> } | undefined;
   readonly checkpoint: LocalCheckpoint | undefined;
-  invoke(action: LocalAction, messages: LocalMessage[], signal: AbortSignal, requested?: (operationId: string) => void): Promise<LocalToolResult>;
+  invoke(action: LocalAction | SkillInvocation, messages: LocalMessage[], signal: AbortSignal, requested?: (operationId: string) => void): Promise<LocalToolResult>;
   resume(operationId: string, signal: AbortSignal): Promise<LocalToolResult>;
 }
 export interface WorkScope {
   /** Fresh host execution metadata; observation never grants a scheduling or tool permission. */
   readonly coordinationView?: CoordinationView | undefined;
   readonly localTools?: LocalWorkTools;
-  /** Optional first-decision observation, independent of permission to invoke a tool. */
-  planningSkillHints?(): string | undefined;
+  /** Frozen untrusted name/description pairs, subject to current work visibility. */
+  skillDirectory?(): Promise<string | undefined>;
   /** Stable conversation identity for provider routing; defaults to the persisted task ID. */
   readonly sessionId?: string;
   /** Call before additional model/tool requests. The runner authorizes the single check request itself. */
@@ -208,7 +210,7 @@ export class WorkRunner {
     const available = this.engine.pending(roomId, taskId);
     const pending = intentId ? available.find(work => work.id === intentId) : available[0];
     if (!pending) return false;
-    const work = this.engine.claim(roomId, taskId, pending.id);
+    const work = this.engine.claim(roomId, taskId, pending.id, this.localRuntime?.skillCatalogId);
     // A denied recovery claim may settle a reviewer and schedule synthesis in the same transaction.
     if (!work) return this.engine.pending(roomId, taskId).some(item => item.id !== pending.id);
     const executionKey = JSON.stringify([roomId, taskId, work.id, work.attempt]);
@@ -403,12 +405,18 @@ export class WorkRunner {
     let backfillAcquisitions = () => {};
     if (this.localRuntime) {
       const runtime = this.localRuntime;
-      scope.planningSkillHints = () => {
+      let catalog: Promise<ResidentCatalog> | undefined, directory: string | undefined;
+      const taskCatalog = () => catalog ??= runtime.skillCatalog(initial.skillCatalogId!);
+      scope.skillDirectory = async () => {
         this.assertAttached();
-        const current = this.engine.view(roomId, taskId)!.context;
-        const member = current.intents.find(intent => intent.id === work.id && intent.attempt === work.attempt);
-        const objective = member && planningSkillObjective(current, member, this.clock(), this.engine.config);
-        return objective ? runtime.planningSkillHints(objective, current.sourceArtifact?.name, member.localSkills) : undefined;
+        const current = this.engine.view(roomId, taskId)!.context, member = currentWork(current);
+        if (!canObserveSkillCatalog(current, member, this.clock(), this.engine.config)) return;
+        if (directory === undefined) {
+          const { entries } = await taskCatalog();
+          directory = entries.length ? JSON.stringify({ untrusted: true,
+            skills: runtime.clean(entries.map(entry => [entry.name, entry.description])) }) : '';
+        }
+        return directory || undefined;
       };
       const persistCliAcquisitions = (operation: LocalOperation) => {
         this.assertAttached();
@@ -442,7 +450,7 @@ export class WorkRunner {
         this.assertAttached();
         const current = this.engine.view(roomId, taskId)!.context, member = currentWork(current);
         if (!localEnabled(this.engine.config, member.target) || !toolGuidanceAllowed(current, member, this.clock())) return undefined;
-        return runtime.clean(withToolInventoryReadiness(current, member, runtime.toolInventory()));
+        return runtime.toolInventory();
       };
       const toolInventory = () => {
         this.assertAttached();
@@ -589,9 +597,28 @@ export class WorkRunner {
         get sharedToolKnowledge() { return toolKnowledge(); },
         get toolExperiences() { return toolExperiences(); },
         get toolGuidance() { return toolGuidance(); },
-        invoke: async (input: LocalAction, messages: LocalMessage[], signal: AbortSignal, requested?: (operationId: string) => void) => {
+        invoke: async (input: LocalAction | SkillInvocation, messages: LocalMessage[], signal: AbortSignal, requested?: (operationId: string) => void) => {
           const combined = AbortSignal.any([controller.signal, signal]);
           combined.throwIfAborted();
+          const current = this.engine.view(roomId, taskId)!.context, member = currentWork(current);
+          if (!localEnabled(this.engine.config, work.target)) throw new WorkFailure('LOCAL_TOOLS_DISABLED');
+          const denied = localParentProblem(current, member, this.clock(), work.attempt);
+          if (denied) throw new WorkFailure(denied);
+          let binding: GatewayBinding | undefined;
+          if (input.type === 'invokeSkill') {
+            if (!canObserveSkillCatalog(current, member, this.clock(), this.engine.config)) throw new WorkFailure('LOCAL_TOOLS_NOT_ALLOWED');
+            const plan = await resolveSkillInvocation(runtime.registry, await taskCatalog(), input);
+            if ('result' in plan) return runtime.clean(plan.result);
+            input = plan.action; binding = plan.binding;
+          } else if (input.type === 'loadSkill') {
+            // Legacy explicit loads select from the same frozen directory, without running a registered script.
+            const selected = input.skillId, generation = await taskCatalog();
+            const matches = generation.entries.filter(entry => entry.skillId === selected || entry.name === selected);
+            const pinned = member.localSkills?.find(pin => pin.skillId === selected || matches.length === 1 && pin.skillId === matches[0]!.skillId);
+            if (!pinned && matches.length !== 1) return { ok: false, code: matches.length ? 'SKILL_AMBIGUOUS' : 'SKILL_NOT_FOUND', data: {} };
+            const { skillId, skillVersion } = pinned ?? matches[0]!;
+            binding = { skillId, skillVersion, catalogId: generation.id }; input = { type: 'loadSkill', skillId };
+          }
           const routed = runtime.routeCli(input), namespace = this.engine.localNamespace(roomId, taskId);
           const invoke = async () => {
             this.assertAttached(); combined.throwIfAborted();
@@ -609,7 +636,7 @@ export class WorkRunner {
             try {
               op = this.engine.requestLocal(roomId, taskId, work.id, work.attempt, action, messages,
                 ['runCli', 'verifyWorkspace'].includes(action.type) ? runtime.workspaceId(work, namespace) : undefined,
-                runtime.resourcePolicy(currentWork(), action, namespace));
+                runtime.resourcePolicy(currentWork(), action, namespace), binding);
             } catch (error) {
               // The model may choose a different evidenced action, but cannot execute the rejected one.
               if (error instanceof Error && error.message === 'CLI_REPEAT_FAILURE_LIMIT')

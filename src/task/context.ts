@@ -12,6 +12,7 @@ export function createTaskContext(input: TaskInput): TaskContext {
       usage: { ordinary: 0, checks: 0, assists: 0, replans: 0, retries: 0 }, candidate: null, outcome: null, reason: '', stopped: false, nextSeq: 1,
       deliveryCycle: newDeliveryCycle(),
       lastActivityAt: input.at, lastProgressAt: input.at, nextCheckAt: input.at + input.config.limits.progressIntervalMs, repeat: { fingerprint: '', count: 0 }, deferredCoordination: false, reply: { ok: true, code: 'OK', detail: 'created' } };
+    if (input.skillCatalogId) c.skillCatalogId = input.skillCatalogId;
     if (input.history) c.history = input.history;
     if (input.executionMemory) c.executionMemory = structuredClone(input.executionMemory);
     if (input.sourceArtifact) {

@@ -43,8 +43,8 @@ export class CliStdinAcceptance {
   }
   async recognize() {
     const f = this.local!;
-    f.replies.push({ type: 'runCli', executable: 'tesseract', args: ['stdin', 'stdout', '--psm', '7', '-l', 'eng'],
-      stdin: { path: '.tmp/input.pgm' }, execution: 'sandbox' }, { type: 'answer', text: '已识别 HELLO' });
+    f.replies.push({ type: 'invokeSkill', name: 'system.runCli', inputs: { executable: 'tesseract', args: ['stdin', 'stdout', '--psm', '7', '-l', 'eng'],
+      stdin: { path: '.tmp/input.pgm' }, execution: 'sandbox' } }, { type: 'answer', text: '已识别 HELLO' });
     const work = f.h.engine.pending(f.h.room, f.h.task).find(work => work.kind === 'owner')!;
     await f.runner().runOne(f.h.room, f.h.task, work.id);
     this.work = f.h.context().intents.find(saved => saved.id === work.id)!;
@@ -54,10 +54,11 @@ export class CliStdinAcceptance {
     assert.equal(op?.status, 'succeeded'); assert.equal(String(op.result?.data.stdout).trim(), 'HELLO');
     assert.equal(f.backend.calls.length, 1);
     assert.equal(f.requests[0]!.messages[0]!.role, 'system');
-    assert(f.requests[0]!.messages[0]!.content.includes('stdin'), 'the model must receive the stdin contract before choosing');
+    assert(f.requests[0]!.messages[0]!.content.includes('invokeSkill'));
     const inventory = f.requests[0]!.messages.map(message => { try { return JSON.parse(message.content); } catch { return null; } })
       .find(value => value?.type === 'tool_inventory');
-    assert(inventory.interfaces.find((item: { type: string; input: string }) => item.type === 'runCli').input.includes('stdin'));
+    assert(inventory.actions.includes('runCli'));
+    assert.equal(inventory.interfaces, undefined);
     assert.throws(() => fstatSync(f.backend.calls[0]!.stdinFd!), { code: 'EBADF' }, 'the temporary input descriptor must close after settlement');
   }
   async assertImageRetained() { assert.deepEqual(await readFile(join(this.local!.source, '.tmp/input.pgm')), this.original); }

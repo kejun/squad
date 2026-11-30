@@ -1,4 +1,4 @@
-import { heldLocalResourceLeases, localAwaitingApproval, localEnabled, localPhysicalPending, type LocalAction, type LocalMessage, type LocalOperation } from './local-operation.js';
+import { heldLocalResourceLeases, localAwaitingApproval, localEnabled, localPhysicalPending, type GatewayBinding, type LocalAction, type LocalMessage, type LocalOperation } from './local-operation.js';
 import { createHash, randomUUID } from 'node:crypto';
 import { initialTask, persistTask, restoreTask, stepTask, taskPhase, startTaskExecution, executionState, type TaskSnapshot } from './task.machine.js';
 import { deletionStore, RoomDeletionError, type Store, type Transaction, type RoomData, type TaskSchedule, type DeletionSettlementProof } from './store.js';
@@ -64,7 +64,8 @@ export class TeamEngine {
   get healthy(): boolean { return !this.storageFault; }
   constructor(readonly store: Store, readonly config: TeamConfig, private readonly clock: () => number = Date.now,
     private readonly observe?: (roomId: string, frame: DebugFrame) => void,
-    private readonly executionInventory?: () => ToolInventorySnapshot | undefined) { validateConfig(config); }
+    private readonly executionInventory?: () => ToolInventorySnapshot | undefined,
+    private readonly currentSkillCatalog?: () => string) { validateConfig(config); }
 
   private record(snapshot: TaskSnapshot, event: DebugEvent, from: ReturnType<typeof taskPhase> | null, evidence?: DebugEvidence) {
     if (!this.observe || !this.pendingObservations) return;
@@ -333,6 +334,7 @@ export class TeamEngine {
       const goal = input.goal ?? { text: input.text, constraints: [], criteria: ['Answer the user request'], requiredArtifacts: 0 };
       const history = conversationHistory(Object.values(tx.room.tasks).map(task => decode(task).context), sourceArtifact);
       const taskInput = { taskId, owner, goal, config: this.config, at,
+        ...(this.currentSkillCatalog ? { skillCatalogId: this.currentSkillCatalog() } : {}),
         message: { id: input.id, text: input.text, author: 'user', at, taskId, kind: 'user' as const }, history,
         analyzeRequest: !input.goal && !input.mentions?.length, queued,
         ...(sourceArtifact ? { sourceArtifact } : {}), ...requestedReview(input.text, input.mentions ?? [], this.config.bots, owner) };
@@ -493,15 +495,16 @@ export class TeamEngine {
     return this.send(roomId, taskId, { type: 'REVOKE_HOST_SESSION', id: commandId, at: this.clock(), grantId,
       fence: { epoch: c.epoch, goalVersion: c.goalVersion } });
   }
-  requestLocal(roomId: string, taskId: string, intentId: string, parentAttempt: number, action: LocalAction, messages: LocalMessage[], workspaceId?: string, resources?: LocalResourcePolicy): LocalOperation {
+  requestLocal(roomId: string, taskId: string, intentId: string, parentAttempt: number, action: LocalAction, messages: LocalMessage[], workspaceId?: string, resources?: LocalResourcePolicy, gatewayBinding?: GatewayBinding): LocalOperation {
     const work = this.view(roomId, taskId)?.context.intents.find(i => i.id === intentId);
     if (!work) throw new Error('UNKNOWN_WORK');
     const operationId = `${intentId}:local:${work.localCheckpoint?.nextOperation ?? 0}`;
-    const requestHash = fingerprint({ action, workspaceId: workspaceId ?? null, namespace: this.localNamespace(roomId, taskId), ...(resources ? { resources } : {}) });
+    const requestHash = fingerprint({ action, ...(gatewayBinding ? { gatewayBinding } : {}), workspaceId: workspaceId ?? null, namespace: this.localNamespace(roomId, taskId), ...(resources ? { resources } : {}) });
     // A rejected action creates no operation. A different action at that slot needs its own receipt.
     const receiptHash = fingerprint({ requestHash, parentAttempt, messages });
     const response = this.send(roomId, taskId, { type: 'LOCAL_REQUEST', id: `local-request:${operationId}:${receiptHash}`, at: this.clock(),
       intentId, operationId, parentAttempt, namespace: this.localNamespace(roomId, taskId), requestHash, action, messages,
+      ...(gatewayBinding ? { gatewayBinding } : {}),
       ...(resources ? { conflictKey: resources.conflictKey, resourceLeases: resources.resourceLeases } : {}),
       ...(workspaceId ? { workspaceId } : {}), fence: { epoch: work.epoch, goalVersion: work.goalVersion } });
     if (!response.ok) throw new Error(response.code);
@@ -538,11 +541,12 @@ export class TeamEngine {
     if (!view) return [];
     return pendingWork(view, this.config);
   }
-  claim(roomId: string, taskId: string, intentId: string): Intent | null {
+  claim(roomId: string, taskId: string, intentId: string, skillCatalogId?: string): Intent | null {
     const view = this.view(roomId, taskId);
     const item = view?.context.intents.find(i => i.id === intentId);
     if (!item || item.status !== 'pending') return null;
-    const result = this.send(roomId, taskId, { id: `claim:${intentId}:${item.attempt + 1}`, type: 'CLAIM', intentId, at: this.clock() });
+    const result = this.send(roomId, taskId, { id: `claim:${intentId}:${item.attempt + 1}`, type: 'CLAIM', intentId, at: this.clock(),
+      ...(skillCatalogId && !view?.context.skillCatalogId ? { skillCatalogId } : {}) });
     if (!result.ok || result.duplicate) return null;
     return this.view(roomId, taskId)!.context.intents.find(i => i.id === intentId)!;
   }

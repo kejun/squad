@@ -25,6 +25,7 @@ export const cliArtifactMaxBytes = 1024 * 1024;
 type CliArtifactResult = { artifact?: CapturedCliArtifact };
 export interface LocalCheckpoint { messages: LocalMessage[]; nextOperation: number; pendingOperationId?: string }
 export interface SkillBinding { skillId: string; skillVersion: string }
+export interface GatewayBinding extends SkillBinding { catalogId: string }
 export interface HostCommandPlan {
   executable: string; args: string[]; cwd: string; workspaceRevision: string;
   executableHash: string; environmentHash: string; host: string; account: string; reason: string;
@@ -53,7 +54,7 @@ export interface LocalOperation {
   forceManualApproval?: boolean;
 }
 export type LocalEvent =
-  | { type: 'LOCAL_REQUEST'; intentId: string; operationId: string; namespace: string; requestHash: string; action: LocalAction; parentAttempt: number; messages: LocalMessage[]; workspaceId?: string; conflictKey?: string; resourceLeases?: ResourceLease[] }
+  | { type: 'LOCAL_REQUEST'; gatewayBinding?: GatewayBinding; intentId: string; operationId: string; namespace: string; requestHash: string; action: LocalAction; parentAttempt: number; messages: LocalMessage[]; workspaceId?: string; conflictKey?: string; resourceLeases?: ResourceLease[] }
   | { type: 'LOCAL_REJECTED'; intentId: string; operationId: string; parentAttempt: number; result: LocalToolResult }
   | { type: 'LOCAL_CLAIM'; intentId: string; operationId: string; parentAttempt: number; sessionId: string; leaseAvailable: boolean }
   | { type: 'LOCAL_APPROVAL_REQUIRED'; intentId: string; operationId: string; sessionId: string; approval: HostApproval }
@@ -226,6 +227,10 @@ export function localEventProblem(c: TaskContext, e: TaskEvent, budget: (work: I
       if (!validLocalAction(event.action) || !/^[a-f0-9]{64}$/.test(event.namespace) || !event.operationId || !/^[a-f0-9]{64}$/.test(event.requestHash)
         || !Array.isArray(event.messages) || !event.messages.every(m => m && ['user', 'assistant'].includes(m.role) && typeof m.content === 'string')
         || !checkpointWithinLimit(work, event.messages)) return 'INVALID_LOCAL_REQUEST';
+      if (event.gatewayBinding && (event.gatewayBinding.catalogId !== c.skillCatalogId
+        || !/^[a-f0-9]{64}$/.test(event.gatewayBinding.skillVersion) || !/^local:[a-f0-9]{20}$/.test(event.gatewayBinding.skillId)
+        || (event.action.type !== 'loadSkill' && event.action.type !== 'runCli')
+        || event.action.skillId !== event.gatewayBinding.skillId)) return 'SKILL_BINDING_MISMATCH';
       if (op) return op.requestHash === event.requestHash ? 'LOCAL_ALREADY_REQUESTED' : 'LOCAL_REQUEST_CONFLICT';
       if (event.action.type === 'runCli' && event.action.artifactPath && (work.kind !== 'owner' || work.target !== c.owner)) return 'CLI_ARTIFACT_NOT_ALLOWED';
       if (work.payload.resultAggregation === 'group' && event.action.type !== 'readArtifact') return 'AGGREGATION_READ_ONLY';
@@ -355,6 +360,7 @@ export function applyLocalEvent(c: TaskContext, e: TaskEvent & LocalEvent): void
     case 'LOCAL_REQUEST':
       work.localSkills = [...(work.localSkills ?? []).filter(s => !c.localSkillVersions?.some(p => p.skillId === s.skillId)), ...(c.localSkillVersions ?? [])];
       op = { id: e.operationId, namespace: e.namespace, requestHash: e.requestHash, action: e.action, status: 'queued', parentAttempt: work.attempt, attempt: 0, createdAt: e.at,
+        ...(e.gatewayBinding ? { skillBindings: [{ skillId: e.gatewayBinding.skillId, skillVersion: e.gatewayBinding.skillVersion }] } : {}),
         ...(e.workspaceId ? { workspaceId: e.workspaceId } : {}), ...(e.conflictKey ? { conflictKey: e.conflictKey } : {}),
         ...(e.resourceLeases ? { resourceLeases: structuredClone(e.resourceLeases) } : {}) };
       (work.localOperations ??= []).push(op);

@@ -446,6 +446,7 @@ export function reduce(original: TaskContext, e: TaskEvent): TaskContext {
       break;
     }
     case 'CLAIM': {
+      if (!c.skillCatalogId && e.skillCatalogId) c.skillCatalogId = e.skillCatalogId;
       const work = c.intents.find(i => i.id === e.intentId)!;
       const mapDeadline = mapClaimDeadline(c, work);
       if (mapDeadline !== undefined) work.deadline = work.attempt

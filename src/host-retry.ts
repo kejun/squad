@@ -201,7 +201,7 @@ function queueNext(c: TaskContext, work: Intent, at: number) {
     const checkpoint = work.localCheckpoint!;
     const op: LocalOperation = { id: `${work.id}:local:${checkpoint.nextOperation++}`, namespace: original.namespace, requestHash: request.requestHash,
       action, status: 'queued', parentAttempt: work.attempt, attempt: 0, workspaceId: original.workspaceId!, createdAt: at, deadline,
-      hostRetryOf: original.id, hostRetryRequestId: request.id, skillBindings: structuredClone(source.work!.localSkills ?? c.localSkillVersions ?? []) };
+      hostRetryOf: original.id, hostRetryRequestId: request.id, skillBindings: structuredClone(original.skillBindings ?? source.work!.localSkills ?? c.localSkillVersions ?? []) };
     (work.localOperations ??= []).push(op);
     checkpoint.pendingOperationId = op.id;
     checkpoint.messages.push({ role: 'user', content: JSON.stringify({ type: 'host_retry_source', untrusted: true,

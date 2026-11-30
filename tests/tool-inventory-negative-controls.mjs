@@ -35,7 +35,7 @@ const controls = [
     entry: "await import('./tests/unified-tool-context-acceptance.ts').then(m => m.inventorySelectionChangeAcceptance('模型决策返回前', '选中条目元信息变化'));",
     marker: 'Changed tool metadata must not create a local operation or approval', oracle: 'inventorySelectionChangeAcceptance',
     mutate: text => replaceOnce(text,
-      'return !!original && !!current && original.entryVersion !== current.cli.entries.find(entry => entry.command === executable)?.entryVersion;',
+      'return !selected || cliEntryVersion(original) !== cliEntryVersion(selected);',
       'return false;') },
   { id: 'restore-catalog-entry-cap', scenario: 'BT_Y137', file: 'src/cli-catalog.ts', acceptance: 'tests/automatic-cli-catalog-acceptance.ts',
     entry: "await import('./tests/automatic-cli-catalog-acceptance.ts').then(m => m.unlimitedCatalogAcceptance());",

@@ -1,7 +1,7 @@
 import { fixtureCheck, withFixtureAcceptance } from './delivery-protocol-fixture.js';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
-import { mkdtemp, mkdir, readFile, realpath, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, mkdir, readFile, realpath, writeFile } from 'node:fs/promises';
 import { tmpdir, userInfo } from 'node:os';
 import { join } from 'node:path';
 import type { AddressInfo } from 'node:net';
@@ -14,7 +14,7 @@ import { WebService } from '../src/web/service.js';
 import { createWebServer } from '../src/web/http.js';
 import type { RoomSnapshot, WebHostApproval, WebRoom } from '../src/web/contracts.js';
 import type { LocalAction } from '../src/local-operation.js';
-import { localConfig } from './local-tools-fixture.js';
+import { localConfig, removeFixture } from './local-tools-fixture.js';
 import { modelResponse } from './model-regeneration-fixture.js';
 
 export async function hostUntil<T>(read: () => T | Promise<T>, accept: (value: T) => boolean): Promise<T> {
@@ -27,7 +27,7 @@ export class HostApprovalFixture {
   requests: { messages: { role: string; content: string }[] }[] = [];
   action!: LocalAction;
   hostCommands = 1;
-  runtimeOptions: Partial<Pick<LocalRuntimeOptions, 'cliCatalog' | 'cliCatalogFile' | 'catalogRefreshIntervalMs' | 'commandEnv'>> = {};
+  runtimeOptions: Partial<Pick<LocalRuntimeOptions, 'cliCatalog' | 'cliCatalogFile' | 'catalogRefreshIntervalMs' | 'commandEnv' | 'skillRoots'>> = {};
   beforeOwnerResponse?: (request: HostApprovalFixture['requests'][number]) => Promise<Response | void>;
   sandboxBackend?: CliBackend;
   private previousToken = process.env.EXAMPLE_CLI_TOKEN;
@@ -116,6 +116,6 @@ setTimeout(() => { process.stdout.write(token.slice(9) + '\\n'); }, 5);
     await this.service?.close(); await this.runtime?.close();
     if (this.previousToken === undefined) delete process.env.EXAMPLE_CLI_TOKEN; else process.env.EXAMPLE_CLI_TOKEN = this.previousToken;
     if (this.previousModelKey === undefined) delete process.env.FIXTURE_MODEL_KEY; else process.env.FIXTURE_MODEL_KEY = this.previousModelKey;
-    if (this.root) await rm(this.root, { recursive: true, force: true });
+    if (this.root) await removeFixture(this.root);
   }
 }

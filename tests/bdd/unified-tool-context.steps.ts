@@ -38,8 +38,8 @@ Then('模型应收到内置接口目录规模与获准网页工具且尚未默�
   assert.equal(proof.inventory.cli.entries.length, 0);
   assert.equal(proof.inventory.skills.skillCount, 29);
   assert.equal(proof.inventory.skills.skills.length, 0);
-  assert(proof.inventory.interfaces.some(tool => tool.type === 'web_fetch'));
-  assert(proof.inventory.interfaces.some(tool => tool.type === 'web_search'));
+  assert(proof.inventory.actions.includes('web_fetch'));
+  assert(proof.inventory.actions.includes('web_search'));
 });
 Then('同名工具的沙盒与宿主能力前提和授权要求应分别保留', function (this: SpecWorld) {
   const proof = state(this).complete; assert(proof);
@@ -179,7 +179,7 @@ Then('系统应如实给出已接入内容与自动发现显式配置不完整�
 Then('不得虚构目录外工具已安装已登录可联网或已获授权', function (this: SpecWorld) {
   const proof = state(this).incomplete; assert(proof);
   assert.equal(proof.inventory.cli.entries.length, 0); assert.equal(proof.inventory.executionAuthority, false); assert.equal(proof.executions, 0);
-  if (proof.kind === '宿主MCP未接入本服务') assert(!proof.inventory.interfaces.some(tool => tool.type.startsWith('mcp')));
+  if (proof.kind === '宿主MCP未接入本服务') assert(!proof.inventory.actions.some(name => name.startsWith('mcp')));
 });
 Then('同一代技能源完整性应在统一目录本地技能目录和宿主发现接口中保持一致', function (this: SpecWorld) {
   const proof = state(this).incomplete; assert(proof);

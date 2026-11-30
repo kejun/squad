@@ -220,12 +220,13 @@ export interface TaskContext extends Fence {
   review?: ReviewRound;
   discussion?: DiscussionRound;
   inputAnalyses?: InputAnalysis[];
+  skillCatalogId?: string;
   localSkillVersions?: SkillBinding[];
   hostSession?: HostSessionGrant | undefined;
   hostRetryRequests?: HostRetryRequest[];
   hostRetryBatch?: HostRetryBatch | undefined;
 }
-export interface TaskInput { taskId: string; owner: string; config: TeamConfig; goal: Goal; at: number; message: Message; history?: ConversationHistory; reviewTargets?: string[]; reviewParallel?: true; sourceArtifact?: ArtifactSource; analyzeRequest?: boolean; executionMemory?: TaskExecutionMemory; queued?: boolean }
+export interface TaskInput { skillCatalogId?: string; taskId: string; owner: string; config: TeamConfig; goal: Goal; at: number; message: Message; history?: ConversationHistory; reviewTargets?: string[]; reviewParallel?: true; sourceArtifact?: ArtifactSource; analyzeRequest?: boolean; executionMemory?: TaskExecutionMemory; queued?: boolean }
 export interface Envelope { id: string; at: number; fence?: Fence; workId?: string; attempt?: number }
 export type Decision =
   | { action: 'continue'; reason: string }
@@ -271,7 +272,7 @@ export type TaskEvent = Envelope & (
   | { type: 'FAILURE_SIGNAL'; operation: string; parameters: string; resource: string; error: string; result: string }
   | { type: 'BOARD_WRITE'; author: string; entryId: string; baseRevision?: number; text: string; kind: BoardEntry['kind']; sources: string[] }
   | { type: 'ARTIFACT'; artifact: Omit<Artifact, 'goalVersion' | 'documentId' | 'revision' | 'replacesArtifactId'> }
-  | { type: 'CLAIM'; intentId: string }
+  | { type: 'CLAIM'; intentId: string; skillCatalogId?: string }
   /** Host-only actor protocol; public command and sandbox adapters must not authorize it. */
   | { type: 'EXECUTION_START'; intentId: string; attempt: number }
   | { type: 'EXECUTION_RECONCILE' }

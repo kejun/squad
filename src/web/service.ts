@@ -102,7 +102,8 @@ export class WebService {
     this.debugJournal = debugEnabled ? new DebugJournal() : null;
     this.engine = new TeamEngine(this.store, config, Date.now,
       this.debugJournal ? (roomId, frame) => this.debugJournal!.append(roomId, frame) : undefined,
-      localRuntime ? () => localRuntime.executionMemoryInventory() : undefined);
+      localRuntime ? () => localRuntime.executionMemoryInventory() : undefined,
+      localRuntime ? () => localRuntime.skillCatalogId : undefined);
     this.db.exec(`
       CREATE TABLE IF NOT EXISTS web_rooms(id TEXT PRIMARY KEY, title TEXT NOT NULL, createdAt INTEGER NOT NULL);
       CREATE TABLE IF NOT EXISTS web_events(
@@ -781,7 +782,7 @@ export class WebService {
         const tracedScope: WorkScope = {
           sessionId: roomId,
           get coordinationView() { return scope.coordinationView; },
-          ...(scope.planningSkillHints ? { planningSkillHints: scope.planningSkillHints } : {}),
+          ...(scope.skillDirectory ? { skillDirectory: scope.skillDirectory } : {}),
           ...(scope.receiptSources ? { receiptSources: scope.receiptSources } : {}),
           ...(scope.observeModel ? { observeModel: scope.observeModel } : {}),
           ...(scope.recordToolFailure ? { recordToolFailure: scope.recordToolFailure } : {}),
@@ -791,17 +792,18 @@ export class WebService {
             get sharedToolKnowledge() { return scope.localTools!.sharedToolKnowledge; },
             get toolExperiences() { return scope.localTools!.toolExperiences; },
             get toolInventory() { return scope.localTools!.toolInventory; },
+            get catalogInventory() { return scope.localTools!.catalogInventory; },
             get toolGuidance() { return scope.localTools!.toolGuidance; },
             invoke: async (action, messages, toolSignal, requested) => {
-              const labels = { discoverHost: "发现宿主能力", listSkills: "查看本地技能", loadSkill: "激活本地技能", readSkillResource: "读取技能资源", readEvidence: "查读执行证据", readArtifact: "查读历史产物", runCli: "执行本地命令", verifyWorkspace: "核对工程版本" };
+              const labels = { invokeSkill: "选择宿主技能", discoverHost: "发现宿主能力", listSkills: "查看本地技能", loadSkill: "激活本地技能", readSkillResource: "读取技能资源", readEvidence: "查读执行证据", readArtifact: "查读历史产物", runCli: "执行本地命令", verifyWorkspace: "核对工程版本" };
               this.append(roomId, work, "tool-start", labels[action.type], JSON.stringify(this.localRuntime!.clean(action)));
               let operationId: string | undefined;
               const result = await scope.localTools!.invoke(action, messages, toolSignal, id => {
                 operationId = id;
                 requested?.(id);
               });
-              const receipt = isSavedRead(action) ? { ok: result.ok, code: result.code } : result;
-              this.append(roomId, work, "tool-result", action.type === "runCli" ? "本地命令结束" : isSavedRead(action) ? "保存内容查读结束" : "本地技能操作完成", JSON.stringify({ operationId, ...receipt }));
+              const receipt = action.type !== "invokeSkill" && isSavedRead(action) ? { ok: result.ok, code: result.code } : result;
+              this.append(roomId, work, "tool-result", action.type === "runCli" ? "本地命令结束" : action.type !== "invokeSkill" && isSavedRead(action) ? "保存内容查读结束" : "本地技能操作完成", JSON.stringify({ operationId, ...receipt }));
               return result;
             },
             resume: async (operationId, toolSignal) => {

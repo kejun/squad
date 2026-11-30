@@ -115,7 +115,13 @@ function discoverHostForModel(message: Record<string, unknown>): Record<string, 
   const data = record(message.data);
   const skills = record(data?.skills);
   if (!skills || !Array.isArray(skills.skills)) return undefined;
-  return { ...message, data: { ...data, skills: { ...skills,
+  const cli = record(data?.cli), catalog = record(cli?.catalog);
+  const compactCli = cli && catalog && Array.isArray(catalog.entries) ? { ...cli, catalog: { ...catalog,
+    entries: catalog.entries.map(value => {
+      const entry = record(value);
+      return { command: entry?.command, description: entry?.description, execution: entry?.execution };
+    }) } } : cli;
+  return { ...message, data: { ...data, cli: compactCli, skills: { ...skills,
     skills: skills.skills.flatMap(value => {
       const skill = record(value);
       return skill ? [{ skillId: skill.skillId, name: skill.name, description: skill.description }] : [];
@@ -129,7 +135,12 @@ function currentToolBody(message: Record<string, unknown>, sources: ReceiptSourc
   if (message.type !== 'local_tool_result') return undefined;
   const data = record(message.data);
   const op = sources.operations.find(item => item.id === message.operationId);
-  if (!data || op?.status !== 'succeeded' || !op.result?.ok) return undefined;
+  if (!data || !op?.result) return undefined;
+  if (op.action.type === 'runCli' && op.skillBindings?.length) {
+    const { stdout, stderr, exitCode, truncated, execution, artifact } = data;
+    return { ...message, data: { stdout, stderr, exitCode, truncated, execution, artifact } };
+  }
+  if (op.status !== 'succeeded' || !op.result.ok) return undefined;
   if (op.action.type === 'runCli' && [data.stdout, data.stderr].some(stream => typeof stream === 'string' && stream.length > savedPageCodePoints && codePointLength(stream) > savedPageCodePoints)) {
     const { logId, sessionId, processRecorded, capturedEvidence, invocation, ...body } = data;
     return { ...message, data: body };
