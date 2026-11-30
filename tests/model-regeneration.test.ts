@@ -22,7 +22,8 @@ describe('model output regeneration', () => {
     expect(f.requests).toHaveLength(2);
     const original = fixtureWorkInput(f.requests[0]);
     const { retryDiagnostic, ...retried } = fixtureWorkInput(f.requests[1]).context;
-    expect(retryDiagnostic).toEqual({ code: 'CHECK_INVALID_RESULT' });
+    expect(retryDiagnostic).toEqual({ code: 'CHECK_INVALID_RESULT', outputIssue: 'invalid_work_output', invalidFields: ['criteriaResults'],
+      fieldRequirements: { criteriaResults: 'Provide an array with one judgment per supplied requirement.' } });
     expect(retried).toEqual(original.context);
     expect(fixtureWorkInput(f.requests[1]).workId).toBe(original.workId);
     expect(f.h.context().outcome).toBe('complete');

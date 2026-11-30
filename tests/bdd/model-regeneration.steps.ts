@@ -37,7 +37,10 @@ When('执行这次模型检查', async function (this: SpecWorld) {
   const s = state(this);
   try {
     await s.fixture.run();
-    if (s.fixture.h.engine.pending(s.fixture.h.room, s.fixture.h.task).some(work => work.kind === 'check')) await s.fixture.run();
+    for (let remaining = s.fixture.h.config.limits.checks; remaining > 0; remaining--) {
+      if (!s.fixture.h.engine.pending(s.fixture.h.room, s.fixture.h.task).some(work => work.kind === 'check')) break;
+      assert(await s.fixture.run());
+    }
   } catch (error) { if (!s.expectFailure) throw error; s.failure = error; }
 });
 Then('应重新请求一次并只提交合法检查结果', function (this: SpecWorld) {
@@ -64,7 +67,7 @@ Then('首检与补试的协议应明确要求检查标识和逐项结果两个�
   const retried = fixtureWorkInput(requests[1]);
   const { retryDiagnostic, ...materials } = retried.context;
   assert.equal(retried.workId, original.workId);
-  assert.deepEqual(retryDiagnostic, { code: 'CHECK_INVALID_RESULT', outputIssue: 'invalid_type' });
+  assert.partialDeepStrictEqual(retryDiagnostic, { code: 'CHECK_INVALID_RESULT', outputIssue: 'invalid_type', invalidFields: ['type'] });
   assert.deepEqual(materials, original.context);
 });
 
@@ -85,14 +88,110 @@ Then('应带校验反馈重新生成且只应用合法动作', function (this: S
   else { assert.equal(f.h.view().phase, 'running'); assert.equal(c.trace.filter(t => t.event === 'COORDINATE').length, 1); }
 });
 
-Given('格式修正的共享重试额度充足且模型持续返回不合规检查', function (this: SpecWorld) {
-  setup(this, 'check', { retries: 5 }).fallback = badModelOutput('criteriaResults缺失');
+const rejectedMarker = 'private-invalid-model-output';
+Given('模型首先返回{string}且重写后提供合法结果', function (this: SpecWorld, issue: string) {
+  if (issue === '协调员返回不存在的成员且漏写问题') {
+    const f = setup(this, 'facilitator');
+    f.replies = [{ type: 'decision', decision: { action: 'assist', target: rejectedMarker, expected: '返回核对结果', reason: '需要协助' } }, f.fallback];
+    return;
+  }
+  const f = setup(this, 'owner');
+  if (issue === '负责人返回多个错误字段') f.replies = [{ type: 'answer', text: { rejectedMarker }, status: rejectedMarker }, f.fallback];
+  else if (issue === '负责人返回额外字段') f.replies = [{ type: 'answer', text: '普通答复', invalidFields: [rejectedMarker] }, f.fallback];
+  else if (issue === '负责人请求自己协助') f.replies = [{ type: 'help', target: f.work.target, expected: '确认结果', question: '请协助' }, f.fallback];
+  else if (issue === '负责人返回损坏的 JSON') f.replies = [`{"type":"answer","text":"${rejectedMarker}`, f.fallback];
+  else if (issue === '负责人返回不受支持的原生调用') f.responseFactory = index => index === 0
+    ? Response.json({ choices: [{ finish_reason: 'tool_calls', message: { content: null, tool_calls: [{ function: { name: rejectedMarker } }] } }] })
+    : modelResponse(f.fallback);
+  else if (issue === '负责人返回空的完成消息') f.responseFactory = index => index === 0
+    ? Response.json({ choices: [{ finish_reason: 'stop', message: { content: null } }] }) : modelResponse(f.fallback);
+  else assert.fail(issue);
 });
-Then('实际检查请求应为2次且仅消耗一次技术补试', function (this: SpecWorld) {
+const expectedFieldExplanations: Record<string, RegExp> = {
+  'decision.target': /configured member other than the current owner/,
+  'decision.question': /specific nonempty question/,
+  text: /nonempty string/,
+  status: /success, partial, or failed/,
+  response: /one complete JSON object/,
+  additionalProperties: /Remove keys outside/,
+  target: /configured member other than the current owner/,
+  type: /allowed response types.*check/,
+  criteriaResults: /array with one judgment per supplied requirement/,
+  'criteriaResults[].criterionId': /every exact ID/,
+  'criteriaResults[0].source.id': /exact source ID/,
+};
+function assertFieldExplanations(value: { invalidFields: string[]; fieldRequirements: Record<string, string> }, fields: string) {
+  assert.deepEqual(value.invalidFields, fields.split(','));
+  for (const field of value.invalidFields) assert.match(value.fieldRequirements[field]!, expectedFieldExplanations[field]!, field);
+}
+Then('重写请求应指出{string}及具体要求且原错误内容不进入请求', function (this: SpecWorld, fields: string) {
   const f = state(this).fixture;
   assert.equal(f.requests.length, 2);
-  assert.equal(f.h.context().usage.retries, 1);
-  assert.equal(f.h.context().usage.checks, 2);
+  const message = f.requests[1]!.messages.at(-1)!;
+  const feedback = JSON.parse(message.content);
+  assert.equal(feedback.type, 'model_output_validation_error');
+  assert.match(feedback.instruction, /one complete JSON object for the same work and goal/);
+  assertFieldExplanations(feedback, fields);
+  assert(!JSON.stringify(f.requests[1]).includes(rejectedMarker));
+  assert(!JSON.stringify(f.h.context().trace).includes(rejectedMarker));
+});
+Then('检查补试应明确说明{string}的问题以及原验收约束', function (this: SpecWorld, fields: string) {
+  const f = state(this).fixture;
+  const initial = fixtureWorkInput(f.requests[0]);
+  const { retryDiagnostic, ...replayed } = fixtureWorkInput(f.requests[1]).context;
+  assert.deepEqual(replayed, initial.context);
+  assertFieldExplanations(retryDiagnostic as Parameters<typeof assertFieldExplanations>[0], fields);
+  assert(!JSON.stringify(retryDiagnostic).includes('foreign'));
+  assert.match(f.requests[1]!.messages[0]!.content, /rewrite one complete check object covering every requirement/);
+});
+
+Given('检查额度足够但只剩两次重试，模型持续返回不合规检查', function (this: SpecWorld) {
+  setup(this, 'check', { retries: 2, checks: 5 }).fallback = badModelOutput('criteriaResults缺失');
+});
+Then('实际检查请求应为3次且耗尽两次重试额度', function (this: SpecWorld) {
+  const f = state(this).fixture;
+  assert.equal(f.requests.length, 3);
+  assert.equal(f.h.context().usage.retries, 2);
+  assert.equal(f.h.context().usage.checks, 3);
+});
+Given('负责人连续提交不同的格式错误结果再提交合法结果', function (this: SpecWorld) {
+  const f = setup(this, 'owner', { retries: 2 });
+  f.replies = [`{"type":"answer","text":"${rejectedMarker}`, { type: 'answer', text: 1, status: rejectedMarker }, f.fallback];
+});
+Then('两次重写应分别只有最新的校验反馈且只保存合法结果', function (this: SpecWorld) {
+  const f = state(this).fixture;
+  assert.equal(f.requests.length, 3);
+  assert.equal(f.h.context().usage.retries, 2);
+  const feedback = (index: number) => f.requests[index]!.messages.filter(message => message.content.includes('"type":"model_output_validation_error"'))
+    .map(message => JSON.parse(message.content));
+  assert.deepEqual(feedback(1).map(item => item.invalidFields), [['response']]);
+  assert.deepEqual(feedback(2).map(item => item.invalidFields), [['text', 'status']]);
+  assert(!JSON.stringify(f.requests.slice(1)).includes(rejectedMarker));
+  assert.equal(f.h.context().trace.filter(event => event.event === 'DELIVER').length, 1);
+  assert(f.h.context().candidate?.text.includes('合法完整结果'));
+});
+Given('核检员连续返回两个不同的格式错误再提交合法结果', function (this: SpecWorld) {
+  const f = setup(this, 'check', { retries: 2 });
+  f.replies = [{ type: 'check' }, { type: 'answer', text: rejectedMarker }, goodModelOutput('check')];
+});
+Then('每次补试携带最新字段并且最终只提交一次合法检查', function (this: SpecWorld) {
+  const f = state(this).fixture;
+  assert.equal(f.requests.length, 3);
+  assert.equal(f.h.context().usage.retries, 2);
+  const initial = fixtureWorkInput(f.requests[0]);
+  const first = fixtureWorkInput(f.requests[1]);
+  const second = fixtureWorkInput(f.requests[2]);
+  const { retryDiagnostic: firstDiagnostic, ...firstContext } = first.context;
+  const { retryDiagnostic: secondDiagnostic, ...secondContext } = second.context;
+  assert.deepEqual(firstContext, initial.context);
+  assert.deepEqual(secondContext, initial.context);
+  assert.equal(first.workId, initial.workId);
+  assert.equal(second.workId, initial.workId);
+  assert.partialDeepStrictEqual(firstDiagnostic, { invalidFields: ['criteriaResults'] });
+  assert.partialDeepStrictEqual(secondDiagnostic, { invalidFields: ['type'] });
+  assert(!JSON.stringify(f.requests.slice(1)).includes(rejectedMarker));
+  assert.equal(f.h.context().trace.filter(event => event.event === 'CHECK_RESULT').length, 1);
+  assert.equal(f.h.context().outcome, 'complete');
 });
 Then('应完成交付并由核检员说明失败而不安排作者重写', function (this: SpecWorld) {
   const { h } = state(this).fixture;

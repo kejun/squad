@@ -74,7 +74,8 @@ Then('渐进式工具上下文应包含已召回 CLI 条目', function (this: Sp
 });
 Then('未召回条目仍应通过发现动作可取回', function (this: SpecWorld) {
   const proof = state(this).merged; assert(proof);
-  assert(!proof.followUp.cli.entries.some(entry => entry.command === 'pdftotext'));
+  assert(!proof.recalled.entries.some(entry => entry.command === 'filler-69'));
+  assert(!proof.followUp.cli.entries.some(entry => entry.command === 'filler-69'));
 });
 
 Then('生成目录上下文不得启动命令或授予执行权限', function (this: SpecWorld) {

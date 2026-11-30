@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import { catalogWindow, matchesCatalogQuery, normalizeCatalogQuery } from './catalog-search.js';
-import { recallCatalogEntries, type CatalogRecallMatch } from './catalog-bm25.js';
+import { recallCatalogEntries, type CatalogBm25Index, type CatalogRecallMatch } from './catalog-bm25.js';
 import { recommendMetadata } from './tool-recommendation.js';
 
 export interface CliUsageMetadata {
@@ -125,13 +125,14 @@ export class CliCatalog {
     const page = catalogWindow(matches, this.catalogVersion, q, cursor, () => new CliCatalogError('CLI_CATALOG_CURSOR_INVALID'));
     return { catalogVersion: this.catalogVersion, configuration: structuredClone(this.configuration), entries: structuredClone(page.entries), nextCursor: page.nextCursor };
   }
-  recall({ query, terms, commands, cursor }: { query?: string; terms?: string[]; commands?: string[]; cursor?: string } = {}): CliCatalogPage {
+  recall({ query, terms, commands, cursor }: { query?: string; terms?: string[]; commands?: string[]; cursor?: string } = {}, index?: CatalogBm25Index): CliCatalogPage {
     const q = normalizeCatalogQuery([query, ...(terms ?? [])].filter(Boolean).join(' '));
-    const recalled = recallCatalogEntries(this.entries, {
+    const input = {
       ...(query ? { query } : {}),
       ...(terms ? { terms } : {}),
       ...(commands ? { commands } : {}),
-    });
+    };
+    const recalled = index ? index.recall(input) : recallCatalogEntries(this.entries, input);
     const entries = recalled.matches.map(match => match.entry);
     const page = catalogWindow(entries, this.catalogVersion, q, cursor, () => new CliCatalogError('CLI_CATALOG_CURSOR_INVALID'));
     return {

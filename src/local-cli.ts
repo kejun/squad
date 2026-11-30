@@ -54,7 +54,7 @@ export function minimalCliEnvironment(workspace: string, extra: Record<string, s
     ...extra, NODE_OPTIONS: '', BASH_ENV: '', ENV: '', LD_PRELOAD: '', DYLD_INSERT_LIBRARIES: '' };
 }
 export const hostIdentity = () => ({ host: hostname(), account: userInfo().username });
-/** Only a committed one-command approval may use this environment. Never launch a login shell. */
+/** Used behind the committed host start authorization for the exact command. */
 export function hostCliEnvironment(extra: Record<string, string> = {}, privateValues: string[] = []): Record<string, string> {
   const entries = Object.entries({ ...process.env, ...extra }).filter(([key, value]) => value !== undefined
     && !/^(SQUAD_|SRT_|MODEL_|WEB_|CLOUDFLARE_|OPENAI_|ANTHROPIC_)/.test(key) && !privateValues.includes(value));

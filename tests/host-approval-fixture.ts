@@ -27,7 +27,7 @@ export class HostApprovalFixture {
   requests: { messages: { role: string; content: string }[] }[] = [];
   action!: LocalAction;
   hostCommands = 1;
-  runtimeOptions: Partial<Pick<LocalRuntimeOptions, 'cliCatalog' | 'cliCatalogFile' | 'catalogRefreshIntervalMs' | 'commandEnv' | 'skillRoots'>> = {};
+  runtimeOptions: Partial<Pick<LocalRuntimeOptions, 'cliCatalog' | 'cliCatalogFile' | 'catalogRefreshIntervalMs' | 'commandEnv' | 'skillRoots' | 'acquisitionReaders'>> = {};
   beforeOwnerResponse?: (request: HostApprovalFixture['requests'][number]) => Promise<Response | void>;
   sandboxBackend?: CliBackend;
   private previousToken = process.env.EXAMPLE_CLI_TOKEN;
@@ -72,7 +72,7 @@ setTimeout(() => { process.stdout.write(token.slice(9) + '\\n'); }, 5);
     this.url = `http://127.0.0.1:${(this.server.address() as AddressInfo).port}`;
   }
   route() { return `/api/rooms/${this.room.id}`; }
-  submit() { const reply = this.service.submit(this.room.id, { id: randomUUID(), text: '执行命令并返回结果' }); this.taskId = reply.taskId!; return reply; }
+  submit(text = '执行命令并返回结果') { const reply = this.service.submit(this.room.id, { id: randomUUID(), text }); this.taskId = reply.taskId!; return reply; }
   snapshot() { return this.service.snapshot(this.room.id); }
   approval() { return hostUntil(() => this.snapshot().hostApprovals ?? [], list => list.length === 1).then(list => list[0]!); }
   operation() { return this.service.engine.view(this.room.id, this.taskId)?.context.intents.flatMap(w => w.localOperations ?? [])[0]; }

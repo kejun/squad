@@ -17,11 +17,13 @@ const allowed = setup(3);
 assert.equal(allowed.repair('invalid_json').code, 'OUTPUT_REPAIR_NOT_ALLOWED');
 assert(allowed.repair().ok);
 assert(allowed.model.send({ type: 'CONSUME', intentId: allowed.work.id, fence: allowed.work }).ok);
-assert.equal(allowed.repair().code, 'OUTPUT_REPAIR_EXHAUSTED');
+assert(allowed.repair().ok);
+assert(allowed.model.send({ type: 'CONSUME', intentId: allowed.work.id, fence: allowed.work }).ok);
+assert.equal(allowed.repair().code, 'CHECK_BUDGET_EXHAUSTED');
 assert(reportHandoff(allowed.model, allowed.work).ok);
 assert.equal(allowed.model.c.outcome, 'complete');
-assert.equal(allowed.model.c.usage.checks, 2);
-assert.equal(allowed.model.c.usage.retries, 1);
+assert.equal(allowed.model.c.usage.checks, 3);
+assert.equal(allowed.model.c.usage.retries, 2);
 assert.equal(allowed.model.c.deliveryCycle?.retry, undefined);
 
 const exhausted = setup(1);
@@ -34,7 +36,50 @@ assert(!stopped.repair().ok);
 assert.equal(stopped.model.c.usage.checks, 1);
 assert.equal(stopped.model.c.usage.retries, 0);
 
-console.log('Tool repair: same check, one repair per work, two charged requests, exhaustion and stop guarded.');
+function failedResponse(model: LocalModel, work: ReturnType<typeof claimHandoff>, field?: string) {
+  return model.send({ type: 'WORK_FAILED', intentId: work.id, attempt: work.attempt, fence: work, transient: true,
+    reason: field ? '无效结构' : '临时不能连接供应商',
+    ...(field ? { checkDiagnostic: { code: 'CHECK_INVALID_RESULT', outputIssue: 'invalid_work_output', invalidFields: [field] } } : {}) });
+}
+
+function manualCheckModel() {
+  const { model, work } = setup(4);
+  const results = model.c.candidate!.acceptance!.criteria.map(criterion => ({ criterionId: criterion.id, status: 'failed' as const, reason: '尚未核查' }));
+  assert(reportHandoff(model, work, results).ok);
+  assert(model.send({ type: 'CONTINUE', retryCheck: true }).ok);
+  return model;
+}
+
+function assertStructuredRewrite(manual: boolean) {
+  const { model, work } = manual ? (() => { const model = manualCheckModel(); return { model, work: claimHandoff(model, 'check') }; })() : setup(4);
+  const revision = model.c.candidate!.revision;
+  assert(failedResponse(model, work, 'type').ok);
+  assert.deepEqual(model.c.deliveryCycle?.retry, { workId: work.id, status: 'reserved' });
+  const second = claimHandoff(model, 'check');
+  assert.equal(second.id, work.id);
+  assert(failedResponse(model, second, 'criteriaResults').ok);
+  assert.deepEqual(model.c.deliveryCycle?.retry, { workId: work.id, status: 'reserved' });
+  assert(model.send({ type: 'RECOVER', config: model.c.config }).ok);
+  const third = claimHandoff(model, 'check');
+  assert.equal(third.id, work.id);
+  assert.equal(third.deadline, work.deadline);
+  assert.equal(model.c.candidate!.revision, revision);
+  assert.deepEqual(third.checkDiagnostics?.map(item => item.diagnostic.invalidFields), [['type'], ['criteriaResults']]);
+  assert(reportHandoff(model, third).ok);
+  assert.equal(model.c.outcome, 'complete');
+  assert.equal(model.c.usage.checks, manual ? 4 : 3);
+  assert.equal(model.c.usage.retries, 2);
+}
+
+assertStructuredRewrite(false);
+assertStructuredRewrite(true);
+const manualTransport = manualCheckModel();
+assert(failedResponse(manualTransport, claimHandoff(manualTransport, 'check')).ok);
+assert.equal(manualTransport.c.outcome, 'complete');
+assert.equal(manualTransport.c.usage.retries, 0);
+assert.equal(manualTransport.c.deliveryCycle?.retry, undefined);
+
+console.log('Structured check and tool repairs: two rewrites, original scope and deadline, persisted permit, budget and stop protected.');
 
 const map = new CapacityModel(input => { input.config.limits.retries = 1; });
 map.claim(); map.consume(); assert(map.interpret().ok);

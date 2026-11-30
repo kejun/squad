@@ -112,15 +112,21 @@ Then('交付判据应保留原有内容', function (this: SpecWorld) {
   assert.deepEqual(acceptanceCriteria(fixture(this).context()).map(item => item.text), websiteRequirements);
 });
 
-When('意图模型返回合法目标和格式无效的关键结果', async function (this: SpecWorld) {
-  await interpret(fixture(this), { ...websiteIntent, okr: { keyResults: [{ text: '访客能打开作品详情', status: 'done' }] } });
-});
-Then('应丢弃无效的关键结果并在一次解析后安排主笔', function (this: SpecWorld) {
+When('意图模型先返回格式无效的关键结果再提供合法解析', async function (this: SpecWorld) {
   const f = fixture(this);
-  assert.equal(f.requests.length, 1);
-  assert.equal(f.context().usage.retries, 0);
+  f.replies.push({ type: 'interpretation', spec: websiteIntent });
+  f.replies.unshift({ type: 'interpretation', spec: { ...websiteIntent, okr: { keyResults: [{ text: '访客能打开作品详情', status: 'done' }] } } });
+  assert(await f.run());
+});
+Then('应指出关键结果的格式问题且只使用正确解析安排主笔', function (this: SpecWorld) {
+  const f = fixture(this);
+  assert.equal(f.requests.length, 2);
+  assert.equal(f.context().usage.retries, 1);
+  const feedback = JSON.parse(f.requests[1]!.messages.at(-1)!.content);
+  assert.deepEqual(feedback.invalidFields, ['okr']);
+  assert.match(feedback.fieldRequirements.okr, /status pending, inProgress or achieved/);
   assert.equal(f.context().inputAnalyses?.[0]?.spec?.objective, websiteObjective);
-  assert.equal(f.context().inputAnalyses?.[0]?.spec?.okr, undefined);
+  assert.deepEqual(f.context().inputAnalyses?.[0]?.spec?.okr, websiteIntent.okr);
   assert.deepEqual(f.engine.pending(f.room, f.task).map(work => work.kind), ['owner']);
 });
 

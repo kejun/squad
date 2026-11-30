@@ -34,7 +34,7 @@ Given('负责人请求将本地 Markdown 转为一个声明的网页交付文件
 When('转换命令生成网页而后续模型工具请求修正仍失败', async function (this: SpecWorld) {
   const fixture = fixtures.get(this)!;
   const malformed = { type: 'runCli', executable: 'node', args: 'bad arguments' };
-  fixture.replies.push(convert(), { type: 'discoverHost', commands: ['node'] }, malformed, malformed);
+  fixture.replies.push(convert(), { type: 'discoverHost', commands: ['node'] }, malformed, { type: 'unrepairable' });
   assert(await fixture.runner().runOne(fixture.h.room, fixture.h.task));
 });
 

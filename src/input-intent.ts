@@ -83,13 +83,6 @@ export function inputReferences(c: TaskContext): InputReference[] {
     item.kind === ref.kind && item.id === ref.id && item.taskId === ref.taskId) === index);
 }
 
-/** Optional model guidance must not invalidate an otherwise usable interpretation. */
-export function omitInvalidOkr(spec: unknown): unknown {
-  if (!spec || typeof spec !== 'object' || !('okr' in spec) || okrSchema.safeParse(spec.okr).success) return spec;
-  const { okr: _invalid, ...intent } = spec;
-  return intent;
-}
-
 /** Schema validity alone grants no scheduling authority or reference identity. */
 export function validInputIntent(value: unknown, action: unknown, references: readonly InputReference[], maxPartitions?: number): value is InputIntentSpec {
   return inputIntentProblems(value, action, references, maxPartitions).length === 0;

@@ -22,6 +22,8 @@ export interface CheckDiagnostic {
   criterionId?: string;
   missingCriterionIds?: string[];
   outputIssue?: import('./types.js').ModelOutputIssue;
+  invalidFields?: readonly string[];
+  fieldRequirements?: Readonly<Record<string, string>>;
   sourceId?: string;
   quoteLength?: number;
   location?: { field: 'stdout' | 'stderr' | 'content'; offset: number; matchedPrefixLength: number };
@@ -150,6 +152,30 @@ const judgmentsSchema = z.array(z.discriminatedUnion('status', [
 
 export function validCriterionJudgments(value: unknown): value is CriterionJudgment[] {
   return judgmentsSchema.safeParse(value).success;
+}
+
+const criterionRequirements: Record<string, string> = {
+  criterionId: 'Use the exact ID of a supplied requirement.',
+  status: 'Use passed, failed or unverified.',
+  reason: 'Provide a nonempty reason for failed or unverified. For passed, omit it or provide a nonempty string.',
+  source: 'Omit source or provide an object with id and a verbatim quote.',
+  id: 'Use an exact source ID from the supplied source index or material you read.',
+  quote: 'Provide a nonempty verbatim quote of at most 400 characters.',
+  additionalProperties: 'Remove keys outside the check judgment schema.',
+};
+/** Only known schema keys and array positions cross the diagnostic boundary. */
+export function criterionFieldProblems(value: unknown): Record<string, string> {
+  if (!Array.isArray(value)) return { criteriaResults: 'Provide an array with one judgment per supplied requirement.' };
+  const parsed = judgmentsSchema.safeParse(value);
+  if (parsed.success) return {};
+  return Object.fromEntries(parsed.error.issues.slice(0, 12).map(({ path, code }) => {
+    const [index, ...keys] = path;
+    const root = typeof index === 'number' ? `criteriaResults[${index}]` : 'criteriaResults';
+    const names = keys.filter((key): key is string => typeof key === 'string' && Object.hasOwn(criterionRequirements, key));
+    if (code === 'unrecognized_keys') names.push('additionalProperties');
+    const expected = criterionRequirements[names.at(-1) ?? ''] ?? 'Provide a judgment object with criterionId and status.';
+    return [[root, ...names].join('.'), expected];
+  }));
 }
 
 export function judgmentsProblem(criteria: readonly AcceptanceCriterion[], results: unknown,

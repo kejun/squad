@@ -27,6 +27,8 @@ export interface CliAcquisitionReader {
   /** Explicit provider-specific content fields, never inferred from generic description/title metadata. */
   fields?: { ids: string[]; bodies: string[] };
   reading?: DocumentReadingContract;
+  /** Host operator assertion about the reviewed installation, scoped by reading and the exact arguments. */
+  hostRead?: { executablePath: string; executableHash: string };
 }
 
 export class AcquisitionReaderConfigurationError extends Error {
@@ -70,7 +72,7 @@ export function parseCliAcquisitionReaders(value: unknown): CliAcquisitionReader
   const readers: CliAcquisitionReader[] = [];
   for (const raw of value as unknown[]) {
     if (!raw || typeof raw !== 'object' || Array.isArray(raw)
-      || !keys(raw, ['id', 'version', 'command', 'argsPrefix', 'format', 'resource', 'documentIdArgument', 'fields', 'reading'])) throw new AcquisitionReaderConfigurationError();
+      || !keys(raw, ['id', 'version', 'command', 'argsPrefix', 'format', 'resource', 'documentIdArgument', 'fields', 'reading', 'hostRead'])) throw new AcquisitionReaderConfigurationError();
     const item = raw as Record<string, unknown>;
     if (!text(item.id, 128) || !text(item.version, 128) || typeof item.command !== 'string'
       || !/^[A-Za-z0-9][A-Za-z0-9._+-]{0,63}$/.test(item.command) || genericCommands.test(item.command)
@@ -91,6 +93,13 @@ export function parseCliAcquisitionReaders(value: unknown): CliAcquisitionReader
       && new Set(resource.documents.map(value => JSON.stringify(resourceIdentity((value as { resource: ResourceIdentity }).resource)))).size === resource.documents.length;
     if (item.reading !== undefined && (!validReadingContract(item.reading) || !['url-argument', 'document-argument'].includes(String(resource.kind))))
       throw new AcquisitionReaderConfigurationError();
+    if (item.hostRead !== undefined) {
+      if (!item.reading || !item.hostRead || typeof item.hostRead !== 'object' || Array.isArray(item.hostRead))
+        throw new AcquisitionReaderConfigurationError();
+      const rule = item.hostRead as Record<string, unknown>;
+      if (!keys(rule, ['executablePath', 'executableHash']) || !text(rule.executablePath) || !rule.executablePath.startsWith('/')
+        || typeof rule.executableHash !== 'string' || !/^[a-f0-9]{64}$/.test(rule.executableHash)) throw new AcquisitionReaderConfigurationError();
+    }
     const validResource = batch || (resource.kind === 'document' ? !!fixed && keys(resource, ['kind', 'service', 'namespace', 'id'])
       : resource.kind === 'document-argument' ? keys(resource, ['kind', 'service', 'namespace', 'index']) && text(resource.service)
         && text(resource.namespace) && argument(resource.index)

@@ -60,7 +60,23 @@ Then('首批应得到{string}且真实回执不得丢失', async function (this:
   if (s.variant === '已有确定回执') { assert.deepEqual(m.c.hostRetryRequests?.map(r => r.status), ['settled', 'active']); assert.deepEqual(m.c.intents.flatMap(w => w.localOperations ?? []).find(op => op.id === s.first), s.firstOperation); }
   else if (s.variant === '后续命令尚未分配') { assert.equal(m.c.hostRetryRequests?.[1]?.status, 'cancelled'); assert.equal(m.c.hostRetryRequests?.[1]?.reason, 'WORK_NOT_STARTED'); }
   else assert.deepEqual(m.c.hostRetryRequests?.map(r => r.status), ['cancelled', 'active']);
-  if (s.fixture) { const f = s.fixture; await hostUntil(() => f.context().trace, t => t.some(e => e.event === 'HOST_RETRY_BATCH_RETIRED')); if (code === 'SELF_DEPENDENCY') { assert(f.context().trace.some(e => e.event === 'REJECTED' && e.detail.endsWith(':SELF_DEPENDENCY'))); assert.equal(f.context().candidate?.revision, s.candidateRevision); } else { assert.notEqual(f.context().candidate?.revision, s.candidateRevision); assert.equal(f.context().candidate?.workId, s.fixtureFirst!.workId); } const first = f.context().intents.find(w => w.id === s.fixtureFirst!.workId)?.localOperations?.find(op => op.id === s.fixtureFirst!.operationId); assert.equal(first?.result?.ok, true); assert.equal(await f.runs(), 'once\n'); }
+  if (s.fixture) {
+    const f = s.fixture;
+    await hostUntil(() => f.context().trace, trace => trace.some(entry => entry.event === 'HOST_RETRY_BATCH_RETIRED'));
+    const current = f.context();
+    if (code === 'SELF_DEPENDENCY') {
+      assert(f.requests.some(request => request.messages.some(message =>
+        message.content.includes('"type":"model_output_validation_error"') && message.content.includes('"invalidFields":["target"]'))));
+      assert.equal(current.assists.length, 0);
+      assert.equal(current.candidate?.revision, s.candidateRevision);
+    } else {
+      assert.notEqual(current.candidate?.revision, s.candidateRevision);
+      assert.equal(current.candidate?.workId, s.fixtureFirst!.workId);
+    }
+    const first = current.intents.find(work => work.id === s.fixtureFirst!.workId)?.localOperations?.find(op => op.id === s.fixtureFirst!.operationId);
+    assert.equal(first?.result?.ok, true);
+    assert.equal(await f.runs(), 'once\n');
+  }
 });
 Then('后续应遵循{string}的授权边界', async function (this: SpecWorld, policy: string) {
   const s = state(this), m = s.m;

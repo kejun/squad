@@ -85,8 +85,8 @@ Then('系统只请求一次局部修正并且每个合法动作只执行一次',
   assert.equal(local.h.context().usage.retries, 1);
 });
 
-Given('负责人两次返回参数列表无效的命令请求', async function (this: SpecWorld) {
-  const local = await LocalFixture.create();
+Given('负责人只剩一次重试且两次返回参数列表无效的命令请求', async function (this: SpecWorld) {
+  const local = await LocalFixture.create('方案师', false, false, { retriesLimit: 1 });
   locals.set(this, local);
   local.replies.push({ type: 'runCli', executable: 'node', args: 'private-first-value' },
     { type: 'runCli', executable: 'node', args: 'private-second-value' });
@@ -109,6 +109,64 @@ Then('执行记录应标识两次协议错误的字段并保留未执行结果',
   assert.equal(local.backend.calls.length, 0);
   assert.equal(local.requests.length, 2);
   assert.equal(local.h.context().usage.retries, 1);
+});
+
+Given('负责人提交已确定程序但含两个无效字段的命令', async function (this: SpecWorld) {
+  const local = await LocalFixture.create();
+  locals.set(this, local);
+  local.replies.push({ type: 'runCli', executable: 'node', args: 'private-invalid-args', timeoutMs: 'private-invalid-timeout' },
+    { type: 'runCli', executable: 'node', args: ['--version'], timeoutMs: 1000 }, { type: 'answer', text: '已取得版本' });
+});
+When('执行这次待修正的命令工作', async function (this: SpecWorld) {
+  const local = locals.get(this)!;
+  assert(await local.runner().runOne(local.h.room, local.h.task));
+});
+Then('修正应同时说明两个字段要求并保留已确定程序', function (this: SpecWorld) {
+  const local = locals.get(this)!;
+  const repair = local.requests[1]!.messages;
+  const feedback = JSON.parse(repair[1]!.content);
+  assert.deepEqual(feedback.invalidFields, ['runCli.args', 'runCli.timeoutMs']);
+  assert.deepEqual(feedback.currentFields, { executable: 'node' });
+  assert.match(feedback.fieldRequirements['runCli.args'], /array of at most 128 string arguments/);
+  assert.match(feedback.fieldRequirements['runCli.timeoutMs'], /whole number of milliseconds/);
+  assert(!JSON.stringify(repair).includes('private-invalid'));
+});
+Then('只有重写正确后的命令可以启动且只消费一次修正', function (this: SpecWorld) {
+  const local = locals.get(this)!;
+  assert.equal(local.requests.length, 3);
+  assert.equal(local.h.context().usage.retries, 1);
+  assert.equal(local.backend.calls.length, 1);
+  const owner = local.h.context().intents.find(work => work.kind === 'owner')!;
+  const operations = owner.localOperations ?? [];
+  assert.equal(operations.length, 1);
+  assert.partialDeepStrictEqual(operations[0], { status: 'succeeded', action: { type: 'runCli', executable: 'node', args: ['--version'], timeoutMs: 1000 } });
+});
+
+Given('工具连续重写尚有字段错误且尝试变更已核实参数', async function (this: SpecWorld) {
+  const local = await LocalFixture.create();
+  locals.set(this, local);
+  local.replies.push(
+    { type: 'runCli', executable: 'node', args: 'private-invalid-args', timeoutMs: 'private-invalid-timeout' },
+    { type: 'runCli', executable: 'node', args: ['--version'], timeoutMs: 'private-still-invalid' },
+    { type: 'runCli', executable: 'node', args: ['--help'], timeoutMs: 1000 },
+    { type: 'runCli', executable: 'node', args: ['--version'], timeoutMs: 1000 },
+    { type: 'answer', text: '完成一次可信调用' },
+  );
+});
+Then('每次反馈应指出最新问题且只能执行最后的有效动作一次', function (this: SpecWorld) {
+  const local = locals.get(this)!;
+  const rewrites = local.requests.slice(1, 4).map(request => JSON.parse(request.messages[1]!.content));
+  assert.equal(local.requests.length, 5);
+  assert.deepEqual(rewrites.map(item => item.invalidFields), [['runCli.args', 'runCli.timeoutMs'], ['runCli.timeoutMs'], ['runCli.args']]);
+  assert.deepEqual(rewrites[2]!.editableFields, ['timeoutMs']);
+  assert.deepEqual(rewrites[2]!.currentFields, { executable: 'node', args: ['--version'] });
+  assert(!JSON.stringify(rewrites).includes('private-'));
+  assert(!JSON.stringify(rewrites).includes('--help'));
+  assert.equal(local.h.context().usage.retries, 3);
+  assert.equal(local.backend.calls.length, 1);
+  const operations = local.h.context().intents.find(work => work.kind === 'owner')!.localOperations!;
+  assert.equal(operations.length, 1);
+  assert.partialDeepStrictEqual(operations[0], { status: 'succeeded', action: { type: 'runCli', args: ['--version'] } });
 });
 
 Given('已冻结证据整体超过检查容量而交付正文和判据可容纳', function (this: SpecWorld) {
