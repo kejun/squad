@@ -20,10 +20,10 @@ const localInterfaces: ToolInterface[] = [
   { type: 'readSkillResource', description: 'Read a resource belonging to an already activated skill.',
     input: '{skillId: string, path: string, offset?: number}', output: 'A bounded resource page and continuation offset.', environment: 'local_metadata' },
   { type: 'readEvidence', description: 'Read saved execution evidence visible to this work without reacquiring the source.',
-    input: '{sourceOperationId: string, stream: "stdout"|"stderr", cursor?: string}', output: 'Saved receipt content, provenance and continuation cursor.', environment: 'local_metadata' },
+    input: '{sourceOperationId: string, stream: "stdout"|"stderr", cursor?: string}', output: 'Saved page and provenance. Omit cursor initially. Copy the returned cursor for the next page; stop at null.', environment: 'local_metadata' },
   { type: 'readArtifact', description: 'Read a saved report visible to this work.',
     input: '{artifactId: string, cursor?: string}', output: 'Saved artifact content, version and continuation cursor.', environment: 'local_metadata' },
-  { type: 'runCli', description: 'Execute structured argv in the explicitly selected sandbox or host environment. Host execution requires approval of the concrete call; no prior sandbox failure is required.',
+  { type: 'runCli', description: 'Execute structured argv. Host-only CLIs go directly to host approval. For other commands select the environment explicitly.',
     input: '{executable: string, args: string[], execution: "sandbox"|"host", reason?: string, cwd?: string, timeoutMs?: number, skillId?: string, stdin?: {path: string (relative to workspace root)}, artifactPath?: string (owner only, workspace-relative output filename)}',
     output: 'A persisted operation receipt with the artifact ID if a declared output was captured, or a pending exact host approval before any process starts.', environment: 'selected' },
 ];

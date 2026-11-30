@@ -1,7 +1,7 @@
 import { maximumTimeoutMs } from './budget-defaults.js';
 import { artifactForWork } from './task/delivery.js';
 import { hostSessionMatches } from './host-session.js';
-import { evidenceSource, type EvidenceStream } from './task/evidence.js';
+import { evidencePageFeedback, evidenceSource, type EvidenceStream } from './task/evidence.js';
 import { verificationActionProblem } from './task/verification.js';
 import { repeatedCliFailures } from './cli-failure.js';
 import type { ResourceLease } from './local-resource-policy.js';
@@ -12,7 +12,7 @@ export { localEnabled } from './types.js';
 export type LocalAction =
   | { type: 'verifyWorkspace'; expectedRevision: string }
   | { type: 'readArtifact'; artifactId: string; cursor?: string }
-  | { type: 'readEvidence'; sourceOperationId: string; stream: EvidenceStream; cursor?: string }
+  | { type: 'readEvidence'; sourceOperationId: string; stream: EvidenceStream; cursor?: string | null }
   | { type: 'discoverHost'; commands?: string[]; query?: string; terms?: string[]; cursor?: string }
   | { type: 'listSkills'; query?: string; cursor?: string }
   | { type: 'loadSkill'; skillId: string }
@@ -96,7 +96,7 @@ export function localActionProblem(value: unknown): string | undefined {
     case 'readArtifact': invalid = firstInvalid({ artifactId: text(a.artifactId, 1024),
       cursor: a.cursor === undefined || typeof a.cursor === 'string' && /^[a-f0-9]{64}:[1-9][0-9]{0,14}$/.test(a.cursor) }); break;
     case 'readEvidence': invalid = firstInvalid({ sourceOperationId: text(a.sourceOperationId, 1024), stream: a.stream === 'stdout' || a.stream === 'stderr',
-      cursor: a.cursor === undefined || typeof a.cursor === 'string' && /^[a-f0-9]{64}:[1-9][0-9]{0,5}$/.test(a.cursor) }); break;
+      cursor: a.cursor === undefined || a.cursor === null || typeof a.cursor === 'string' && /^[a-f0-9]{64}:[1-9][0-9]{0,5}$/.test(a.cursor) }); break;
     case 'readSkillResource': invalid = firstInvalid({ skillId: text(a.skillId), path: text(a.path),
       offset: a.offset === undefined || Number.isSafeInteger(a.offset) && Number(a.offset) >= 0 }); break;
     case 'runCli': invalid = firstInvalid({ executable: text(a.executable),
@@ -252,7 +252,7 @@ export function localEventProblem(c: TaskContext, e: TaskEvent, budget: (work: I
       }
       if (op.action.type === 'readEvidence' && !evidenceSource(c, work, op.action.sourceOperationId)) return 'EVIDENCE_UNAVAILABLE';
       if (op.action.type === 'readArtifact' && !artifactForWork(c, work, op.action.artifactId)) return 'ARTIFACT_UNAVAILABLE';
-      return freeLocalClaim(op) ? null : budget({ ...work, bucket: 'ordinary' });
+      return freeLocalClaim(c, work, op) ? null : budget({ ...work, bucket: 'ordinary' });
     }
     case 'LOCAL_APPROVAL_REQUIRED': {
       const problem = localParentProblem(c, work, e.at);
@@ -326,8 +326,9 @@ export function isSavedRead(action: LocalAction): action is Extract<LocalAction,
   return action.type === 'readEvidence' || action.type === 'readArtifact';
 }
 
-function freeLocalClaim(op: LocalOperation): boolean {
-  return !!op.executionCharged || ['listSkills', 'discoverHost'].includes(op.action.type) || isSavedRead(op.action) && op.attempt > 0;
+function freeLocalClaim(c: TaskContext, work: Intent, op: LocalOperation): boolean {
+  return !!op.executionCharged || ['listSkills', 'discoverHost'].includes(op.action.type) || isSavedRead(op.action) && op.attempt > 0
+    || op.action.type === 'readEvidence' && !!evidencePageFeedback(c, work, op.action);
 }
 
 function finishOperation(work: Intent, op: LocalOperation, result: LocalToolResult, at: number) {
@@ -363,7 +364,7 @@ export function applyLocalEvent(c: TaskContext, e: TaskEvent & LocalEvent): void
       finishOperation(work, op!, e.result, e.at);
       break;
     case 'LOCAL_CLAIM':
-      if (!freeLocalClaim(op!) && !(op!.action.type === 'runCli' && op!.action.execution === 'host' && !op!.approval)) {
+      if (!freeLocalClaim(c, work, op!) && !(op!.action.type === 'runCli' && op!.action.execution === 'host' && !op!.approval)) {
         c.usage.ordinary++;
         if (op!.hostRetryRequestId) op!.executionCharged = true;
       }

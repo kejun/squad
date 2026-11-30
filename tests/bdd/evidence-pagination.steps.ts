@@ -1,0 +1,113 @@
+import assert from 'node:assert/strict';
+import { After, Given, Then, When } from '@cucumber/cucumber';
+import { readSavedEvidence } from '../../src/evidence-reader.js';
+import { evidenceIndex } from '../../src/task/evidence.js';
+import { runPageSequence, assertPages } from '../evidence-pagination-acceptance.js';
+import { delegatedEvidence } from '../evidence-pagination-model-fixture.js';
+import { cachedFraction } from '../prompt-cache-acceptance.js';
+import { LocalFixture } from '../local-tools-fixture.js';
+import { directHostInventoryAcceptance, hostInventoryEntry } from '../unified-tool-context-acceptance.js';
+import type { CliCatalogEntry } from '../../src/cli-catalog.js';
+import type { SpecWorld } from './steps.js';
+
+const helpers = new WeakMap<SpecWorld, ReturnType<typeof delegatedEvidence>>();
+const reads = new WeakMap<SpecWorld, ReturnType<typeof readSavedEvidence>[]>();
+const runs = new WeakMap<SpecWorld, LocalFixture>();
+const hostEntries = new WeakMap<SpecWorld, CliCatalogEntry>();
+const hostRuns = new WeakMap<SpecWorld, Awaited<ReturnType<typeof directHostInventoryAcceptance>>>();
+After(async function(this: SpecWorld) { await runs.get(this)?.close(); });
+
+Given('两名成员各有已结算的命令回执而协助者未获分配对方回执', function(this: SpecWorld) {
+  helpers.set(this, delegatedEvidence(false));
+});
+When('协助者查询目录并分别请求两个来源', function(this: SpecWorld) {
+  const m = helpers.get(this)!;
+  assert.deepEqual(evidenceIndex(m.c, m.work).map(item => item.evidenceId), ['own-source']);
+  reads.set(this, ['own-source', 'owner-source'].map(sourceOperationId => readSavedEvidence(m.c, m.work,
+    { type: 'readEvidence', sourceOperationId, stream: 'stdout' })));
+});
+Then('自己的正文应可见且可读，对方的正文应不可见且不可读', function(this: SpecWorld) {
+  const [own, other] = reads.get(this)!;
+  assert.equal(own?.data.text, 'own-source');
+  assert.deepEqual(other, { ok: false, code: 'EVIDENCE_UNAVAILABLE', data: {} });
+});
+
+Given('负责人有一份超过两页的已保存正文', async function(this: SpecWorld) {
+  runs.set(this, await LocalFixture.create('方案师', true, false, { ordinaryLimit: 40 }));
+});
+When('模型在阅读中误传偏移、重读首页并在末页回传空游标', async function(this: SpecWorld) {
+  await runPageSequence(runs.get(this)!, false);
+});
+When('模型在末页后持续索取相同正文并忽略收尾指令', async function(this: SpecWorld) {
+  await runPageSequence(runs.get(this)!, true);
+});
+Then('应交付读取结果，每个不同页只扣一次读取额度且工具修复次数为零', function(this: SpecWorld) {
+  const f = runs.get(this)!; assertPages(f);
+  assert.equal(f.requests.length, 8);
+  assert.equal(f.h.context().candidate?.text, '已核对三页，最后一页为尾。');
+});
+Then('工作应有界地报告阻塞，保留已读证据且不再执行命令', function(this: SpecWorld) {
+  const f = runs.get(this)!; assertPages(f);
+  assert.equal(f.requests.length, 9);
+  assert.equal(JSON.parse(f.requests.at(-1)!.messages.at(-1)!.content).type, 'evidence_read_limit');
+  assert(f.h.context().trace.some(event => event.event === 'BLOCKED'));
+  assert.equal(f.h.context().candidate, null);
+});
+
+Given('目录已确认某个命令属于宿主环境', function(this: SpecWorld) { hostEntries.set(this, { ...hostInventoryEntry }); });
+When('模型以「{word}」申请该命令且用户「{word}」', { timeout: 15000 }, async function(this: SpecWorld, selection: string, decision: string) {
+  hostRuns.set(this, await directHostInventoryAcceptance(decision === '批准' ? '明确批准' : '明确拒绝', selection === '省略环境' ? 'omitted' : 'sandbox', hostEntries.get(this)!));
+});
+Then('首次请求应保存原参数并进入宿主审批，沙箱尝试为零且实际启动符合用户决定', function(this: SpecWorld) {
+  assert.equal(hostRuns.get(this)?.sandboxCalls, 0);
+});
+
+Given('「{word}」持有一项待采集的证据工作', async function(this: SpecWorld, role: string) {
+  const f = await LocalFixture.create(); runs.set(this, f);
+  if (role === '协助者') {
+    const owner = f.h.claim('owner');
+    assert(f.h.event({ type: 'HELP', workId: owner.id, fence: owner, caller: owner.target, target: 'B', requestId: 'help-evidence',
+      question: '读取并归纳已取得的资料', expected: '来源和结论' }).ok);
+  }
+});
+When('证据工具修正遇到「{word}」而模型提交已取得的资料', async function(this: SpecWorld, fault: string) {
+  const f = runs.get(this)!;
+  const [work] = f.h.engine.pending(f.h.room, f.h.task).filter(w => w.kind === 'owner' || w.kind === 'assistance');
+  assert(work);
+  let source = '';
+  f.beforeModelResponse = async (request, turn) => {
+    const last = JSON.parse(request.messages.at(-1)!.content);
+    if (turn === 1) source = last.operationId;
+    const read = (stream: string) => ({ type: 'readEvidence', sourceOperationId: source, stream });
+    const answer = { type: 'answer', text: '原回执已核对，保留已取得的资料。' };
+    const reply = [ { type: 'runCli', executable: 'node', args: ['-e', "console.log('已取得的资料')"] }, read('stdout'), read('bad'),
+      fault === '修正时改变动作' ? { type: 'web_search', query: '不应执行' } : read('stderr'),
+      fault === '修正时改变动作' ? answer : read('bad'), answer ][turn];
+    assert(reply); f.replies.push(reply);
+  };
+  assert(await f.runner().runOne(f.h.room, f.h.task, work.id));
+});
+Then('应保留本轮交付且坏动作始终未执行', function(this: SpecWorld) {
+  const f = runs.get(this)!, c = f.h.context();
+  assert.equal(c.usage.retries, 1);
+  assert.equal(JSON.parse(f.requests.at(-1)!.messages.at(-1)!.content).type, 'evidence_read_limit');
+  assert.equal(f.backend.calls.length, 1);
+  assert(c.intents.flatMap(w => w.localOperations ?? []).every(op => op.action.type !== 'readEvidence' || op.result?.code === 'EVIDENCE_PAGE'));
+  assert.equal(c.candidate?.text ?? c.results.at(-1)?.answer, '原回执已核对，保留已取得的资料。');
+});
+
+Then('每次续办在受控缓存下复用至少百分之八十的输入且完整命令正文可见', function(this: SpecWorld) {
+  const f = runs.get(this)!;
+  const saved = f.h.context().intents.find(work => work.kind === 'owner')!.localOperations![0]!;
+  const current = JSON.parse(f.requests[1]!.messages.at(-1)!.content);
+  assert.equal(current.operationId, saved.id);
+  assert.equal(current.data.stdout, saved.result!.data.stdout);
+  assert.equal(current.data.stderr, saved.result!.data.stderr);
+  assert.equal(current.data.execution, saved.result!.data.execution);
+  assert(saved.result!.data.invocation && saved.result!.data.logId && saved.result!.data.capturedEvidence);
+  for (const key of ['logId', 'sessionId', 'processRecorded', 'capturedEvidence', 'invocation']) assert(!Object.hasOwn(current.data, key), key);
+  for (let i = 1; i < f.requests.length; i++) {
+    const rate = cachedFraction(f.requests[i - 1]!, f.requests[i]!);
+    assert(rate >= 0.8, `续办 ${i} 可复用比例 ${rate}`);
+  }
+});

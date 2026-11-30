@@ -1,3 +1,4 @@
+import { codePointLength, savedPageCodePoints } from './saved-page.js';
 import type { LocalOperation } from './local-operation.js';
 import { hostEvidenceReference, type HostAcquisition } from './resource-acquisition.js';
 
@@ -58,6 +59,9 @@ function localCard(operation: LocalOperation): Record<string, unknown> {
   return { type: 'local_tool_result', untrusted: true, bodyIncluded: false, operationId: operation.id,
     ok: result.ok, code: result.code, completeness: completeness(operation),
     ...(data.artifact ? { artifact: data.artifact } : {}),
+    ...(operation.action.type === 'readEvidence' ? { sourceOperationId: operation.action.sourceOperationId, stream: operation.action.stream,
+      ...(data.nextUnreadCursor === null || typeof data.nextUnreadCursor === 'string' ? { nextUnreadCursor: data.nextUnreadCursor } : {}),
+      ...(data.startWithoutCursor === true ? { startWithoutCursor: true } : {}) } : {}),
     ...(execution ? { execution } : {}),
     ...(typeof data.exitCode === 'number' ? { exitCode: data.exitCode } : {}),
     ...(typeof data.truncated === 'boolean' ? { truncated: data.truncated } : {}),
@@ -120,6 +124,24 @@ function discoverHostForModel(message: Record<string, unknown>): Record<string, 
   } } };
 }
 
+/** Keep the complete fresh body. The operation ID resolves audit details from the original receipt. */
+function currentToolBody(message: Record<string, unknown>, sources: ReceiptSources): Record<string, unknown> | undefined {
+  if (message.type !== 'local_tool_result') return undefined;
+  const data = record(message.data);
+  const op = sources.operations.find(item => item.id === message.operationId);
+  if (!data || op?.status !== 'succeeded' || !op.result?.ok) return undefined;
+  if (op.action.type === 'runCli' && [data.stdout, data.stderr].some(stream => typeof stream === 'string' && stream.length > savedPageCodePoints && codePointLength(stream) > savedPageCodePoints)) {
+    const { logId, sessionId, processRecorded, capturedEvidence, invocation, ...body } = data;
+    return { ...message, data: body };
+  }
+  const evidence = record(data.evidence);
+  if (op.action.type === 'readEvidence' && evidence && typeof data.offset === 'number' && data.offset > 0) {
+    const { logId, sessionId, ...provenance } = evidence;
+    return { ...message, data: { ...data, evidence: provenance } };
+  }
+  return undefined;
+}
+
 /** Replace settled tool results older than the newest one. Messages without a receipt stay unchanged. */
 export function projectModelToolResults<T extends { role: string; content: string }>(messages: readonly T[], sources: ReceiptSources | undefined,
   verificationReceiptId?: string): T[] {
@@ -134,7 +156,8 @@ export function projectModelToolResults<T extends { role: string; content: strin
     const result = parsed[index];
     if (!result || !replayTypes.has(String(result.type))) return [message];
     if (verificationReceiptId && result.type === 'local_tool_result' && result.operationId === verificationReceiptId) return [];
-    const projection = (sources && index !== latest ? receiptCard(result, sources) : undefined) ?? discoverHostForModel(result);
+    const projection = (sources && (index === latest ? currentToolBody(result, sources) : receiptCard(result, sources)))
+      ?? discoverHostForModel(result);
     return [projection ? { ...message, content: JSON.stringify(projection) } : message];
   });
 }

@@ -57,17 +57,23 @@ export async function completeToolInventoryAcceptance() {
   } finally { await fixture.close(); }
 }
 
-export async function directHostInventoryAcceptance(decision: string) {
+export const hostInventoryEntry = { ...hostReader, command: 'fixture-cli' };
+export async function directHostInventoryAcceptance(decision: string, selection: 'host' | 'sandbox' | 'omitted' = 'host', entry = hostInventoryEntry) {
   directHostSelectionModel(decision);
   const fixture = new HostApprovalFixture();
   let sandboxCalls = 0;
-  fixture.runtimeOptions = { cliCatalog: [{ ...hostReader, command: 'fixture-cli' }], catalogRefreshIntervalMs: 0 };
+  fixture.runtimeOptions = { cliCatalog: [entry], catalogRefreshIntervalMs: 0 };
   fixture.sandboxBackend = { available: true, async execute() { sandboxCalls++; throw new Error('A host selection must not manufacture a sandbox attempt'); } };
   try {
     await fixture.open();
     fixture.runtime.options.commandEnv = { 'fixture-cli': { PATH: `${fixture.root}:${process.env.PATH ?? '/usr/bin:/bin'}` } };
     assert(fixture.action.type === 'runCli');
     fixture.action = { ...fixture.action, executable: 'fixture-cli' };
+    if (selection !== 'host') {
+      delete fixture.action.reason;
+      if (selection === 'omitted') delete fixture.action.execution;
+      else fixture.action.execution = selection;
+    }
     fixture.submit();
     const approval = await fixture.approval();
     const inventory = inventoryObservation(fixture.requests[0]!);
@@ -75,6 +81,8 @@ export async function directHostInventoryAcceptance(decision: string) {
     assert.equal(inventory.cli.entries[0]!.execution, 'host');
     const before = fixture.service.engine.view(fixture.room.id, fixture.taskId)!.context.intents.flatMap(work => work.localOperations ?? []);
     assert.equal(before.length, 1); assert.equal(before[0]!.action.type, 'runCli');
+    assert.equal(before[0]!.action.execution, 'host');
+    assert.deepEqual(before[0]!.action.args, fixture.action.args);
     assert.equal(before[0]!.status, 'awaitingApproval'); assert.equal(before[0]!.startedAt, undefined);
     assert.equal(sandboxCalls, 0); assert.equal(await fixture.runs(), '');
     assert.equal(fixture.requests.length, 1, 'Direct host selection must not need discovery or a sandbox failure first');
@@ -113,12 +121,14 @@ async function fileInventoryFixture(entries: CliCatalogEntry[], interval = 0) {
 const extraReader: CliCatalogEntry = { command: 'new-reader', description: '新增的中文资料读取入口', execution: 'host' };
 
 export async function inventoryRefreshAcceptance(kind: string) {
-  const { fixture, catalogFile } = await fileInventoryFixture([hostReader], kind === '配置变化触发刷新' ? 60_000 : 0);
+  // This scenario runs node --version in the sandbox while the inventory changes.
+  const nodeEntry: CliCatalogEntry = { command: 'node', description: 'Print the Node.js version' };
+  const { fixture, catalogFile } = await fileInventoryFixture([nodeEntry], kind === '配置变化触发刷新' ? 60_000 : 0);
   try {
     if (kind === '周期核对发现变化') {
       await fixture.runtime.close();
       const { cliCatalogFile: _file, ...options } = fixture.runtime.options;
-      fixture.runtime = await LocalRuntime.create({ ...options, cliCatalog: [hostReader], catalogRefreshIntervalMs: 40 });
+      fixture.runtime = await LocalRuntime.create({ ...options, cliCatalog: [nodeEntry], catalogRefreshIntervalMs: 40 });
     }
     const original = fixture.runtime.toolInventory();
     const toolVersion = fixture.h.config.toolVersion;
@@ -128,11 +138,11 @@ export async function inventoryRefreshAcceptance(kind: string) {
         await writeSkill(fixture.skills, 'new-source-reader', '新增技能');
         await fixture.runtime.refreshToolInventory();
       } else if (kind === '周期核对发现变化') {
-        fixture.runtime.options.cliCatalog = [hostReader, extraReader];
+        fixture.runtime.options.cliCatalog = [nodeEntry, extraReader];
         await hostUntil(() => fixture.runtime.toolInventory(), snapshot => snapshot.catalogVersion !== original.catalogVersion);
       } else {
         assert.equal(kind, '配置变化触发刷新');
-        await writeFile(catalogFile, JSON.stringify([hostReader, extraReader]));
+        await writeFile(catalogFile, JSON.stringify([nodeEntry, extraReader]));
         await hostUntil(() => fixture.runtime.toolInventory(), snapshot => snapshot.catalogVersion !== original.catalogVersion);
       }
     };
@@ -478,7 +488,7 @@ export async function inventorySelectionChangeAcceptance(stage: string, change: 
   }
   assert.equal(stage, '精确计划已获可信批准');
   const fixture = new HostApprovalFixture();
-  fixture.runtimeOptions = { cliCatalog: [{ ...hostReader, command: 'fixture-cli' }], catalogRefreshIntervalMs: 0 };
+  fixture.runtimeOptions = { cliCatalog: [hostInventoryEntry], catalogRefreshIntervalMs: 0 };
   try {
     await fixture.open();
     fixture.runtime.options.commandEnv = { 'fixture-cli': { PATH: `${fixture.root}:${process.env.PATH ?? '/usr/bin:/bin'}` } };
