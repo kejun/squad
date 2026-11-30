@@ -28,3 +28,18 @@ it.each([{ catalogId: original, id: skillId, ok: true }, { catalogId: next, id: 
     assert.deepEqual(model.op?.skillBindings, ok ? [{ skillId, skillVersion: next }] : undefined);
     assert.equal(model.op?.startedAt, undefined);
   });
+
+it('[BT_Y224] 升级时按固定版本读取原激活回执并拒绝来自新包的绑定', () => {
+  const legacy = new LocalModel();
+  assert(legacy.request({ type: 'loadSkill', skillId }).ok && legacy.claim().ok);
+  assert(legacy.result({ result: { ok: true, code: 'loadSkill', data: { name: 'old-skill', description: '原用途', skillId, skillVersion: original } } }).ok);
+  assert(legacy.send({ type: 'BLOCKED', workId: legacy.work.id, fence: legacy.work, reason: '需重新规划' }).ok);
+  const facilitator = legacy.c.intents.find(work => work.kind === 'facilitator')!;
+  assert(legacy.send({ type: 'CLAIM', intentId: facilitator.id, skillCatalogId: next }).ok);
+  assert.deepEqual(legacy.c.legacyCatalogPins, [{ name: 'old-skill', description: '原用途', skillId, skillVersion: original }]);
+  const work = legacy.c.intents.find(item => item.id === facilitator.id)!;
+  const attempt = legacy.send({ type: 'LOCAL_REQUEST', intentId: work.id, operationId: 'wrong-package', namespace: 'c'.repeat(64),
+    requestHash: 'e'.repeat(64), parentAttempt: work.attempt, messages: [], fence: work, action: { type: 'loadSkill', skillId },
+    gatewayBinding: { catalogId: next, skillId, skillVersion: next } });
+  assert.equal(attempt.code, 'SKILL_BINDING_MISMATCH');
+});

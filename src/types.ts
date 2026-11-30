@@ -221,6 +221,7 @@ export interface TaskContext extends Fence {
   discussion?: DiscussionRound;
   inputAnalyses?: InputAnalysis[];
   skillCatalogId?: string;
+  legacyCatalogPins?: (SkillBinding & { name?: string; description?: string })[];
   localSkillVersions?: SkillBinding[];
   hostSession?: HostSessionGrant | undefined;
   hostRetryRequests?: HostRetryRequest[];

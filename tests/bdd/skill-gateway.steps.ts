@@ -50,10 +50,10 @@ When('成员通过统一入口选择该脚本并遇到「{word}」', async funct
     }
     assert.equal((await host.request(host.decisionData(approval, condition === '正确输入但拒绝' ? 'deny' : 'approve'))).status, 200);
   }
-  await host.complete();
 });
 Then('该脚本应「{word}」且模型无需解释脚本或工具定义', async function (this: SpecWorld, outcome: string) {
   const { host } = cases.get(this)!;
+  await host.complete();
   assert.equal(host.requests.length, 2);
   const [selection, result] = host.requests;
   assert.deepEqual(JSON.parse(selection!.messages[1]!.content).skillCatalog.skills, [['sum-records', '按项目提取记录并给出总数。']]);

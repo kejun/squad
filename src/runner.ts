@@ -1,4 +1,4 @@
-import { resolveSkillInvocation, type ResidentCatalog, type SkillInvocation } from './skill-gateway.js';
+import { resolveSkillInvocation, withLegacyCatalogPins, type ResidentCatalog, type SkillInvocation } from './skill-gateway.js';
 import { createHash, randomUUID } from 'node:crypto';
 import { deliveryObservations, initialModelRequestId, publishObservation, type ExecutionObservation, type MeasurementSink, type ModelObservation } from './measurement.js';
 import { readSavedArtifact, readSavedEvidence } from './evidence-reader.js';
@@ -406,7 +406,8 @@ export class WorkRunner {
     if (this.localRuntime) {
       const runtime = this.localRuntime;
       let catalog: Promise<ResidentCatalog> | undefined, directory: string | undefined;
-      const taskCatalog = () => catalog ??= runtime.skillCatalog(initial.skillCatalogId!);
+      const taskCatalog = () => catalog ??= runtime.skillCatalog(initial.skillCatalogId!)
+        .then(published => withLegacyCatalogPins(published, initial.legacyCatalogPins));
       scope.skillDirectory = async () => {
         this.assertAttached();
         const current = this.engine.view(roomId, taskId)!.context, member = currentWork(current);

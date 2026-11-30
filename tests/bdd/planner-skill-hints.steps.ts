@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { After, Given, Then, When } from '@cucumber/cucumber';
 import { LocalRuntime } from '../../src/local-runtime.js';
 import { WorkRunner } from '../../src/runner.js';
-import { InputIntentFixture, type IntentRequest } from '../input-intent-fixture.js';
+import { InputIntentFixture, intentConfig, type IntentRequest } from '../input-intent-fixture.js';
 import { cachedFraction } from '../prompt-cache-acceptance.js';
 import { removeFixture } from '../local-tools-fixture.js';
 import type { SpecWorld } from './steps.js';
@@ -31,11 +31,12 @@ const runNext = (f: Fixture, workId?: string) =>
   new WorkRunner(f.model.engine, f.model.adapter, () => f.model.now, undefined, undefined, f.runtime)
     .runOne(f.model.room, f.model.task, workId);
 
-Given('服务启动时有一百二十个全局技能含多个迁移候选', async function (this: SpecWorld) {
+async function prepareCatalog(this: SpecWorld) {
   const root = await mkdtemp(join(tmpdir(), 'squad-planning-'));
   const skills = join(root, 'global-skills');
-  const model = new InputIntentFixture(undefined, true);
-  model.config.models!.services.test!.extraBody = { tools: [{ type: 'function', function: { name: 'unused-provider-tool' } }], tool_choice: 'auto' };
+  const config = intentConfig();
+  config.models!.services.test!.extraBody = { functions: [{ name: 'unused-provider-tool' }], function_call: 'auto' };
+  const model = new InputIntentFixture(config, true);
   try {
     const packages: [string, string][] = [
       [named, '修改前先采集基线。'],
@@ -54,7 +55,8 @@ Given('服务启动时有一百二十个全局技能含多个迁移候选', asyn
     fixtures.set(this, { root, skills, runtime, model });
     assert.equal(runtime.toolInventory().skills.skills.length, 120);
   } catch (error) { model.close(); await removeFixture(root); throw error; }
-});
+}
+Given('服务启动时有一百二十个全局技能含多个迁移候选', prepareCatalog);
 
 After(async function (this: SpecWorld) {
   const f = fixtures.get(this);
@@ -96,7 +98,7 @@ Then('首次请求应按稳定顺序展示全部技能的名称与描述', funct
 });
 Then('常驻目录不得激活技能或包含路径正文和工具定义', function (this: SpecWorld) {
   const { model, skills } = fixture(this);
-  assert(!Object.hasOwn(model.requests[0]!, 'tools') && !Object.hasOwn(model.requests[0]!, 'tool_choice'));
+  for (const key of ['tools', 'tool_choice', 'functions', 'function_call']) assert(!Object.hasOwn(model.requests[0]!, key));
   const text = model.requests[0]!.messages.map(message => message.content).join('\n');
   for (const excluded of [body, skills, secret, '"interfaces":', '"helpArgs":', '"usageGroups":[{"description"']) assert(!text.includes(excluded), excluded);
   assert.deepEqual(model.context().localSkillVersions ?? [], []);
@@ -231,4 +233,33 @@ Then('应保留旧用途并报告所需版本不可用且零次执行新版', fu
   assert.equal(Object.fromEntries(catalog(request))[named], '修改前先采集基线。');
   assert.equal(JSON.parse(request.messages.at(-1)!.content).code, 'SKILL_VERSION_UNAVAILABLE');
   assert.deepEqual(f.model.context().intents.flatMap(intent => intent.localOperations ?? []), []);
+});
+
+Given('升级前的任务已激活基线技能且快照没有目录代次', async function (this: SpecWorld) {
+  await prepareCatalog.call(this);
+  const f = fixture(this);
+  f.model.replies.push({ type: 'loadSkill', skillId: named }, { type: 'blocked', reason: '需要复核原来的迁移规则。' });
+  await plan(f, '负责人');
+  assert.equal(f.model.context().localSkillVersions?.length, 1);
+  f.model.store.transact(f.model.room, tx => {
+    const saved = tx.room.tasks[f.model.task] as { snapshot: { context: { skillCatalogId?: string } } };
+    delete saved.snapshot.context.skillCatalogId;
+  });
+});
+When('宿主更新技能后从旧快照恢复并按原名称选择', async function (this: SpecWorld) {
+  const f = fixture(this);
+  await writeFile(join(f.skills, named, 'SKILL.md'), '---\nname: baseline-tool\ndescription: 新版用途不同。\n---\nNEW_BODY_ONLY');
+  await f.runtime.close(); f.runtime = await LocalRuntime.create(f.runtime.options); f.model.reopen();
+  f.model.replies.push({ type: 'invokeSkill', name: named, inputs: {} },
+    { type: 'decision', decision: { action: 'continue', reason: '已查阅固定版本。' } });
+  assert(await runNext(f));
+});
+Then('成员应看到旧用途并取得升级前固定的正文', function (this: SpecWorld) {
+  const f = fixture(this), request = f.model.requests.at(-1)!;
+  assert.equal(Object.fromEntries(catalog(request))[named], '修改前先采集基线。');
+  assert.equal(catalog(request).length, 120);
+  const result = JSON.parse(request.messages.at(-1)!.content);
+  assert.equal(result.code, 'loadSkill');
+  assert.equal(result.data.skillVersion, f.model.context().legacyCatalogPins![0]!.skillVersion);
+  assert(result.data.content.includes(body) && !result.data.content.includes('NEW_BODY_ONLY'));
 });

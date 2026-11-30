@@ -3,6 +3,7 @@ import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { z } from 'zod';
 import { digest, LocalToolError, type SkillMetadata, type SkillRegistry } from './local-skills.js';
+import type { TaskContext } from './types.js';
 import type { GatewayBinding, LocalAction, LocalToolResult } from './local-operation.js';
 
 type CatalogEntry = Pick<SkillMetadata, 'name' | 'description' | 'skillId' | 'skillVersion'>;
@@ -10,9 +11,23 @@ export interface ResidentCatalog { id: string; entries: CatalogEntry[] }
 export interface SkillInvocation { type: 'invokeSkill'; name: string; inputs: Record<string, unknown> }
 const compare = (a: string, b: string) => a < b ? -1 : a > b ? 1 : 0;
 
+const byName = (a: CatalogEntry, b: CatalogEntry) => compare(a.name, b.name) || compare(a.description, b.description) || compare(a.skillId, b.skillId);
+
+export function withLegacyCatalogPins(catalog: ResidentCatalog, pins: TaskContext['legacyCatalogPins']): ResidentCatalog {
+  if (!pins?.length) return catalog;
+  const entries = new Map(catalog.entries.map(entry => [entry.skillId, entry]));
+  for (const pin of pins) {
+    const current = entries.get(pin.skillId), name = pin.name ?? current?.name;
+    if (!name || current?.skillVersion === pin.skillVersion) continue;
+    entries.set(pin.skillId, { skillId: pin.skillId, skillVersion: pin.skillVersion, name,
+      description: pin.description ?? '此任务固定的旧版技能缺少用途说明。' });
+  }
+  return { id: catalog.id, entries: [...entries.values()].sort(byName) };
+}
+
 export async function publishSkillCatalog(root: string, skills: readonly SkillMetadata[]): Promise<ResidentCatalog> {
   const entries = skills.map(({ name, description, skillId, skillVersion }) => ({ name, description, skillId, skillVersion }))
-    .sort((a, b) => compare(a.name, b.name) || compare(a.description, b.description) || compare(a.skillId, b.skillId));
+    .sort(byName);
   const bytes = JSON.stringify(entries), id = digest(bytes);
   await mkdir(root, { recursive: true, mode: 0o700 });
   const file = join(root, id), pending = file + '.' + randomUUID();
