@@ -777,6 +777,8 @@ export class WebService {
         const tracedScope: WorkScope = {
           sessionId: roomId,
           get coordinationView() { return scope.coordinationView; },
+          ...(scope.planningSkillHints ? { planningSkillHints: scope.planningSkillHints } : {}),
+          ...(scope.receiptSources ? { receiptSources: scope.receiptSources } : {}),
           ...(scope.observeModel ? { observeModel: scope.observeModel } : {}),
           ...(scope.recordToolFailure ? { recordToolFailure: scope.recordToolFailure } : {}),
           ...(scope.localTools ? { localTools: {

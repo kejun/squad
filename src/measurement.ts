@@ -126,13 +126,17 @@ export function providerUsage(data: unknown): Usage {
   const billedInput = count(billing.input), billedRead = count(billing.cache_read);
   const shortWrite = count(billing.cache_write_5m), longWrite = count(billing.cache_write_1h);
   const billedWrite = shortWrite !== null && longWrite !== null ? count(shortWrite + longWrite) : null;
-  const cacheRead = billedRead ?? count(details.cached_tokens) ?? count(fields.prompt_cache_hit_tokens);
+  const hits = count(fields.prompt_cache_hit_tokens), misses = count(fields.prompt_cache_miss_tokens);
+  const cacheRead = billedRead ?? count(details.cached_tokens) ?? hits;
   const cacheWrite = billedWrite ?? count(details.cache_write_tokens);
   const output = count(fields.completion_tokens);
   // OpenCode bills input, cache reads and writes separately. Its prompt_tokens can exclude the latter two.
   const fullInput = billedInput !== null && billedRead !== null && billedWrite !== null
     ? count(billedInput + billedRead + billedWrite) : null;
-  return { input: fullInput ?? count(fields.prompt_tokens), output,
+  const hitMissInput = hits !== null && misses !== null ? count(hits + misses) : null;
+  const separateBilling = ['input', 'cache_read', 'cache_write_5m', 'cache_write_1h'].some(key => Object.hasOwn(billing, key));
+  const input = fullInput ?? hitMissInput ?? (separateBilling ? null : count(fields.prompt_tokens));
+  return { input, output,
     total: fullInput !== null && output !== null ? count(fullInput + output) : count(fields.total_tokens),
     ...(cacheRead === null ? {} : { cacheRead }), ...(cacheWrite === null ? {} : { cacheWrite }) };
 }

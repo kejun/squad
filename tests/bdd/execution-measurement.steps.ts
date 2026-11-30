@@ -6,7 +6,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { After, Given, Then, When, type DataTable } from '@cucumber/cucumber';
 import { OpenAICompatibleAdapter } from '../../src/model-adapter.js';
 import { WorkRunner } from '../../src/runner.js';
-import { coveredDuration, type ExecutionObservation, type MeasurementRecord } from '../../src/measurement.js';
+import { coveredDuration, providerUsage, type ExecutionObservation, type MeasurementRecord } from '../../src/measurement.js';
 import { summarizeMeasurements } from '../../src/measurement-report.js';
 import { WebService } from '../../src/web/service.js';
 import { fixtureCheck, withFixtureAcceptance } from '../delivery-protocol-fixture.js';
@@ -187,6 +187,42 @@ function measurementRecord(runId: string, monotonicMs: number, observation: Exec
     monotonicMs, observation,
   };
 }
+
+Given('一组模型调用包含冷缓存、恰好达标、低于目标、缺失或无效用量以及传输失败', function (this: SpecWorld) {
+  const samples = [
+    { prompt_tokens: 1000, prompt_tokens_details: { cached_tokens: 0, cache_write_tokens: 900 } },
+    { prompt_cache_hit_tokens: 800, prompt_cache_miss_tokens: 200 },
+    { prompt_tokens: 10000, prompt_tokens_details: { cached_tokens: 7999 } },
+    { prompt_tokens: 1000 },
+    { prompt_tokens: 0, prompt_tokens_details: { cached_tokens: 0 } },
+    { prompt_tokens: 100, prompt_tokens_details: { cached_tokens: 120 } },
+    undefined,
+    { prompt_tokens: 10, opencode: { tokens: { input: 10, cache_read: 850, cache_write_5m: 100, cache_write_1h: 40 } } },
+    { prompt_tokens: 1000, opencode: { tokens: { input: 1000, cache_read: 850 } } },
+  ];
+  const timingRecords = samples.flatMap((usage, index) => {
+    const requestId = '__initial_reserved_request__';
+    const record = (observation: ExecutionObservation) => ({
+      ...measurementRecord('first-run', index, observation), workId: `work-${Math.floor(index / 2)}`, attempt: 1 + index % 2,
+    });
+    return [record({ phase: 'model.transport', requestId, serviceId: 'test', model: 'fixture' }),
+      usage ? record({ phase: 'model.usage', requestId, usage: providerUsage({ usage }) })
+        : record({ phase: 'model.transportFailed', requestId, durationMs: 1 })];
+  });
+  states.set(this, { records: [], timingRecords });
+});
+When('我查看该任务每次模型调用的缓存用量', function (this: SpecWorld) {
+  const s = state(this);
+  s.timingSummary = summarizeMeasurements(s.timingRecords!);
+});
+Then('报告应按工作尝试逐次列出命中比例和百分之八十的达标结果', function (this: SpecWorld) {
+  const cache = state(this).timingSummary![0]!.usage.promptCache;
+  assert.equal(cache.target, 0.8);
+  assert.deepEqual([cache.met, cache.below, cache.unknown], [2, 2, 5]);
+  assert.deepEqual(cache.requests.map(request => request.hitRate), [0, 0.8, 0.7999, null, null, null, null, 0.85, null]);
+  assert.deepEqual(cache.requests.map(request => request.status), ['below', 'met', 'below', 'unknown', 'unknown', 'unknown', 'unknown', 'met', 'unknown']);
+  assert.deepEqual(cache.requests.slice(0, 2).map(({ workId, attempt }) => [workId, attempt]), [['work-0', 1], ['work-0', 2]]);
+});
 
 Given('模型传输与人工决定等待在同一次运行中重叠', function (this: SpecWorld) {
   const operation = { operationId: 'test-operation', action: 'runCli', approvalId: 'test-approval' };
