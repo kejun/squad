@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto';
 import type { LocalAction, LocalToolResult } from './local-operation.js';
 import { codePointLength, savedPageCodePoints } from './saved-page.js';
 import { artifactForWork, documentIdentity } from './task/delivery.js';
-import { evidenceMetadata, evidenceSource, type CapturedEvidenceStream } from './task/evidence.js';
+import { evidenceMetadata, evidencePageFeedback, evidenceSource, type CapturedEvidenceStream } from './task/evidence.js';
 import type { Intent, TaskContext } from './types.js';
 
 export { codePointLength, savedPageCodePoints };
@@ -25,11 +25,13 @@ export function attachCapturedEvidence(result: LocalToolResult): LocalToolResult
 export function readSavedEvidence(c: TaskContext, work: Intent, action: Extract<LocalAction, { type: 'readEvidence' }>): LocalToolResult {
   const source = evidenceSource(c, work, action.sourceOperationId);
   if (!source) return { ok: false, code: 'EVIDENCE_UNAVAILABLE', data: {} };
+  const feedback = evidencePageFeedback(c, work, action);
+  if (feedback) return feedback;
   const evidence = evidenceMetadata(c, source);
   if (evidence.status === 'failed') return { ok: false, code: 'EVIDENCE_SOURCE_FAILED', data: { evidence, failureCode: source.operation.result!.code } };
   const text = source.operation.result!.data[action.stream];
   if (typeof text !== 'string') return { ok: false, code: 'EVIDENCE_CONTENT_MISSING', data: { evidence, stream: action.stream } };
-  return savedPage(text, [source.operation.id, action.stream], action.cursor, 'EVIDENCE', { evidence, stream: action.stream });
+  return savedPage(text, [source.operation.id, action.stream], action.cursor ?? undefined, 'EVIDENCE', { evidence, stream: action.stream });
 }
 
 /** A distinct reference namespace prevents artifact IDs from being interpreted as operation IDs. */

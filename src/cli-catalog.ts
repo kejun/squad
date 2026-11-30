@@ -18,6 +18,21 @@ export interface CliCatalogEntry extends CliUsageMetadata {
   /** Missing usage means this path shares the entry's usage; only shadowed different tools need an override. */
   discovery?: { execution: 'host' | 'sandbox'; path: string; usage?: CliUsageMetadata }[];
 }
+
+/** Resolve only trusted catalog facts and the host-account Yuque client. Never inspect descriptive tool output. */
+export function requiredHostCliReason(executable: string, entries: readonly CliCatalogEntry[], onlyOnHostPath?: () => boolean): string | undefined {
+  const entry = entries.find(item => item.command === executable || item.discovery?.some(path => path.path === executable));
+  const paths = entry?.discovery ?? [];
+  const host = paths.find(path => path.execution === 'host');
+  const sandbox = paths.find(path => path.execution === 'sandbox');
+  if (entry?.execution === 'sandbox') return undefined;
+  if (sandbox?.path === executable && host?.path !== executable) return undefined;
+  if (entry?.execution === 'host') return `命令目录指定 ${entry.command} 在宿主环境执行。`;
+  if (host && (!sandbox || host.path === executable && sandbox.path !== executable)) return '该命令仅在宿主路径中发现。';
+  if ((entry?.command ?? executable) === 'yuque' && (!sandbox || host)) return '语雀 CLI 使用宿主账户的登录态和网络环境。';
+  if (!paths.length && /^[a-zA-Z0-9][a-zA-Z0-9._+-]*$/.test(executable) && onlyOnHostPath?.()) return '该命令仅可从宿主 PATH 解析。';
+  return undefined;
+}
 export interface CliCatalogConfiguration { state: 'unconfigured' | 'empty' | 'configured'; entryCount: number; source?: 'automatic' | 'configured' }
 export interface CliCatalogRecallMeta {
   recallTerms: string[];

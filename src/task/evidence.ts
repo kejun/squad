@@ -1,4 +1,4 @@
-import type { LocalOperation } from '../local-operation.js';
+import type { LocalAction, LocalOperation, LocalToolResult } from '../local-operation.js';
 import { localEnabled, type Intent, type TaskContext } from '../types.js';
 import { acquisitionsForOperation, savedAcquisitions, type HostAcquisition } from '../resource-acquisition.js';
 
@@ -58,9 +58,9 @@ function resourceSnapshot(operation: EvidenceOperation): string | undefined {
     offset: operation.action.offset ?? 0, nextOffset, status: operation.status, ok: operation.result!.ok, code: operation.result!.code });
 }
 
-function canSeeEvidence(c: TaskContext, work: Intent, id: string): boolean {
+function canSeeEvidence(c: TaskContext, work: Intent, source: EvidenceSource): boolean {
   if (work.goalVersion !== c.goalVersion || work.epoch !== c.epoch) return false;
-  if (work.kind === 'assistance') return work.evidenceRefs?.includes(id) ?? false;
+  if (work.kind === 'assistance') return source.work.id === work.id || !!work.evidenceRefs?.includes(source.operation.id);
   return work.kind === 'owner' || work.kind === 'facilitator' || work.kind === 'check';
 }
 
@@ -74,8 +74,49 @@ export function workEvidenceIds(c: TaskContext, workId: string): string[] {
 }
 
 export function evidenceSource(c: TaskContext, work: Intent, id: string): EvidenceSource | undefined {
-  if (!canSeeEvidence(c, work, id)) return undefined;
-  return settledSources(c).find(source => source.operation.id === id);
+  return settledSources(c).find(source => source.operation.id === id && canSeeEvidence(c, work, source));
+}
+
+type EvidenceRead = Extract<LocalAction, { type: 'readEvidence' }>;
+
+function sameEvidencePage(op: LocalOperation, read: EvidenceRead) {
+  return op.action.type === 'readEvidence' && op.action.sourceOperationId === read.sourceOperationId
+    && op.action.stream === read.stream && op.status === 'succeeded' && op.result?.ok && op.result.code === 'EVIDENCE_PAGE';
+}
+
+/** Called after source authorization. Only successful, host-saved pages establish progress. */
+export function evidencePageFeedback(c: TaskContext, work: Intent, read: EvidenceRead): LocalToolResult | undefined {
+  const pages = new Map<string | undefined, LocalOperation>();
+  for (const op of work.localOperations ?? []) {
+    if (op.action.type === 'readEvidence' && op.action.cursor !== null && sameEvidencePage(op, read)) {
+      pages.set(op.action.cursor, op);
+    }
+  }
+  const previous = read.cursor === null ? undefined : pages.get(read.cursor);
+  if (!previous && read.cursor === undefined) return undefined;
+  if (!previous && typeof read.cursor === 'string') {
+    // An assigned source may carry a cursor already issued to a different work in this goal.
+    const issued = c.intents.some(other => other.goalVersion === c.goalVersion && other.localOperations?.some(op =>
+      sameEvidencePage(op, read) && op.result!.data.nextCursor === read.cursor));
+    if (issued) return undefined;
+  }
+  let next: string | null | undefined;
+  while (next !== null && pages.has(next)) {
+    const cursor: unknown = pages.get(next)!.result!.data.nextCursor;
+    pages.delete(next);
+    if (cursor !== null && typeof cursor !== 'string') break;
+    next = cursor;
+  }
+  const progress = { sourceOperationId: read.sourceOperationId, stream: read.stream,
+    ...(next === undefined ? { startWithoutCursor: true } : { nextUnreadCursor: next }) };
+  if (previous) return { ok: true, code: 'EVIDENCE_PAGE_ALREADY_READ',
+    data: { ...previous.result!.data, ...progress, pageOperationId: previous.id } };
+  return { ok: false, code: next === null ? 'EVIDENCE_READ_COMPLETE' : 'EVIDENCE_CURSOR_INVALID',
+    data: { ...progress, atSavedBoundary: next === null } };
+}
+
+export function isEvidenceReadStalled(code: string | undefined) {
+  return code === 'EVIDENCE_PAGE_ALREADY_READ' || code === 'EVIDENCE_CURSOR_INVALID' || code === 'EVIDENCE_READ_COMPLETE' || code === 'EVIDENCE_UNAVAILABLE';
 }
 
 function capturedStream(result: Record<string, unknown>, stream: EvidenceStream): CapturedEvidenceStream | null {
@@ -146,7 +187,7 @@ export function evidenceMetadata(c: TaskContext, source: EvidenceSource) {
 }
 
 export function evidenceIndex(c: TaskContext, work: Intent) {
-  return settledSources(c).filter(source => canSeeEvidence(c, work, source.operation.id)).map(source => evidenceMetadata(c, source));
+  return settledSources(c).filter(source => canSeeEvidence(c, work, source)).map(source => evidenceMetadata(c, source));
 }
 
 export interface DeliveryEvidenceRef { id: string; stdoutHash: string | null; stderrHash: string | null; resourceSnapshot?: string; cliSnapshot?: string }
@@ -164,7 +205,7 @@ function completeCapturedText(metadata: DeliveryEvidenceSource['metadata'], hash
 /** Bind to the exact saved receipt and its captured content, without opening a process or log. */
 export function deliveryEvidence(c: TaskContext, work: Intent, refs?: readonly DeliveryEvidenceRef[]) {
   const available = settledSources(c, true).filter(source => (source.operation.action.type === 'webFetch' || localEnabled(c.config, work.target))
-    && canSeeEvidence(c, work, source.operation.id));
+    && canSeeEvidence(c, work, source));
   const byId = new Map(available.map(source => [source.operation.id, source]));
   const sources: DeliveryEvidenceSource[] = [];
   const savedRefs: DeliveryEvidenceRef[] = [];

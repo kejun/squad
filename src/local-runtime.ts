@@ -2,7 +2,7 @@ import { maximumTimeoutMs } from './budget-defaults.js';
 import { prepareCliStdin, type PreparedCliStdin } from './local-stdin.js';
 import { repeatedCliFailures } from './cli-failure.js';
 import { discoverHostCapabilities } from './host-capabilities.js';
-import { CliCatalogError, type CliCatalogEntry } from './cli-catalog.js';
+import { CliCatalogError, requiredHostCliReason, type CliCatalogEntry } from './cli-catalog.js';
 import { cliEntryVersion, ToolInventoryStore, type ToolInventorySnapshot } from './tool-inventory.js';
 import { formatPlanningSkillHints } from './planner-skill-hints.js';
 import type { CliDiscoveryOptions } from './automatic-cli-catalog.js';
@@ -57,6 +57,15 @@ export class LocalRuntime {
   get registry() { return this.inventory.registry; }
   private get cliCatalog() { return this.inventory.cliCatalog; }
   toolInventory(): ToolInventorySnapshot { return this.inventory.snapshot(); }
+  routeCli(action: LocalAction): LocalAction {
+    if (action.type !== 'runCli' || action.execution === 'host') return action;
+    const reason = requiredHostCliReason(action.executable, this.toolInventory().cli.entries, () => {
+      const profile = this.options.commandEnv?.[action.executable];
+      const sandbox = cliSearchPath('sandbox', profile), host = cliSearchPath('host', profile);
+      return sandbox !== host && !executableObservation(action.executable, sandbox) && !!executableObservation(action.executable, host);
+    });
+    return reason ? { ...action, execution: 'host', reason } : action;
+  }
   protectedReadingPrefixes(): string[] {
     return [...new Set((this.options.acquisitionReaders ?? []).flatMap(reader => reader.reading?.urlPrefix ?? []))];
   }
@@ -306,6 +315,9 @@ export class LocalRuntime {
     owner?: { roomId: string; taskId: string },
     workspacePrepared?: (metadata: { workspaceRevision?: string; isolated?: boolean }) => void): Promise<LocalExecution> {
     const action = op.action; signal.throwIfAborted();
+    // A persisted sandbox intent cannot acquire host authority during restoration.
+    if (this.routeCli(action) !== action) return { result: { ok: false, code: 'HOST_EXECUTION_REQUIRED',
+      data: { requiredExecution: 'host', started: false } }, settled: true, effectsKnown: true };
     if (action.type === 'readArtifact') return { result: { ok: false, code: 'ARTIFACT_UNAVAILABLE', data: {} }, settled: true, effectsKnown: true };
     if (action.type === 'readEvidence') return { result: { ok: false, code: 'EVIDENCE_SOURCE_REQUIRED', data: {} }, settled: true, effectsKnown: true };
     if (action.type !== 'runCli') {

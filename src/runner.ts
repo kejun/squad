@@ -292,7 +292,7 @@ export class WorkRunner {
       const response = send({ type: 'REGENERATE_MODEL_OUTPUT', intentId: work.id, issue,
         id: `repair:${work.id}:${work.attempt}:${++repairSequence}`, at: this.clock(),
         fence: { epoch: work.epoch, goalVersion: work.goalVersion } });
-      if (!response.ok) throw new WorkFailure(`模型输出不符合协议，无法继续自动修正 (${response.code})`);
+      if (!response.ok) throw new WorkFailure(`模型输出不符合协议，无法继续自动修正 (${response.code})`, false, false, undefined, response.code);
     }, recordToolFailure: failure => {
       controller.signal.throwIfAborted();
       if (this.engine.config.webTools?.enabled === false) throw new WorkFailure('WEB_TOOLS_DISABLED');
@@ -591,6 +591,7 @@ export class WorkRunner {
         invoke: async (action: LocalAction, messages: LocalMessage[], signal: AbortSignal, requested?: (operationId: string) => void) => {
           signal.throwIfAborted(); controller.signal.throwIfAborted();
           if (!localEnabled(this.engine.config, work.target)) throw new WorkFailure('LOCAL_TOOLS_DISABLED');
+          action = runtime.routeCli(action);
           let op: LocalOperation;
           try {
             const namespace = this.engine.localNamespace(roomId, taskId);
