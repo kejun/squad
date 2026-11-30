@@ -4,6 +4,7 @@ import { readSavedEvidence } from '../../src/evidence-reader.js';
 import { evidenceIndex } from '../../src/task/evidence.js';
 import { runPageSequence, assertPages } from '../evidence-pagination-acceptance.js';
 import { delegatedEvidence } from '../evidence-pagination-model-fixture.js';
+import { cachedFraction } from '../prompt-cache-acceptance.js';
 import { LocalFixture } from '../local-tools-fixture.js';
 import { directHostInventoryAcceptance, hostInventoryEntry } from '../unified-tool-context-acceptance.js';
 import type { CliCatalogEntry } from '../../src/cli-catalog.js';
@@ -93,4 +94,20 @@ Then('应保留本轮交付且坏动作始终未执行', function(this: SpecWorl
   assert.equal(f.backend.calls.length, 1);
   assert(c.intents.flatMap(w => w.localOperations ?? []).every(op => op.action.type !== 'readEvidence' || op.result?.code === 'EVIDENCE_PAGE'));
   assert.equal(c.candidate?.text ?? c.results.at(-1)?.answer, '原回执已核对，保留已取得的资料。');
+});
+
+Then('每次续办在受控缓存下复用至少百分之八十的输入且完整命令正文可见', function(this: SpecWorld) {
+  const f = runs.get(this)!;
+  const saved = f.h.context().intents.find(work => work.kind === 'owner')!.localOperations![0]!;
+  const current = JSON.parse(f.requests[1]!.messages.at(-1)!.content);
+  assert.equal(current.operationId, saved.id);
+  assert.equal(current.data.stdout, saved.result!.data.stdout);
+  assert.equal(current.data.stderr, saved.result!.data.stderr);
+  assert.equal(current.data.execution, saved.result!.data.execution);
+  assert(saved.result!.data.invocation && saved.result!.data.logId && saved.result!.data.capturedEvidence);
+  for (const key of ['logId', 'sessionId', 'processRecorded', 'capturedEvidence', 'invocation']) assert(!Object.hasOwn(current.data, key), key);
+  for (let i = 1; i < f.requests.length; i++) {
+    const rate = cachedFraction(f.requests[i - 1]!, f.requests[i]!);
+    assert(rate >= 0.8, `续办 ${i} 可复用比例 ${rate}`);
+  }
 });

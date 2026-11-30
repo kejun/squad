@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
+import { cachedFraction } from '../prompt-cache-acceptance.js';
 import { After, Given, Then, When } from '@cucumber/cucumber';
 import { OpenAICompatibleAdapter, WorkRunner } from '../../src/index.js';
 import type { WorkScope } from '../../src/runner.js';
@@ -16,19 +17,6 @@ import { modelResponse, type CapturedModelRequest } from '../model-regeneration-
 import type { SpecWorld } from './steps.js';
 
 type Request = CapturedModelRequest & { prompt_cache_key?: string };
-
-// An isolated provider with a deterministic tokenizer and 128-token cache blocks.
-// Only previously submitted, identical prefix tokens on the same route are readable.
-function cachedFraction(previous: Request, current: Request) {
-  const tokens = (request: Request) => request.messages.flatMap(message =>
-    [`<${message.role}>`, ...(message.content.match(/[a-z0-9]+|[\s\S]/giu) ?? []), '<end>']);
-  const prior = tokens(previous), next = tokens(current);
-  let shared = 0;
-  if (previous.prompt_cache_key === current.prompt_cache_key) {
-    while (shared < next.length && prior[shared] === next[shared]) shared++;
-  }
-  return shared >= 1024 ? Math.floor(shared / 128) * 128 / next.length : 0;
-}
 
 function userBlocks(request: Request) {
   return request.messages.filter(message => message.role === 'user').map(message => JSON.parse(message.content));
