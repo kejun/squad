@@ -10,6 +10,7 @@ import type { GatewayBinding, LocalAction, LocalToolResult } from './local-opera
 type CatalogEntry = Pick<SkillMetadata, 'name' | 'description' | 'skillId' | 'skillVersion'>;
 export interface ResidentCatalog { id: string; entries: CatalogEntry[] }
 export interface SkillInvocation { type: 'invokeSkill'; name: string; inputs: Record<string, unknown> }
+export interface SkillDescription { type: 'describeTool'; name: string }
 const compare = (a: string, b: string) => a < b ? -1 : a > b ? 1 : 0;
 
 const byName = (a: CatalogEntry, b: CatalogEntry) => compare(a.name, b.name) || compare(a.description, b.description) || compare(a.skillId, b.skillId);
@@ -46,13 +47,43 @@ export async function restoreSkillCatalog(root: string, id: string): Promise<Res
   throw new LocalToolError('SKILL_CATALOG_UNAVAILABLE');
 }
 
+const fieldRules = {
+  string: { type: 'string', required: true }, number: { type: 'number', required: true }, boolean: { type: 'boolean', required: true },
+  'string?': { type: 'string', required: false }, 'number?': { type: 'number', required: false },
+  'boolean?': { type: 'boolean', required: false },
+} as const;
+const manifestInputRules = z.record(z.string().regex(/^[a-zA-Z][a-zA-Z0-9_]{0,63}$/), z.enum(Object.keys(fieldRules) as (keyof typeof fieldRules)[]));
 const manifestSchema = z.strictObject({
   script: z.string().regex(/^scripts\/(?:[\w-]+\/)*[\w-]+\.(?:mjs|cjs|js|py)$/),
   execution: z.enum(['host', 'sandbox']),
-  inputs: z.record(z.string().regex(/^[a-zA-Z][a-zA-Z0-9_]{0,63}$/), z.enum(['string', 'number', 'boolean', 'string?', 'number?', 'boolean?'])),
+  inputs: manifestInputRules,
 });
 type SkillPlan = { action: LocalAction; binding: GatewayBinding } | { result: LocalToolResult };
 const rejected = (code: string, data: Record<string, unknown> = {}): SkillPlan => ({ result: { ok: false, code, data } });
+
+export function skillInputJsonSchema(inputs: unknown) {
+  const parsed = manifestInputRules.safeParse(inputs);
+  if (!parsed.success) return;
+  const fields = Object.entries(parsed.data).map(([field, rule]) => ({ field, ...fieldRules[rule] }));
+  return { type: 'object', properties: Object.fromEntries(fields.map(({ field, type }) => [field, { type }])),
+    required: fields.filter(field => field.required).map(field => field.field), additionalProperties: false } as const;
+}
+
+const described = (name: string, inputs: z.infer<typeof manifestInputRules>): SkillPlan =>
+  ({ result: { ok: true, code: 'SKILL_INPUT_SCHEMA', data: { name, inputs } } });
+
+function skillInputProblems(values: Record<string, unknown>, inputs: z.infer<typeof manifestInputRules>): SkillPlan | undefined {
+  const unknownFields = Object.keys(values).filter(field => !Object.hasOwn(inputs, field));
+  const invalidFields = Object.entries(inputs).filter(([field, rule]) => {
+    const { type, required } = fieldRules[rule];
+    if (!Object.hasOwn(values, field)) return required;
+    return typeof values[field] !== type || type === 'number' && !Number.isFinite(values[field]);
+  }).map(([field]) => field);
+  const field = unknownFields[0] ?? invalidFields[0];
+  if (field === undefined) return;
+  return rejected('SKILL_INPUT_INVALID', { field, ...(unknownFields.length ? {} : { expected: inputs[field] }),
+    inputs, invalidFields, unknownFields });
+}
 
 /** The caller chooses a command. Its registered argv and environment never come from the model. */
 export function registeredCliHelp(snapshot: ToolInventorySnapshot | undefined, inputs: Record<string, unknown>):
@@ -66,7 +97,7 @@ export function registeredCliHelp(snapshot: ToolInventorySnapshot | undefined, i
 }
 
 /** Selection has no execution authority. Only the runner can save and claim the returned operation. */
-export async function resolveSkillInvocation(registry: SkillRegistry, catalog: ResidentCatalog, call: SkillInvocation): Promise<SkillPlan> {
+export async function resolveSkillInvocation(registry: SkillRegistry, catalog: ResidentCatalog, call: SkillInvocation | SkillDescription): Promise<SkillPlan> {
   const matches = catalog.entries.filter(entry => entry.name === call.name || entry.skillId === call.name);
   if (!matches.length) return rejected('SKILL_NOT_FOUND');
   if (matches.length > 1) return rejected('SKILL_AMBIGUOUS', {
@@ -75,18 +106,17 @@ export async function resolveSkillInvocation(registry: SkillRegistry, catalog: R
   const { name, skillId, skillVersion } = matches[0]!;
   const binding = { catalogId: catalog.id, skillId, skillVersion };
   try {
-    const manifest = await registry.gatewayManifest(skillId, skillVersion);
-    if (manifest === undefined) return Object.keys(call.inputs).length ? rejected('SKILL_INPUT_INVALID', { field: Object.keys(call.inputs)[0] })
-      : { action: { type: 'loadSkill', skillId }, binding };
+    const manifest = await (call.type === 'describeTool' ? registry.inspectGatewayManifest(skillId, skillVersion) : registry.gatewayManifest(skillId, skillVersion));
+    if (manifest === undefined) {
+      if (call.type === 'describeTool') return described(call.name, {});
+      return skillInputProblems(call.inputs, {}) ?? { action: { type: 'loadSkill', skillId }, binding };
+    }
     const parsed = manifestSchema.safeParse(manifest);
     if (!parsed.success || !registry.hasResource(skillId, skillVersion, parsed.data.script)) return rejected('SKILL_GATEWAY_INVALID');
     const { script, execution, inputs } = parsed.data;
-    for (const field of Object.keys(call.inputs)) if (!Object.hasOwn(inputs, field)) return rejected('SKILL_INPUT_INVALID', { field });
-    for (const [field, rule] of Object.entries(inputs)) {
-      const present = Object.hasOwn(call.inputs, field);
-      if (!present && rule.endsWith('?')) continue;
-      if (!present || typeof call.inputs[field] !== rule.replace(/\?$/, '') || typeof call.inputs[field] === 'number' && !Number.isFinite(call.inputs[field])) return rejected('SKILL_INPUT_INVALID', { field, expected: rule });
-    }
+    if (call.type === 'describeTool') return described(call.name, inputs);
+    const invalid = skillInputProblems(call.inputs, inputs);
+    if (invalid) return invalid;
     // JSON is one data argument. Neither option parsing nor @workspace/@skill expansion can interpret user fields.
     const data = JSON.stringify(call.inputs);
     if (Buffer.byteLength(data) > 8192) return rejected('SKILL_INPUT_TOO_LARGE');

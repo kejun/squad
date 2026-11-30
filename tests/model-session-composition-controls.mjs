@@ -7,7 +7,7 @@ import { createHash } from 'node:crypto';
 const root=process.cwd(), area=resolve(process.env.MODEL_SESSION_CONTROLS_EVIDENCE ?? 'reports/kej-108-model-session/controls');
 mkdirSync(area,{recursive:true});
 const env={...process.env};for(const key of Object.keys(env))if(/^(?:MODEL_|A_MODEL_|B_MODEL_|BUILDER_[123]_MODEL_|FACILITATOR_MODEL_|CHECK_MODEL_|INTENT_MODEL_)/.test(key))delete env[key];
-const rewriteFeedback = 'latestRewrite = repairFeedback(work.kind, error.issue, error.fieldRequirements, error.invalidFields);';
+const rewriteFeedback = 'latestRewrite = repairFeedback(work.kind, allowed, error.issue, error.fieldRequirements, error.invalidFields);';
 const faults=[
  [
   'drop-web-result',

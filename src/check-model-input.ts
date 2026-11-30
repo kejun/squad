@@ -2,7 +2,12 @@ import type { CheckMaterials } from './delivery-acceptance.js';
 import { savedPage } from './evidence-reader.js';
 import type { LocalToolResult } from './local-operation.js';
 
-type CheckSourceRead = { sourceId: string; stream?: 'content' | 'stdout' | 'stderr'; cursor?: string };
+export const checkSourceConstraints = {
+  sourceIdMaxLength: 4096,
+  streams: ['content', 'stdout', 'stderr'],
+  cursor: /^[a-f0-9]{64}:[1-9][0-9]{0,14}$/,
+} as const;
+type CheckSourceRead = { sourceId: string; stream?: typeof checkSourceConstraints.streams[number]; cursor?: string };
 export const checkSourceFields = ['sourceId', 'stream', 'cursor'] as const;
 
 export function checkModelInput(materials: CheckMaterials) {
@@ -24,10 +29,11 @@ export function checkModelInput(materials: CheckMaterials) {
 
 export function checkSourceReadProblems(value: Record<string, unknown>): string[] {
   const fields: string[] = [];
+  const { sourceIdMaxLength, streams, cursor } = checkSourceConstraints;
   if (Object.keys(value).some(key => !['type', ...checkSourceFields].includes(key))) fields.push('additionalProperties');
-  if (typeof value.sourceId !== 'string' || !value.sourceId.trim() || value.sourceId.length > 4096 || value.sourceId.includes('\0')) fields.push('sourceId');
-  if (value.stream !== undefined && value.stream !== 'content' && value.stream !== 'stdout' && value.stream !== 'stderr') fields.push('stream');
-  if (value.cursor !== undefined && (typeof value.cursor !== 'string' || !/^[a-f0-9]{64}:[1-9][0-9]{0,14}$/.test(value.cursor))) fields.push('cursor');
+  if (typeof value.sourceId !== 'string' || !value.sourceId.trim() || value.sourceId.length > sourceIdMaxLength || value.sourceId.includes('\0')) fields.push('sourceId');
+  if (value.stream !== undefined && !streams.some(stream => stream === value.stream)) fields.push('stream');
+  if (value.cursor !== undefined && (typeof value.cursor !== 'string' || !cursor.test(value.cursor))) fields.push('cursor');
   return fields;
 }
 

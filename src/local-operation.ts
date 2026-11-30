@@ -83,6 +83,20 @@ export const localActionFields = {
   readArtifact: ['artifactId', 'cursor'], runCli: ['executable', 'args', 'cwd', 'timeoutMs', 'skillId', 'execution', 'reason', 'stdin', 'artifactPath'],
 } as const satisfies Record<LocalAction['type'], readonly string[]>;
 
+export const localActionConstraints = {
+  textMaxLength: 4096,
+  receiptIdMaxLength: 1024,
+  evidenceCursor: /^[a-f0-9]{64}:[1-9][0-9]{0,5}$/,
+  artifactCursor: /^[a-f0-9]{64}:[1-9][0-9]{0,14}$/,
+  cliName: /^[A-Za-z0-9][A-Za-z0-9._+-]{0,63}$/,
+  termsMaxItems: 64,
+  termMaxLength: 256,
+  argsMaxItems: 128,
+  argMaxLength: 8192,
+  hostReasonMaxLength: 1000,
+  pathMaxLength: 4096,
+} as const;
+
 export function validLocalAction(value: unknown): value is LocalAction {
   return localActionProblem(value) === undefined;
 }
@@ -94,7 +108,8 @@ export function localActionProblem(value: unknown): string | undefined {
 export function localActionProblems(value: unknown): string[] {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return ['type'];
   const a = value as Record<string, unknown>;
-  const text = (v: unknown, max = 4096) => typeof v === 'string' && !!v.trim() && v.length <= max && !v.includes('\0');
+  const limits = localActionConstraints;
+  const text = (v: unknown, max: number = limits.textMaxLength) => typeof v === 'string' && !!v.trim() && v.length <= max && !v.includes('\0');
   const optional = (key: string) => a[key] === undefined || text(a[key]);
   const invalidFields = (checks: Record<string, boolean>) => Object.keys(checks).filter(key => !checks[key]);
   if (typeof a.type !== 'string' || !Object.hasOwn(localActionFields, a.type)) return ['type'];
@@ -104,20 +119,22 @@ export function localActionProblems(value: unknown): string[] {
   switch (a.type) {
     case 'verifyWorkspace': invalid = invalidFields({ expectedRevision: typeof a.expectedRevision === 'string' && /^[a-f0-9]{64}$/.test(a.expectedRevision) }); break;
     case 'discoverHost': invalid = invalidFields({ query: optional('query'), cursor: optional('cursor'),
-      terms: a.terms === undefined || Array.isArray(a.terms) && a.terms.length <= 64 && a.terms.every(term => text(term, 256)),
+      terms: a.terms === undefined || Array.isArray(a.terms) && a.terms.length <= limits.termsMaxItems
+        && a.terms.every(term => text(term, limits.termMaxLength)),
       commands: a.commands === undefined || Array.isArray(a.commands)
-        && a.commands.every(command => typeof command === 'string' && /^[A-Za-z0-9][A-Za-z0-9._+-]{0,63}$/.test(command)) }); break;
+        && a.commands.every(command => typeof command === 'string' && limits.cliName.test(command)) }); break;
     case 'listSkills': invalid = invalidFields({ query: optional('query'), cursor: optional('cursor') }); break;
     case 'loadSkill': invalid = invalidFields({ skillId: text(a.skillId) }); break;
-    case 'readArtifact': invalid = invalidFields({ artifactId: text(a.artifactId, 1024),
-      cursor: a.cursor === undefined || typeof a.cursor === 'string' && /^[a-f0-9]{64}:[1-9][0-9]{0,14}$/.test(a.cursor) }); break;
-    case 'readEvidence': invalid = invalidFields({ sourceOperationId: text(a.sourceOperationId, 1024), stream: a.stream === 'stdout' || a.stream === 'stderr',
-      cursor: a.cursor === undefined || a.cursor === null || typeof a.cursor === 'string' && /^[a-f0-9]{64}:[1-9][0-9]{0,5}$/.test(a.cursor) }); break;
+    case 'readArtifact': invalid = invalidFields({ artifactId: text(a.artifactId, limits.receiptIdMaxLength),
+      cursor: a.cursor === undefined || typeof a.cursor === 'string' && limits.artifactCursor.test(a.cursor) }); break;
+    case 'readEvidence': invalid = invalidFields({ sourceOperationId: text(a.sourceOperationId, limits.receiptIdMaxLength), stream: a.stream === 'stdout' || a.stream === 'stderr',
+      cursor: a.cursor === undefined || a.cursor === null || typeof a.cursor === 'string' && limits.evidenceCursor.test(a.cursor) }); break;
     case 'readSkillResource': invalid = invalidFields({ skillId: text(a.skillId), path: text(a.path),
       offset: a.offset === undefined || Number.isSafeInteger(a.offset) && Number(a.offset) >= 0 }); break;
     case 'runCli': invalid = invalidFields({ executable: text(a.executable),
-      args: Array.isArray(a.args) && a.args.length <= 128 && a.args.every(v => typeof v === 'string' && v.length <= 8192 && !v.includes('\0')),
-      cwd: optional('cwd'), skillId: optional('skillId'), reason: a.execution === 'host' ? text(a.reason, 1000) : optional('reason'),
+      args: Array.isArray(a.args) && a.args.length <= limits.argsMaxItems
+        && a.args.every(v => typeof v === 'string' && v.length <= limits.argMaxLength && !v.includes('\0')),
+      cwd: optional('cwd'), skillId: optional('skillId'), reason: a.execution === 'host' ? text(a.reason, limits.hostReasonMaxLength) : optional('reason'),
       stdin: a.stdin === undefined || validCliStdin(a.stdin), execution: a.execution === undefined || a.execution === 'sandbox' || a.execution === 'host',
       artifactPath: a.artifactPath === undefined || validCliArtifactPath(a.artifactPath),
       timeoutMs: a.timeoutMs === undefined || Number.isSafeInteger(a.timeoutMs) && Number(a.timeoutMs) > 0 && Number(a.timeoutMs) <= maximumTimeoutMs }); break;
@@ -127,7 +144,7 @@ export function localActionProblems(value: unknown): string[] {
   return invalid;
 }
 function validCliArtifactPath(path: unknown): path is string {
-  return typeof path === 'string' && path.length <= 4096 && !/[\\:\x00-\x1f\x7f]/.test(path)
+  return typeof path === 'string' && path.length <= localActionConstraints.pathMaxLength && !/[\\:\x00-\x1f\x7f]/.test(path)
     && path.split('/').every(part => part.trim() && part !== '.' && part !== '..');
 }
 
@@ -153,7 +170,7 @@ export function cliArtifactIds(...works: (Intent | undefined)[]): string[] {
 export function validCliStdin(value: unknown): value is { path: string } {
   if (!value || typeof value !== 'object' || Array.isArray(value) || Object.keys(value).some(key => key !== 'path')) return false;
   const path = (value as { path?: unknown }).path;
-  return typeof path === 'string' && !!path.trim() && path.length <= 4096 && !path.includes('\0')
+  return typeof path === 'string' && !!path.trim() && path.length <= localActionConstraints.pathMaxLength && !path.includes('\0')
     && !path.startsWith('/') && !path.includes('\\') && !path.split('/').includes('..');
 }
 function directoryReceipt(operation: LocalOperation | undefined): boolean {
