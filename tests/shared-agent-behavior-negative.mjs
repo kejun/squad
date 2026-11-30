@@ -16,12 +16,12 @@ const before = captureSource(root), sha = value => createHash('sha256').update(v
 const env = { ...process.env, TMPDIR: runtimeRoot, TSX_DISABLE_CACHE: '1' }; delete env.MODEL_API_KEY;
 const normal = "        sharedAgentBehavior,\n        work.kind === 'interpretation'";
 const checker = "      sharedAgentBehavior,\n      'Check the complete deliverable";
-const request = '      const requestMessages = repair ? repair.feedback() : [...projected.slice(0, 2), ...observations, ...projected.slice(2)];';
+const followUpAuthorization = '      if (turn > 0) scope.authorizeAdditionalRequest(requestId);';
 const cases = [
   { id: 'ordinary-work-loses-shared-policy', role: 'owner', mode: 'normal', from: normal, to: "        '',\n        work.kind === 'interpretation'" },
   { id: 'fixed-check-loses-shared-policy', role: 'check', mode: 'normal', from: checker, to: checker.replace('sharedAgentBehavior', "''") },
-  { id: 'follow-up-loses-shared-policy', role: 'owner', mode: 'repair', from: request,
-    to: request + "\n      if (turn > 0) requestMessages[0] = { ...requestMessages[0]!, content: requestMessages[0]!.content.replace(sharedAgentBehavior, '') };" },
+  { id: 'follow-up-loses-shared-policy', role: 'owner', mode: 'repair', from: followUpAuthorization,
+    to: followUpAuthorization + "\n      if (turn > 0) requestMessages[0] = { ...requestMessages[0]!, content: requestMessages[0]!.content.replace(sharedAgentBehavior, '') };" },
 ];
 const report = { status: 'running', source: before, cases: [], processes: [], cleanup: { scratchRemoved: false, mainSourceUnchanged: false } };
 function run(control, label, folder, expectedSource) {
