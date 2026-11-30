@@ -95,7 +95,7 @@ export async function verifyRoomIsolation() {
   try {
     const a = service.createRoom('群一'); const b = service.createRoom('群二');
     service.submit(a.id, { id: 'same-id', text: '独立请求' }); service.submit(b.id, { id: 'same-id', text: '独立请求' });
-    await new Promise<void>(resolve => setImmediate(resolve));
+    await until(() => signals.length === 2);
     assert.equal(signals.length, 2, '相同工作 ID 不能跨群占用宿主槽位');
     service.stop(a.id, 'task:same-id', 'stop-a');
     await until(() => signals[0]!.aborted);

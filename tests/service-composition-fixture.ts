@@ -14,7 +14,7 @@ import type { WorkAdapter } from '../src/runner.js';
 import { fixtureCheck } from './delivery-protocol-fixture.js';
 import { verifyServiceCompositionModel } from './service-composition-model-gate.js';
 
-interface Probe { entries: { roomId: string; taskId: string; intentId?: string }[]; hostRoom?: string; hostThrown?: boolean; entryBarrier?: Promise<void> }
+interface Probe { entries: { roomId: string; taskId: string; intentId?: string }[]; hostRoom?: string; hostThrown?: boolean; entryBarrier?: Promise<void>; onRegistered?: () => void }
 declare global { var __squadServiceComposition: Probe | undefined }
 function barrier<T>() {
   let release!: (value: T) => void;
@@ -65,7 +65,7 @@ export class ServiceCompositionFixture {
     this.report.modelGate = verifyServiceCompositionModel();
     this.root = await mkdtemp(join(tmpdir(), 'squad-service-composition-')); this.database = join(this.root, 'team.sqlite');
     globalThis.__squadServiceComposition = this.probe;
-    mock.timers.enable({ apis: ['setInterval'] });
+    mock.timers.enable({ apis: ['setTimeout'] });
     if (this.scenario === 'BT_K03') { await this.prepareStartup(); return; }
     const service = this.start(); await service.ready();
     this.rooms = [service.createRoom('服务组合一').id, service.createRoom('服务组合二').id];
@@ -123,18 +123,22 @@ export class ServiceCompositionFixture {
     }
     if (this.scenario === 'BT_K04') {
       const service = this.service!;
+      this.probe.onRegistered = () => { this.closing = service.close(); };
       this.tasks = [service.submit(this.rooms[0]!, { id: 'registered-before-close', text: '保持已提交消息' }).taskId!];
-      this.closing = service.close(); this.service = undefined;
+      await until(() => !!this.closing, 'job registered before close');
+      this.service = undefined;
       await this.closing; return;
     }
     const service = this.service!;
     if (this.scenario === 'BT_K05') {
       const events = order.split('、'); assert.deepEqual([...events].sort(), ['定时', '完成', '重复'].sort());
       this.report.eventOrder = events;
+      await until(() => this.probe.entries.length > 0, 'registered work waiting before claim');
       for (const event of events) {
         if (event === '定时') mock.timers.tick(1000);
         if (event === '重复') assert(service.submit(this.rooms[0]!, { id: 'same-round', text: '同轮完成一次交付' }).duplicate);
         if (event === '完成') { this.entry.release(); this.gate.release(); }
+        await turn();
       }
       await until(() => service.snapshot(this.rooms[0]!).tasks[0]?.outcome === 'complete', 'deduplicated completion');
       mock.timers.tick(1000); await turns(); return;

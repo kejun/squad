@@ -58,6 +58,12 @@ export function readerForAction(readers: readonly CliAcquisitionReader[], action
     && (item.argsPrefix ?? []).every((arg, index) => action.args[index] === arg));
 }
 
+export function completeDocumentArguments(reader: CliAcquisitionReader, args: string[]) {
+  if (reader.format !== 'json-document' || !('index' in reader.resource)) return true;
+  const last = Math.max((reader.argsPrefix?.length ?? 0) - 1, reader.resource.index, reader.documentIdArgument ?? -1);
+  return args.length === last + 1;
+}
+
 /** Administrator data, never code: dedicated JSON readers with an unambiguous fixed invocation prefix. */
 export function parseCliAcquisitionReaders(value: unknown): CliAcquisitionReader[] {
   if (!Array.isArray(value) || value.length > 100 || JSON.stringify(value).length > 100_000) throw new AcquisitionReaderConfigurationError();
@@ -110,7 +116,7 @@ function readerResource(reader: CliAcquisitionReader, args: string[]): ResourceI
   return resourceIdentity(reader.resource);
 }
 
-function readerTargets(reader: CliAcquisitionReader, args: string[]): { resource: ResourceIdentity; documentId?: string }[] {
+export function readerTargets(reader: CliAcquisitionReader, args: string[]): { resource: ResourceIdentity; documentId?: string }[] {
   if (reader.reading) {
     const reference = readerResource(reader, args);
     const resource = reference?.kind === 'document'
@@ -200,7 +206,8 @@ export function observeCliAcquisitions(work: Intent, op: LocalOperation, readers
     const matched = !documents || !!document && (!reading || fieldEquals(document[reading.namespaceField], reading.namespaceValue));
     const content = authenticationPage(stdout) ? stdout
       : documents ? document ? contents(document, reader?.fields).find(body => !!body.trim()) ?? '' : '' : stdout;
-    const complete = result.data.truncated === false && (!reading || document?.[reading.completeField] === true);
+    const complete = result.data.truncated === false && (!reader || completeDocumentArguments(reader, action.args))
+      && (!reading || document?.[reading.completeField] === true);
     return observeResourceAcquisition({ id: `${op.id}:acquisition:${digest(JSON.stringify(resource))}`,
       operationId: op.id, taskId: taskBoundary >= 0 ? work.id.slice(0, taskBoundary) : work.id,
       workId: work.id, attempt: op.parentAttempt, epoch: work.epoch, goalVersion: work.goalVersion,

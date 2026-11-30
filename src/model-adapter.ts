@@ -1,5 +1,5 @@
 import { defaultModelTransportTimeoutMs, maximumTimeoutMs } from './budget-defaults.js';
-import { localActionFields, localActionProblem, localEnabled, validLocalAction, type LocalMessage } from './local-operation.js';
+import { localActionFields, localActionProblem, localEnabled, validLocalAction, type LocalMessage, type LocalToolResult } from './local-operation.js';
 import { projectModelToolResults } from './receipt-projection.js';
 import { serializeModelInventory } from './model-inventory-format.js';
 import { modelToolInputSchema, modelToolInventory, selectedToolMetadataChanged } from './model-tool-inventory.js';
@@ -326,6 +326,13 @@ async function readSuccessBody(response: Response, limit: number, signal: AbortS
   }
 }
 
+function evidenceStallsAfter(previous: number, result: LocalToolResult) {
+  if (result.code === 'EVIDENCE_ACQUISITION_STALLED') return 2;
+  if (isEvidenceReadStalled(result.code)) return previous + 1;
+  if (result.ok && (result.code === 'EVIDENCE_PAGE' || typeof result.data.stdout === 'string' && result.data.stdout.length > 0)) return 0;
+  return previous;
+}
+
 /** OpenAI-compatible Chat Completions transport. All calls run under WorkRunner's persisted budget. */
 export class OpenAICompatibleAdapter implements WorkAdapter {
   private readonly config: TeamConfig;
@@ -499,7 +506,7 @@ export class OpenAICompatibleAdapter implements WorkAdapter {
     let stalledReads = 0;
     const savedOperations = scope.receiptSources?.().operations ?? work.localOperations ?? [];
     for (const op of savedOperations) {
-      if (op.result) stalledReads = op.action.type === 'readEvidence' && isEvidenceReadStalled(op.result.code) ? stalledReads + 1 : 0;
+      if (op.result) stalledReads = evidenceStallsAfter(stalledReads, op.result);
     }
     const evidenceLimitResult = (): WorkOutput => {
       const receipts = scope.receiptSources?.();
@@ -720,7 +727,7 @@ export class OpenAICompatibleAdapter implements WorkAdapter {
           let operationId: string | undefined;
           const result = await scope.localTools.invoke(output, messages.slice(2) as LocalMessage[], requestSignal, id => { operationId = id; });
           assertRequestActive();
-          stalledReads = output.type === 'readEvidence' && isEvidenceReadStalled(result.code) ? stalledReads + 1 : 0;
+          stalledReads = evidenceStallsAfter(stalledReads, result);
           messages.push({ role: 'user', content: JSON.stringify({ type: 'local_tool_result', untrusted: true, ...result, operationId }) });
           continue;
         }
@@ -751,7 +758,7 @@ export class OpenAICompatibleAdapter implements WorkAdapter {
             continue;
           }
           assertRequestActive();
-          stalledReads = 0;
+          if (hostEvidence?.status === 'acquired') stalledReads = 0;
           messages.push({ role: 'assistant', content: choice.message.content },
             { role: 'user', content: JSON.stringify({ type: `${toolType}_result`, untrusted: true, text,
               ...(hostEvidence ? { hostEvidence } : {}) }) });

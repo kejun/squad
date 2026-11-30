@@ -13,7 +13,7 @@ import { hostEvidenceReference, observeResourceAcquisition, resourceIdentity, sa
 import { deliveryCheckMaterials } from './delivery-check-delta.js';
 import { acceptanceCriteria, checkCitationSources, judgmentsDiagnostic, validCriterionJudgments, type CheckDiagnostic, type CheckMaterials, type CriterionJudgment } from './delivery-acceptance.js';
 import { deliveryValidationOperation, deliveryVerificationEvidence, deliveryVerificationProblem, type DeliveryVerificationPlan } from './task/verification.js';
-import { hostRetrySourceAllowed, isSavedRead, localAwaitingApproval, localEnabled, localPhysicalPending, type LocalAction, type LocalCheckpoint, type LocalMessage, type LocalOperation, type LocalToolResult } from './local-operation.js';
+import { hostRetrySourceAllowed, isSavedRead, localParentProblem, localAwaitingApproval, localEnabled, localPhysicalPending, type LocalAction, type LocalCheckpoint, type LocalMessage, type LocalOperation, type LocalToolResult } from './local-operation.js';
 import type { LocalRuntime } from './local-runtime.js';
 import type { CoordinationView } from './coordination-view.js';
 import { LocalToolError, type SkillPage } from './local-skills.js';
@@ -362,21 +362,21 @@ export class WorkRunner {
       return result;
     } };
     if (observeCoordination) Object.defineProperty(scope, 'coordinationView', { get: observeCoordination });
-    const currentWork = () => { this.assertAttached(); return this.engine.view(roomId, taskId)!.context.intents.find(i => i.id === work.id)!; };
+    const currentWork = (context?: TaskContext) => { this.assertAttached(); return (context ?? this.engine.view(roomId, taskId)!.context).intents.find(i => i.id === work.id)!; };
     if (work.kind === 'check') scope.readCheckEvidence = () => {
       this.assertAttached();
       const context = this.engine.view(roomId, taskId)!.context;
-      return deliveryCheckEvidence(context, currentWork());
+      return deliveryCheckEvidence(context, currentWork(context));
     };
     scope.receiptSources = () => {
       const context = this.engine.view(roomId, taskId)!.context;
-      const current = currentWork();
-      return { operations: current.localOperations ?? [], acquisitions: savedAcquisitions(context).filter(item => item.workId === current.id) };
+      const current = currentWork(context);
+      return { operations: current.localOperations ?? [], acquisitions: savedAcquisitions(context, current.id) };
     };
     const toolKnowledge = () => {
       this.assertAttached();
       const current = this.engine.view(roomId, taskId)!.context;
-      return this.localRuntime!.clean(sharedToolKnowledge(current, currentWork(), this.localRuntime!.toolInventory()));
+      return this.localRuntime!.clean(sharedToolKnowledge(current, currentWork(current), this.localRuntime!.toolInventory()));
     };
     const toolExperiences = () => {
       this.assertAttached();
@@ -386,7 +386,8 @@ export class WorkRunner {
       const history = tasks.filter(task => task.taskId !== taskId);
       return this.localRuntime!.clean(sharedToolExperiences(current, currentIntent, history, this.localRuntime!.executionMemoryInventory()));
     };
-    const retryBatch = this.engine.view(roomId, taskId)?.context.hostRetryBatch;
+    const initial = this.engine.view(roomId, taskId)!.context;
+    const retryBatch = initial.hostRetryBatch;
     const hostRetry = retryBatch?.workId === work.id;
     const localCorrelation = (op: LocalOperation) => ({
       operationId: op.id, action: op.action.type, ...(op.sessionId ? { sessionId: op.sessionId } : {}),
@@ -411,7 +412,7 @@ export class WorkRunner {
       };
       const persistCliAcquisitions = (operation: LocalOperation) => {
         this.assertAttached();
-        const context = this.engine.view(roomId, taskId)!.context, current = currentWork();
+        const context = this.engine.view(roomId, taskId)!.context, current = currentWork(context);
         if (current.status !== 'inflight' || context.stopped || context.outcome !== null
           || current.epoch !== context.epoch || current.goalVersion !== context.goalVersion) return;
         for (const receipt of runtime.observeAcquisitions(current, operation, { id: 'task-protocol',
@@ -433,19 +434,19 @@ export class WorkRunner {
       };
       const toolGuidance = () => {
         this.assertAttached();
-        const current = this.engine.view(roomId, taskId)!.context, member = currentWork();
+        const current = this.engine.view(roomId, taskId)!.context, member = currentWork(current);
         if (!localEnabled(this.engine.config, member.target) || !toolGuidanceAllowed(current, member, this.clock())) return undefined;
         return runtime.clean({ failures: cliFailureGuidance(member) });
       };
       const catalogInventory = () => {
         this.assertAttached();
-        const current = this.engine.view(roomId, taskId)!.context, member = currentWork();
+        const current = this.engine.view(roomId, taskId)!.context, member = currentWork(current);
         if (!localEnabled(this.engine.config, member.target) || !toolGuidanceAllowed(current, member, this.clock())) return undefined;
         return runtime.clean(withToolInventoryReadiness(current, member, runtime.toolInventory()));
       };
       const toolInventory = () => {
         this.assertAttached();
-        const current = this.engine.view(roomId, taskId)!.context, member = currentWork();
+        const current = this.engine.view(roomId, taskId)!.context, member = currentWork(current);
         if (!localEnabled(this.engine.config, member.target) || !toolGuidanceAllowed(current, member, this.clock())) return undefined;
         return runtime.clean(projectModelToolInventory(current, member, runtime.toolInventory()));
       };
@@ -588,25 +589,39 @@ export class WorkRunner {
         get sharedToolKnowledge() { return toolKnowledge(); },
         get toolExperiences() { return toolExperiences(); },
         get toolGuidance() { return toolGuidance(); },
-        invoke: async (action: LocalAction, messages: LocalMessage[], signal: AbortSignal, requested?: (operationId: string) => void) => {
-          signal.throwIfAborted(); controller.signal.throwIfAborted();
-          if (!localEnabled(this.engine.config, work.target)) throw new WorkFailure('LOCAL_TOOLS_DISABLED');
-          action = runtime.routeCli(action);
-          let op: LocalOperation;
-          try {
-            const namespace = this.engine.localNamespace(roomId, taskId);
-            op = this.engine.requestLocal(roomId, taskId, work.id, work.attempt, action, messages,
-              ['runCli', 'verifyWorkspace'].includes(action.type) ? runtime.workspaceId(work, namespace) : undefined,
-              runtime.resourcePolicy(currentWork(), action, namespace));
-          } catch (error) {
-            // The model may choose a different evidenced action, but cannot execute the rejected one.
-            if (error instanceof Error && error.message === 'CLI_REPEAT_FAILURE_LIMIT')
-              return { ok: false, code: 'CLI_REPEAT_FAILURE_LIMIT', data: { acquired: false } };
-            throw error;
-          }
-          report({ phase: 'local.saved', operationId: op.id, action: action.type });
-          publishObservation(requested, op.id);
-          return executeLocal(op.id, signal);
+        invoke: async (input: LocalAction, messages: LocalMessage[], signal: AbortSignal, requested?: (operationId: string) => void) => {
+          const combined = AbortSignal.any([controller.signal, signal]);
+          combined.throwIfAborted();
+          const routed = runtime.routeCli(input), namespace = this.engine.localNamespace(roomId, taskId);
+          const invoke = async () => {
+            this.assertAttached(); combined.throwIfAborted();
+            if (!localEnabled(this.engine.config, work.target)) throw new WorkFailure('LOCAL_TOOLS_DISABLED');
+            let action = routed;
+            if (action.type === 'runCli' && !hostRetry && work.kind !== 'check') {
+              const context = this.engine.view(roomId, taskId)!.context, member = context.intents.find(w => w.id === work.id);
+              const denied = localParentProblem(context, member, this.clock(), work.attempt);
+              if (denied) throw new WorkFailure(denied);
+              const selected = runtime.documentAction(context, member!, action, namespace);
+              if (selected === 'exhausted') return { ok: false, code: 'EVIDENCE_ACQUISITION_STALLED', data: { acquired: false } };
+              action = selected;
+            }
+            let op: LocalOperation;
+            try {
+              op = this.engine.requestLocal(roomId, taskId, work.id, work.attempt, action, messages,
+                ['runCli', 'verifyWorkspace'].includes(action.type) ? runtime.workspaceId(work, namespace) : undefined,
+                runtime.resourcePolicy(currentWork(), action, namespace));
+            } catch (error) {
+              // The model may choose a different evidenced action, but cannot execute the rejected one.
+              if (error instanceof Error && error.message === 'CLI_REPEAT_FAILURE_LIMIT')
+                return { ok: false, code: 'CLI_REPEAT_FAILURE_LIMIT', data: { acquired: false } };
+              throw error;
+            }
+            report({ phase: 'local.saved', operationId: op.id, action: action.type });
+            publishObservation(requested, op.id);
+            return executeLocal(op.id, signal);
+          };
+          return routed.type === 'runCli' && !hostRetry && work.kind !== 'check'
+            ? runtime.withDocumentRead(routed, work, namespace, initial.goal, combined, invoke) : invoke();
         },
         resume: executeLocal,
       } satisfies LocalWorkTools, enumerable: true });

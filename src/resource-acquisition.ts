@@ -172,13 +172,16 @@ export function recordAcquisition(c: TaskContext, event: AcquisitionEvent): void
 }
 
 /** Saved observations remain history; their host identity and source must still be intact. */
-export function acquisitionsForOperation(c: TaskContext, work: Intent, op: LocalOperation): HostAcquisition[] {
-  return (work.hostAcquisitions ?? []).filter(receipt => receiptValid(receipt) && receipt.taskId === c.taskId
-    && receipt.workId === work.id && receipt.operationId === op.id && receipt.requestHash === op.requestHash
+function matchesSavedOperation(c: TaskContext, work: Intent, op: LocalOperation, receipt: HostAcquisition): boolean {
+  return receipt.operationId === op.id && receipt.taskId === c.taskId && receipt.workId === work.id && receipt.requestHash === op.requestHash
     && receipt.goalVersion === work.goalVersion && receipt.epoch === work.epoch && receipt.attempt <= work.attempt
-    && receipt.attempt === op.parentAttempt && receipt.at === op.finishedAt
-    && receipt.source === 'runCli' && receipt.sourceSnapshot === operationAcquisitionSnapshot(op) && readingBindingMatches(receipt, op)
-    && (receipt.status !== 'acquired' || op.status === 'succeeded' && op.result?.ok));
+    && receipt.attempt === op.parentAttempt && receipt.at === op.finishedAt && receipt.source === 'runCli' && receiptValid(receipt)
+    && receipt.sourceSnapshot === operationAcquisitionSnapshot(op) && readingBindingMatches(receipt, op)
+    && (receipt.status !== 'acquired' || op.status === 'succeeded' && op.result?.ok === true);
+}
+
+export function acquisitionsForOperation(c: TaskContext, work: Intent, op: LocalOperation): HostAcquisition[] {
+  return (work.hostAcquisitions ?? []).filter(receipt => matchesSavedOperation(c, work, op, receipt));
 }
 
 export function acquisitionForOperation(c: TaskContext, work: Intent, op: LocalOperation): HostAcquisition | undefined {
@@ -196,14 +199,18 @@ export function verifiedAcquisitionForOperation(c: TaskContext, work: Intent, op
   return acquisitionsForOperation(c, work, op).find(verifiedResourceAcquisition);
 }
 
-export function savedAcquisitions(c: TaskContext): HostAcquisition[] {
-  return c.intents.flatMap(work => (work.hostAcquisitions ?? []).filter(receipt => {
-    if (receipt.goalVersion !== c.goalVersion || !receiptValid(receipt) || receipt.taskId !== c.taskId) return false;
-    if (receipt.source === 'webFetch') return receipt.workId === work.id && receipt.epoch === work.epoch
-      && receipt.attempt <= work.attempt;
-    const op = work.localOperations?.find(item => item.id === receipt.operationId);
-    return !!op && acquisitionsForOperation(c, work, op).some(item => item.snapshot === receipt.snapshot);
-  }));
+export function savedAcquisitions(c: TaskContext, workId?: string): HostAcquisition[] {
+  return c.intents.flatMap(work => {
+    if (!work.hostAcquisitions?.length || workId !== undefined && work.id !== workId) return [];
+    const operations = new Map(work.localOperations?.map(op => [op.id, op] as const));
+    return work.hostAcquisitions.filter(receipt => {
+      if (receipt.goalVersion !== c.goalVersion || receipt.taskId !== c.taskId) return false;
+      if (receipt.source === 'webFetch') return receipt.workId === work.id && receipt.epoch === work.epoch
+        && receipt.attempt <= work.attempt && receiptValid(receipt);
+      const op = operations.get(receipt.operationId);
+      return !!op && matchesSavedOperation(c, work, op, receipt);
+    });
+  });
 }
 
 export function savedResourceAcquisitions(c: TaskContext): HostAcquisition[] {
