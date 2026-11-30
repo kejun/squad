@@ -58,10 +58,14 @@ function resourceSnapshot(operation: EvidenceOperation): string | undefined {
     offset: operation.action.offset ?? 0, nextOffset, status: operation.status, ok: operation.result!.ok, code: operation.result!.code });
 }
 
-function canSeeEvidence(c: TaskContext, work: Intent, source: EvidenceSource): boolean {
+export function canReadSourceWork(c: TaskContext, work: Intent, sourceWork: Intent, operationId: string): boolean {
   if (work.goalVersion !== c.goalVersion || work.epoch !== c.epoch) return false;
-  if (work.kind === 'assistance') return source.work.id === work.id || !!work.evidenceRefs?.includes(source.operation.id);
+  if (work.kind === 'assistance') return sourceWork.id === work.id || !!work.evidenceRefs?.includes(operationId);
   return work.kind === 'owner' || work.kind === 'facilitator' || work.kind === 'check';
+}
+
+function canSeeEvidence(c: TaskContext, work: Intent, source: EvidenceSource): boolean {
+  return canReadSourceWork(c, work, source.work, source.operation.id);
 }
 
 export function assignedEvidenceRefs(c: TaskContext, refs: readonly unknown[]): string[] {

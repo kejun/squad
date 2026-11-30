@@ -22,7 +22,7 @@ import {
   type WorkAdapter,
   type WorkScope,
 } from "../runner.js";
-import { operationLeaseOwner, SqliteStore } from "../store.js";
+import { operationLeaseOwner, SqliteStore, type ScheduledTask } from "../store.js";
 import { RoomDeletionCoordinator } from '../room-deletion-coordinator.js';
 import type { RuntimeCleanupInventory, SavedRoomDeletion } from '../room-deletion.machine.js';
 import { DebugJournal } from "./debug-journal.js";
@@ -73,7 +73,9 @@ export class WebService {
   private storageClosed = false;
   private hostFault = false;
   private readonly failedRooms = new Set<string>();
-  private readonly timer: ReturnType<typeof setInterval>;
+  private timer?: ReturnType<typeof setTimeout>;
+  private turn: ReturnType<typeof setImmediate> | undefined;
+  private readonly readyRooms = new Map<string, { tasks: Map<string, ScheduledTask>; recover: boolean; deletion: boolean; reindex: boolean }>();
   private lifecycle = initialTransition(serviceLifecycleMachine)[0];
   private closePromise?: Promise<void>;
   private startup: Promise<void> = Promise.resolve();
@@ -125,8 +127,8 @@ export class WebService {
         const runner = this.runners.get(roomId);
         runner?.abortExecutions(roomId);
         if (runner) { await runner.drainExecutions(this.config.resilience?.cancelGraceMs ?? 5000); runner.detachExecutions(); }
-        if (this.localRuntime) for (const taskId of Object.keys(this.store.read(roomId).tasks)) {
-          const c = this.engine.view(roomId, taskId)!.context;
+        if (this.localRuntime) for (const { context: c } of this.engine.viewTasks(roomId)) {
+          const taskId = c.taskId;
           for (const work of c.intents) for (const op of work.localOperations ?? []) if (op.status === 'uncertain' && op.sessionId) {
             const reconciliation = await this.localRuntime.reconcile(op);
             if (this.closing) return;
@@ -164,22 +166,22 @@ export class WebService {
       this.advanceLifecycle('RECOVERED');
       for (const room of this.rooms()) { this.engine.recover(room.id); this.kick(room.id); }
     }
-    this.timer = setInterval(() => {
-      if (this.closing || !this.initialized) return;
-      let rooms: WebRoom[];
-      try { this.deletions.tick(); rooms = this.rooms(); } catch { this.hostFault = true; return; }
-      for (const room of rooms) {
-        try {
-          if (this.failedRooms.has(room.id)) {
-            if (!this.engine.healthy) continue;
-            this.engine.recover(room.id); this.failedRooms.delete(room.id);
-          }
-          this.scheduleCleanup(room.id);
-          const wake = this.engine.nextWake(room.id);
-          if (wake !== null && wake <= Date.now()) this.engine.tick(room.id);
-          this.kick(room.id);
-        } catch (error) { this.hostError(room.id, error); }
-      }
+    this.armMaintenance();
+  }
+
+  private armMaintenance(): void {
+    this.timer = setTimeout(() => {
+      if (this.closing) return;
+      try {
+        if (this.initialized) {
+          for (const id of this.store.dirtyScheduleRooms()) this.roomTurn(id).reindex = true;
+          for (const id of this.store.dueDeletionRooms(Date.now())) this.roomTurn(id).deletion = true;
+          if (this.engine.healthy) for (const id of this.failedRooms) this.roomTurn(id).recover = true;
+          this.enqueueTasks(this.store.scheduledTasks(Date.now()));
+          this.startTurn();
+        }
+      } catch { this.hostFault = true; }
+      finally { if (!this.closing) this.armMaintenance(); }
     }, 1000);
     this.timer.unref();
   }
@@ -199,8 +201,9 @@ export class WebService {
     const rooms = this.rooms().filter(room => !room.deletion);
     for (const room of rooms) { if (this.closing) return; this.engine.recover(room.id); }
     for (const room of rooms) {
-      for (const taskId of Object.keys(this.store.read(room.id).tasks)) {
-        const context = this.engine.view(room.id, taskId)!.context;
+      for (const { context } of this.engine.viewTasks(room.id)) {
+        const taskId = context.taskId;
+        let reconciled = false;
         for (const work of context.intents) for (const op of work.localOperations ?? []) {
           if (op.status !== 'uncertain' || !op.sessionId) continue;
           if (this.closing) return;
@@ -210,11 +213,14 @@ export class WebService {
             const reply = this.engine.send(room.id, taskId, { type: 'LOCAL_RECONCILE', id: `startup-local:${randomUUID()}`, at: Date.now(),
               intentId: work.id, operationId: op.id, sessionId: op.sessionId, ...reconciliation });
             const { artifact: _artifact, ...receipt } = reconciliation;
-            if (reply.ok) this.append(room.id, work, 'tool-result', '已核对本地操作回执', JSON.stringify({ operationId: op.id, ...receipt }));
+            if (reply.ok) {
+              reconciled = true;
+              this.append(room.id, work, 'tool-result', '已核对本地操作回执', JSON.stringify({ operationId: op.id, ...receipt }));
+            }
           } else this.append(room.id, work, 'error', '本地操作等待核对', JSON.stringify({ operationId: op.id, sessionId: op.sessionId, status: 'uncertain' }));
         }
         // Projection from committed child receipts also fills a crash between DB commit and UI append.
-        const latest = this.engine.view(room.id, taskId)!.context;
+        const latest = reconciled ? this.engine.view(room.id, taskId)!.context : context;
         for (const work of latest.intents) for (const op of work.localOperations ?? []) {
           if (!op.result || !['succeeded', 'failed', 'cancelled'].includes(op.status)) continue;
           const shown = this.db.prepare("SELECT 1 FROM web_events WHERE roomId=? AND workId=? AND kind='tool-result' AND instr(detail,?)>0 LIMIT 1").get(room.id, work.id, op.id);
@@ -226,15 +232,15 @@ export class WebService {
       }
     }
   }
-  rooms(): WebRoom[] {
-    const rooms = this.db
-      .prepare(
-        "SELECT id, title, createdAt FROM web_rooms ORDER BY createdAt, rowid",
-      )
-      .all() as unknown as WebRoom[];
+  rooms(id?: string): WebRoom[] {
+    const select = 'SELECT id, title, createdAt FROM web_rooms';
+    const rooms = (id === undefined ? this.db.prepare(select + ' ORDER BY createdAt, rowid').all()
+      : this.db.prepare(select + ' WHERE id=?').all(id)) as unknown as WebRoom[];
     // Scheduling and recovery use this complete list, including archived rooms.
     const all: WebRoom[] = rooms.map(room => ({ ...room, ...this.engine.roomArchive(room.id) }));
-    for (const saved of this.store.listDeletions()) {
+    const deletions = id === undefined ? this.store.listDeletions() : [this.store.readDeletion(id)];
+    for (const saved of deletions) {
+      if (!saved) continue;
       if (saved.value === 'idle') continue;
       const index = all.findIndex(room => room.id === saved.context.roomId);
       if ((saved.value === 'deleted' || saved.context.force && saved.context.dataErased)) { if (index >= 0) all.splice(index, 1); continue; }
@@ -268,7 +274,7 @@ export class WebService {
     this.deletions.kick(roomId); return this.room(roomId);
   }
   private async deletionInventory(roomId: string, saved: SavedRoomDeletion): Promise<RuntimeCleanupInventory> {
-    const tasks = Object.keys(this.store.read(roomId).tasks).map(taskId => this.engine.view(roomId, taskId)!);
+    const tasks = this.engine.viewTasks(roomId);
     const previous: RuntimeCleanupInventory = { tasks: saved.context.tasks, sessions: saved.context.sessions, assets: saved.context.assets,
       complete: saved.context.tasks.length === saved.context.allTasks.length, executionsSettled: saved.context.blockers.length === 0, blockers: saved.context.blockers };
     if (this.localRuntime) return this.localRuntime.planRoomCleanup({ roomId, tasks, previous, databaseErased: saved.context.dataErased, force: saved.context.force === true, quiescent: this.localRuntime.roomQuiescent(roomId) });
@@ -297,7 +303,7 @@ export class WebService {
   private room(id: string): WebRoom {
     const deletion = this.engine.roomDeletion(id);
     if (deletion && (deletion.value === 'deleted' || deletion.context.force && deletion.context.dataErased)) throw new WebError(410, '这个群聊已删除。', { ok: false, code: 'ROOM_DELETED', detail: '这个群聊已删除。', roomId: id, deletionVersion: deletion.context.revision });
-    const room = this.rooms().find((room) => room.id === id);
+    const room = this.rooms(id)[0];
     if (!room) throw new WebError(404, "找不到这个群聊。");
     return room;
   }
@@ -367,7 +373,7 @@ export class WebService {
       const stored = this.store.read(room.id);
       return { id: room.id, title: room.title, archived: room.archived ?? false, activeTaskId: stored.activeTaskId,
         ...(room.deletion ? { deletion: { status: room.deletion.status, reason: room.deletion.reason } } : {}),
-        tasks: Object.keys(stored.tasks).map(taskId => this.engine.view(room.id, taskId)!) };
+        tasks: this.engine.viewTasks(room.id, stored) };
     });
     const view = coordinationView(rooms, this.store.leaseInventory(), Date.now(),
       (workspaceId, owner, requests) => this.store.resourceBlockers(workspaceId, owner, requests));
@@ -389,8 +395,9 @@ export class WebService {
       tools: bot.tools,
       model: resolveModel(this.config, "owner", bot.id)?.service.model ?? null,
     }));
-    for (const taskId of Object.keys(stored.tasks)) {
-      const { phase, context: c } = this.engine.view(roomId, taskId)!;
+    const views = this.engine.viewTasks(roomId, stored);
+    for (const { phase, context: c } of views) {
+      const taskId = c.taskId;
       const currentArtifactIds = publicationIds(c);
       const deliveryGaps = currentDeliveryIssues(c);
       for (const gate of c.resilience?.gates ?? []) if (['open', 'skipped'].includes(gate.status) && (gate.scope === 'cleanup' || gate.epoch === c.epoch && gate.goalVersion === c.goalVersion)
@@ -522,7 +529,7 @@ export class WebService {
         "SELECT id, taskId, workId, agentId, at, kind, title, detail FROM web_events WHERE roomId = ? AND kind != 'measurement' ORDER BY id",
       )
       .all(roomId) as unknown as ExecutionEvent[];
-    for (const blocker of this.workspaceBlockers(roomId)) if (!blockers.some(existing => existing.id === blocker.id)) blockers.push(blocker);
+    for (const blocker of this.workspaceBlockers(roomId, views.find(v => v.context.taskId === stored.activeTaskId)?.context ?? views.at(-1)?.context)) if (!blockers.some(existing => existing.id === blocker.id)) blockers.push(blocker);
     return {
       room,
       agents,
@@ -534,17 +541,16 @@ export class WebService {
       failedSandboxCommands,
       blockers,
       deletedRooms: this.deletedRooms(),
-      messages: this.engine.timeline(roomId),
+      messages: views.flatMap(v => v.context.messages).sort((a, b) => a.at - b.at),
       activeTaskId: stored.activeTaskId,
       modelConfigured: !!this.config.models,
       serverTime: Date.now(),
     };
   }
   /** Explain only actual lease conflicts; this observation never grants a claim. */
-  private workspaceBlockers(roomId: string): WebBlocker[] {
-    const stored = this.store.read(roomId), taskId = stored.activeTaskId ?? Object.keys(stored.tasks).at(-1);
-    if (!taskId) return [];
-    const c = this.engine.view(roomId, taskId)!.context;
+  private workspaceBlockers(roomId: string, c?: TaskContext): WebBlocker[] {
+    if (!c) return [];
+    const taskId = c.taskId;
     const expiredWindowWaiting = c.resilience?.window.failure?.code === 'WINDOW_EXPIRED'
       && c.resilience.gates.some(gate => gate.scope === 'task' && gate.status === 'open'
         && gate.windowId === c.resilience!.window.id && gate.epoch === c.epoch && gate.goalVersion === c.goalVersion);
@@ -559,8 +565,8 @@ export class WebService {
     }
     if (!owners.size) return [];
     const blockers: WebBlocker[] = [];
-    for (const source of this.rooms()) for (const sourceTaskId of Object.keys(this.store.read(source.id).tasks)) {
-      const sourceContext = this.engine.view(source.id, sourceTaskId)!.context;
+    for (const source of this.rooms()) for (const { context: sourceContext } of this.engine.viewTasks(source.id)) {
+      const sourceTaskId = sourceContext.taskId;
       for (const work of sourceContext.intents) {
         for (const op of work.localOperations ?? []) {
           if (op.status !== 'uncertain' || !owners.has(operationLeaseOwner(source.id, sourceTaskId, op.id))) continue;
@@ -595,7 +601,7 @@ export class WebService {
     if (!this.debugJournal) throw new WebError(404, "调试未开启。");
     this.room(roomId);
     const room = this.store.read(roomId);
-    const tasks = Object.keys(room.tasks).map(id => ({ id, phase: this.engine.view(roomId, id)!.phase }));
+    const tasks = this.engine.viewTasks(roomId, room).map(v => ({ id: v.context.taskId, phase: v.phase }));
     const id = taskId ?? room.activeTaskId ?? tasks.at(-1)?.id;
     if (taskId && !room.tasks[taskId]) throw new WebError(404, "找不到这个任务。");
     const stored = id ? room.tasks[id] as { snapshot: unknown } : undefined;
@@ -696,24 +702,22 @@ export class WebService {
     const job = this.drainCancellation(roomId, taskId).catch(error => this.hostError(roomId, error)).finally(() => { this.cancellationJobs.delete(key); });
     this.cancellationJobs.set(key, { roomId, taskId, job });
   }
-  private scheduleCleanup(roomId: string) {
+  private scheduleCleanup(roomId: string, taskId: string) {
     if (!this.localRuntime || this.closing || this.retiredRooms.has(roomId) || this.engine.roomDeletion(roomId)?.value && this.engine.roomDeletion(roomId)?.value !== 'idle') return;
-    for (const taskId of Object.keys(this.store.read(roomId).tasks)) {
-      const c = this.engine.view(roomId, taskId)!.context;
-      for (const item of c.resilience?.cleanup ?? []) {
-        if (item.state !== 'pending' || item.nextCheckAt > Date.now()) continue;
-        const key = JSON.stringify([roomId, taskId, item.operationId]); if (this.cleanupJobs.has(key)) continue;
-        const work = c.intents.find(w => w.id === item.workId), op = work?.localOperations?.find(o => o.id === item.operationId);
-        if (!work || !op?.sessionId || op.status !== 'uncertain') continue;
-        const job = this.localRuntime.reconcile(op).then(receipt => {
-          if (!receipt || this.closing || this.retiredRooms.has(roomId)) return;
-          const result = this.engine.send(roomId, taskId, { type: 'LOCAL_RECONCILE', id: randomUUID(), at: Date.now(), intentId: work.id,
-            operationId: op.id, sessionId: op.sessionId!, ...receipt });
-          if (result.ok) this.localRuntime!.notifyResourceRelease(op);
-          this.kick(roomId);
-        }).catch(error => this.hostError(roomId, error)).finally(() => { this.cleanupJobs.delete(key); });
-        this.cleanupJobs.set(key, job);
-      }
+    const c = this.engine.view(roomId, taskId)!.context;
+    for (const item of c.resilience?.cleanup ?? []) {
+      if (item.state !== 'pending' || item.nextCheckAt > Date.now()) continue;
+      const key = JSON.stringify([roomId, taskId, item.operationId]); if (this.cleanupJobs.has(key)) continue;
+      const work = c.intents.find(w => w.id === item.workId), op = work?.localOperations?.find(o => o.id === item.operationId);
+      if (!work || !op?.sessionId || op.status !== 'uncertain') continue;
+      const job = this.localRuntime.reconcile(op).then(receipt => {
+        if (!receipt || this.closing || this.retiredRooms.has(roomId)) return;
+        const result = this.engine.send(roomId, taskId, { type: 'LOCAL_RECONCILE', id: randomUUID(), at: Date.now(), intentId: work.id,
+          operationId: op.id, sessionId: op.sessionId!, ...receipt });
+        if (result.ok) this.localRuntime!.notifyResourceRelease(op);
+        this.kick(roomId);
+      }).catch(error => this.hostError(roomId, error)).finally(() => { this.cleanupJobs.delete(key); });
+      this.cleanupJobs.set(key, job);
     }
   }
   private append(
@@ -909,10 +913,55 @@ export class WebService {
       }
     } catch { this.hostFault = true; /* A storage fault cannot claim durable recovery; the independent watchdog restarts it. */ }
   }
+  private roomTurn(roomId: string) {
+    let room = this.readyRooms.get(roomId);
+    if (!room) {
+      room = { tasks: new Map(), recover: false, deletion: false, reindex: false };
+      this.readyRooms.set(roomId, room);
+    }
+    return room;
+  }
+  private enqueueTasks(tasks: ScheduledTask[]) {
+    for (const task of tasks) this.roomTurn(task.roomId).tasks.set(task.taskId, task);
+  }
+  private startTurn() {
+    if (this.turn || this.closing || !this.readyRooms.size) return;
+    this.turn = setImmediate(() => {
+      this.turn = undefined;
+      const [roomId, room] = this.readyRooms.entries().next().value!;
+      this.readyRooms.delete(roomId);
+      const recover = room.recover, deletion = !recover && room.deletion;
+      const reindex = !recover && !deletion && room.reindex;
+      const task = !recover && !deletion && !reindex ? room.tasks.values().next().value : undefined;
+      if (recover) room.recover = false;
+      if (deletion) room.deletion = false;
+      if (reindex) room.reindex = false;
+      if (task) room.tasks.delete(task.taskId);
+      if (room.tasks.size || room.deletion || room.reindex) this.readyRooms.set(roomId, room);
+      try {
+        if (recover && this.failedRooms.has(roomId) && this.engine.healthy) {
+          this.engine.recover(roomId); this.failedRooms.delete(roomId); this.kick(roomId);
+        } else if (deletion) this.deletions.tickRoom(roomId);
+        else if (reindex) { this.engine.refreshSchedule(roomId); this.kick(roomId); }
+        else if (task) this.dispatchTask(task);
+      } catch (error) { this.hostError(roomId, error); }
+      this.startTurn();
+    });
+  }
   private kick(roomId: string) {
-    if (this.closing || !this.initialized || this.failedRooms.has(roomId) || this.engine.roomDeletion(roomId)?.value && this.engine.roomDeletion(roomId)?.value !== 'idle') return;
-    for (const taskId of Object.keys(this.store.read(roomId).tasks)) {
-    while (this.engine.flushResults(roomId, taskId)) { /* Consume durable handoffs before projecting successors. */ }
+    if (this.closing || !this.initialized) return;
+    this.enqueueTasks(this.store.scheduledTasks(Date.now(), roomId));
+    this.startTurn();
+  }
+  private dispatchTask({ roomId, taskId, wakeAt, maintenance }: ScheduledTask) {
+    if (this.closing || this.failedRooms.has(roomId) || this.retiredRooms.has(roomId)) return;
+    const deletion = this.engine.roomDeletion(roomId);
+    if (deletion && deletion.value !== 'idle') return;
+    if (wakeAt !== null && wakeAt <= Date.now() || maintenance) {
+      this.scheduleCleanup(roomId, taskId);
+      this.engine.serviceTask(roomId, taskId, !!maintenance);
+    }
+    if (this.engine.flushResults(roomId, taskId)) { this.kick(roomId); return; }
     for (const work of this.engine.pending(roomId, taskId)) {
       const key = `${roomId}:${work.id}`;
       if (this.running.has(key)) continue;
@@ -928,12 +977,13 @@ export class WebService {
         });
       this.running.set(key, { roomId, taskId, job });
     }
-    }
   }
   close(): Promise<void> {
     if (this.closePromise) return this.closePromise;
     this.advanceLifecycle('CLOSE');
-    clearInterval(this.timer);
+    clearTimeout(this.timer);
+    if (this.turn) clearImmediate(this.turn);
+    this.readyRooms.clear();
     this.closePromise = this.shutdown();
     return this.closePromise;
   }
@@ -957,8 +1007,9 @@ export class WebService {
     for (const room of this.rooms()) {
       const roomId = room.id;
       if (this.engine.roomDeletion(roomId)?.value && this.engine.roomDeletion(roomId)?.value !== 'idle') continue;
-      for (const taskId of Object.keys(this.store.read(roomId).tasks)) {
-        const active = this.engine.view(roomId, taskId)!.context.intents.filter(work => work.kind !== 'cancel' && work.status === 'inflight');
+      for (const { context } of this.engine.viewTasks(roomId)) {
+        const taskId = context.taskId;
+        const active = context.intents.filter(work => work.kind !== 'cancel' && work.status === 'inflight');
         if (active.length && active.every(localAwaitingApproval)) {
           this.runner(roomId).suspendApprovals(roomId, taskId);
           continue;
@@ -973,9 +1024,9 @@ export class WebService {
     }
     for (const runner of this.runners.values()) runner.abortExecutions();
     await Promise.all([...this.runners.values()].map(runner => runner.drainExecutions(this.config.resilience?.cancelGraceMs ?? 5000)));
-    for (const room of this.rooms()) for (const taskId of Object.keys(this.store.read(room.id).tasks)) {
+    for (const room of this.rooms()) for (const { context: c } of this.engine.viewTasks(room.id)) {
       if (this.engine.roomDeletion(room.id)?.value && this.engine.roomDeletion(room.id)?.value !== 'idle') continue;
-      const c = this.engine.view(room.id, taskId)!.context;
+      const taskId = c.taskId;
       if (!c.intents.some(work => work.status === 'inflight' && !localAwaitingApproval(work) || work.status === 'uncertain')) continue;
       this.engine.send(room.id, taskId, { type: 'RECOVER', id: randomUUID(), at: Date.now(), config: this.config });
       this.engine.send(room.id, taskId, { type: 'SUPERVISE', id: randomUUID(), at: Date.now(), trigger: 'recover' });

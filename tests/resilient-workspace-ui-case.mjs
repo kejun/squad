@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { DatabaseSync } from 'node:sqlite';
 import { ForceRoomDeletionBrowserCase } from './force-room-deletion-browser-case.mjs';
 import { createHash, randomUUID } from 'node:crypto';
 import { existsSync } from 'node:fs';
@@ -334,13 +335,17 @@ export class ResilientWorkspaceUICase {
       await this.page.route('**/api/rooms/**', route => route.abort());
       await this.page.getByText('连接中断', { exact: true }).first().waitFor();
       this.facts.offline = true; await this.page.unroute('**/api/rooms/**');
-      this.originalNextWake = this.engine.nextWake.bind(this.engine);
-      this.engine.nextWake = roomId => { if (roomId === this.room.id) throw new Error('公开宿主计时入口的可恢复故障'); return this.originalNextWake(roomId); };
+      this.originalRefreshSchedule = this.engine.refreshSchedule.bind(this.engine);
+      this.engine.refreshSchedule = roomId => { if (roomId === this.room.id) throw new Error('公开宿主计时入口的可恢复故障'); return this.originalRefreshSchedule(roomId); };
+      // A raw SQLite write invalidates exactly this room. Exercise the real per-room maintenance turn.
+      const database = new DatabaseSync(this.host.database);
+      try { database.prepare('UPDATE rooms SET data=data WHERE id=?').run(this.room.id); }
+      finally { database.close(); }
       await this.host.until(() => this.snapshot().tasks.find(task => task.id === this.taskId).supervision.status,
         status => status === 'faulted', 'real timer routes a host failure');
       await this.page.reload(); await this.page.getByText('执行服务故障', { exact: true }).waitFor();
       this.facts.faultVisible = true;
-      this.engine.nextWake = this.originalNextWake;
+      this.engine.refreshSchedule = this.originalRefreshSchedule;
       await this.host.until(() => this.snapshot().tasks.find(task => task.id === this.taskId).supervision.status,
         status => status !== 'faulted', 'real timer recovers the host fault');
       await this.page.getByText('等待你的回复', { exact: true }).waitFor();
@@ -664,7 +669,7 @@ export class ResilientWorkspaceUICase {
     await writeFile(join(this.host.evidence, 'sqlite-readback.json'), JSON.stringify(this.host.readDatabase(), null, 2));
   }
   async close() {
-    if (this.originalNextWake) this.engine.nextWake = this.originalNextWake;
+    if (this.originalRefreshSchedule) this.engine.refreshSchedule = this.originalRefreshSchedule;
     this.prepareGate?.release();
     await this.host?.close();
     if (this.outer) await rm(this.outer, { recursive: true, force: true });

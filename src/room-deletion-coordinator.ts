@@ -28,13 +28,12 @@ export class RoomDeletionCoordinator {
       this.kick(saved.context.roomId);
     }
   }
-  tick() {
-    for (const saved of this.store.listDeletions()) {
-      if (['idle', 'deleted'].includes(saved.value)) continue;
-      if (saved.context.nextWake !== null && saved.context.nextWake <= Date.now() && ['waiting', 'paused'].includes(saved.value))
-        this.store.stepDeletion(saved.context.roomId, { type: 'TICK', id: randomUUID(), at: Date.now(), deletionId: saved.context.deletionId! });
-      this.kick(saved.context.roomId);
-    }
+  tickRoom(roomId: string) {
+    const saved = this.store.readDeletion(roomId);
+    if (!saved || ['idle', 'deleted'].includes(saved.value)) return;
+    if (saved.context.nextWake !== null && saved.context.nextWake <= Date.now() && ['waiting', 'paused'].includes(saved.value))
+      this.store.stepDeletion(roomId, { type: 'TICK', id: randomUUID(), at: Date.now(), deletionId: saved.context.deletionId! });
+    this.kick(roomId);
   }
   kick(roomId: string) {
     if (this.controller.signal.aborted) return;

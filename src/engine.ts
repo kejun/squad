@@ -1,7 +1,7 @@
 import { heldLocalResourceLeases, localAwaitingApproval, localEnabled, localPhysicalPending, type LocalAction, type LocalMessage, type LocalOperation } from './local-operation.js';
 import { createHash, randomUUID } from 'node:crypto';
-import { initialTask, persistTask, restoreTask, stepTask, taskPhase, startTaskExecution, executionState, workLaneAvailable, type TaskSnapshot } from './task.machine.js';
-import { deletionStore, RoomDeletionError, type Store, type Transaction, type DeletionSettlementProof } from './store.js';
+import { initialTask, persistTask, restoreTask, stepTask, taskPhase, startTaskExecution, executionState, type TaskSnapshot } from './task.machine.js';
+import { deletionStore, RoomDeletionError, type Store, type Transaction, type RoomData, type TaskSchedule, type DeletionSettlementProof } from './store.js';
 import { conversationHistory, requestedReview } from './conversation.js';
 import { requestedRetryTarget, retryableAssistance, retryProblemText } from './assistance-retry.js';
 import { inputControl, leadingInputMention } from './input-intent.js';
@@ -18,6 +18,7 @@ import type { HostAcquisition } from './resource-acquisition.js';
 import { collectExecutionMemory, rememberFinishedExecution, taskExecutionMemory } from './execution-memory.js';
 import type { ToolInventorySnapshot } from './tool-inventory.js';
 import { processingWindow, progressCoordinationAllowed, resiliencePolicy, taskHumanGate } from './task/resilience.js';
+import { handoffReady, nextTaskWake, pendingWork, windowExpiryUnobserved } from './task/scheduling.js';
 import { permissionProblem } from './task/policy.js';
 import type { DeletionIntent, SavedRoomDeletion } from './room-deletion.machine.js';
 import { runtimeCleanupPlan } from './runtime-ownership.js';
@@ -54,19 +55,6 @@ function decode(value: unknown): TaskSnapshot {
 function queuedTask(value: unknown): boolean {
   return (value as { snapshot?: { value?: unknown } } | undefined)?.snapshot?.value === 'queued';
 }
-function storeTask(tx: Transaction, snapshot: TaskSnapshot, activate = false) {
-  const id = snapshot.context.taskId;
-  tx.room.tasks[id] = { version: taskStorageVersion(snapshot.context.config), snapshot: persistTask(snapshot) } satisfies StoredTask;
-  if (taskPhase(snapshot) === 'ended') {
-    if (tx.room.activeTaskId === id) tx.room.activeTaskId = null;
-    const memory = rememberFinishedExecution(tx.room.executionMemory, snapshot.context);
-    if (memory) tx.room.executionMemory = memory;
-  }
-  else if (activate && !tx.room.activeTaskId) tx.room.activeTaskId = id;
-}
-
-const windowExpiryUnobserved = (c: TaskContext) => c.outcome === null && !processingWindow(c).failure;
-
 /** All public commands cross the same transaction seam; no effect is executed here. */
 export class TeamEngine {
   private storageFault = false;
@@ -93,13 +81,30 @@ export class TeamEngine {
     return next;
   }
 
+  private schedule(snapshot: TaskSnapshot, room: RoomData): TaskSchedule {
+    const view = { phase: taskPhase(snapshot), context: snapshot.context }, id = snapshot.context.taskId;
+    return { ready: handoffReady(view.context, this.config) || pendingWork(view, this.config).length > 0,
+      wakeAt: nextTaskWake(view, this.config, this.clock()), maintenance: !!(this.config.executionMemory && room.executionMemory?.pending[id]) };
+  }
+  private storeTask(tx: Transaction, snapshot: TaskSnapshot, activate = false) {
+    const id = snapshot.context.taskId;
+    tx.room.tasks[id] = { version: taskStorageVersion(snapshot.context.config), snapshot: persistTask(snapshot) } satisfies StoredTask;
+    if (taskPhase(snapshot) === 'ended') {
+      if (tx.room.activeTaskId === id) tx.room.activeTaskId = null;
+      const memory = rememberFinishedExecution(tx.room.executionMemory, snapshot.context);
+      if (memory) tx.room.executionMemory = memory;
+    }
+    else if (activate && !tx.room.activeTaskId) tx.room.activeTaskId = id;
+    tx.setSchedule?.(id, this.schedule(snapshot, tx.room));
+  }
+
   private startNextQueuedTask(tx: Transaction) {
     const value = Object.values(tx.room.tasks).find(queuedTask);
     if (!value) return;
     const snapshot = decode(value);
     const next = this.step(snapshot, { type: 'START_QUEUED', id: `start:${snapshot.context.taskId}`, at: this.clock(),
       availableMembers: this.config.bots.map(bot => bot.id) });
-    storeTask(tx, next, true);
+    this.storeTask(tx, next, true);
   }
 
   private transact<T>(roomId: string, fn: (tx: Transaction) => T, proof?: DeletionSettlementProof): T {
@@ -114,7 +119,7 @@ export class TeamEngine {
         const value = fn(tx);
         if (activity && !tx.room.activeTaskId) this.startNextQueuedTask(tx);
         return value;
-      });
+      }, 'projected');
     }
     catch (error) {
       // Domain rejections are values; thrown errors at this seam are storage/program faults.
@@ -171,7 +176,7 @@ export class TeamEngine {
             { const owner = fingerprint({ roomId, taskId, operationId: op.id });
               tx.releaseWorkspace(op.workspaceId, owner); tx.releaseResources?.(heldLocalResourceLeases(op).map(lease => lease.key), owner); }
         }
-        storeTask(tx, next);
+        this.storeTask(tx, next);
       }
     }, { deletionId, intentId: intent.id, attempt: intent.attempt });
   }
@@ -188,7 +193,7 @@ export class TeamEngine {
     return result;
   }
   roomArchive(roomId: string) {
-    const state = restoreRoomArchive(this.store.read(roomId).archive);
+    const state = restoreRoomArchive(this.store.readArchive ? this.store.readArchive(roomId) : this.store.read(roomId).archive);
     return { archived: state.value === 'archived', archiveVersion: state.context.revision };
   }
   setRoomArchived(roomId: string, id: string, archived: boolean): CommandResult {
@@ -199,18 +204,23 @@ export class TeamEngine {
       return { ok: true, code: 'OK', detail: archived ? '已归档' : '已恢复' };
     }));
   }
-  private maintainExecutionMemory(roomId: string): void {
+  private maintainExecutionMemory(roomId: string, onlyTask?: string): void {
     if (!this.config.executionMemory) return;
     try {
-      if (!Object.keys(this.store.read(roomId).executionMemory?.pending ?? {}).length) return;
+      const pending = this.store.read(roomId).executionMemory?.pending;
+      if (!pending || (onlyTask ? !pending[onlyTask] : !Object.keys(pending).length)) return;
       this.store.transact(roomId, tx => {
         const memory = tx.room.executionMemory;
         if (!memory) return;
-        for (const [taskId, revision] of Object.entries(memory.pending)) {
-          if (tx.room.tasks[taskId]) collectExecutionMemory(memory, decode(tx.room.tasks[taskId]).context, revision);
+        for (const taskId of onlyTask ? [onlyTask] : Object.keys(memory.pending)) {
+          const revision = memory.pending[taskId];
+          if (!revision) continue;
+          const task = tx.room.tasks[taskId] ? decode(tx.room.tasks[taskId]) : undefined;
+          if (task) collectExecutionMemory(memory, task.context, revision);
           delete memory.pending[taskId];
+          if (task && tx.setSchedule) tx.setSchedule(taskId, this.schedule(task, tx.room));
         }
-      });
+      }, 'projected');
     } catch { /* Publication already committed. Keep the room's durable work for the next maintenance pass. */ }
   }
   submit(roomId: string, input: Submission): CommandResult {
@@ -236,7 +246,7 @@ export class TeamEngine {
       if (control === 'stop') {
         if (!referencedId || !referenced) return { ok: false, code: 'TASK_NOT_FOUND', detail: '没有可停止的任务' };
         const next = this.step(decode(tx.room.tasks[referencedId]), { type: 'STOP', id: input.id, text: input.text, at });
-        storeTask(tx, next);
+        this.storeTask(tx, next);
         return { ...next.context.reply, taskId: referencedId };
       }
       if (control === 'retryCheck') {
@@ -247,7 +257,7 @@ export class TeamEngine {
         const next = this.step(decode(tx.room.tasks[referencedId]), { type: 'CONTINUE', id: input.id, at, text: input.text,
           retryCheck: true, currentConfig: this.config,
           ...(at >= processingWindow(referenced).hardDeadline ? { newWindowMs: resiliencePolicy(referenced).automaticTimeoutMs } : {}) });
-        storeTask(tx, next, next.context.reply.ok);
+        this.storeTask(tx, next, next.context.reply.ok);
         const detail = next.context.reply.ok ? '已受理重试，将核检原交付。'
           : next.context.reply.code === 'CHECK_BUDGET_EXHAUSTED' ? '检查额度已用尽，原交付仍可查看。'
           : next.context.reply.code === 'CHECK_RETRY_NOT_AVAILABLE' ? '当前没有可重试的已发布检查。' : next.context.reply.detail;
@@ -288,13 +298,13 @@ export class TeamEngine {
           const requestId = input.intent === 'retry' ? input.retryAssistanceId : candidates.length === 1 ? candidates[0]!.id : undefined;
           if (!requestId) return retryReject(candidates.length > 1 ? 'AMBIGUOUS_ASSISTANCE' : 'ASSISTANCE_NOT_FOUND');
           const next = this.step(current, { type: 'RETRY_ASSISTANCE', id: input.id, at, text: input.text, requestId, config: this.config });
-          storeTask(tx, next, next.context.reply.ok);
+          this.storeTask(tx, next, next.context.reply.ok);
           return { ...next.context.reply, detail: next.context.reply.ok ? '协助重试已受理' : retryProblemText(next.context.reply.code), taskId: existingId };
         }
         const history = conversationHistory(Object.entries(tx.room.tasks).filter(([id]) => id !== existingId).map(([, task]) => decode(task).context), current.context.sourceArtifact);
         const conversation = { history, ...requestedReview(input.text, input.mentions ?? [], this.config.bots, current.context.owner) };
         if (input.intent === 'decision') {
-          const next = this.step(current, { type: 'HUMAN_DECISION', id: input.id, at, text: input.text, ...conversation }); storeTask(tx, next);
+          const next = this.step(current, { type: 'HUMAN_DECISION', id: input.id, at, text: input.text, ...conversation }); this.storeTask(tx, next);
           return { ...next.context.reply, taskId: existingId };
         }
         if (input.intent === 'continue') {
@@ -302,12 +312,12 @@ export class TeamEngine {
           const event: TaskEvent = { type: 'CONTINUE', id: input.id, text: input.text, at, currentConfig: this.config,
             ...(input.newWindowMs === undefined ? {} : { newWindowMs: input.newWindowMs }),
             ...(input.extraOrdinary === undefined ? {} : { extraOrdinary: input.extraOrdinary }) };
-          const next = this.step(current, event); storeTask(tx, next, next.context.reply.ok);
+          const next = this.step(current, event); this.storeTask(tx, next, next.context.reply.ok);
           return { ...next.context.reply, taskId: existingId };
         }
         if (taskPhase(current) === 'ended') return { ok: false, code: 'EXPLICIT_CONTINUATION_REQUIRED', detail: 'Explicitly continue the referenced ended task' };
         const next = this.step(current, { type: 'USER_INPUT', id: input.id, at, text: input.text, ...conversation, ...(input.goal ? { goal: input.goal } : {}) });
-        storeTask(tx, next);
+        this.storeTask(tx, next);
         return { ...next.context.reply, taskId: existingId };
       }
       if (retryRequested) return retryReject('TASK_NOT_FOUND');
@@ -336,7 +346,7 @@ export class TeamEngine {
         catch { snapshot = initialTask(taskInput); }
       } else snapshot = initialTask(taskInput);
       this.record(snapshot, { type: '@init', id: input.id, at }, null, evidence);
-      storeTask(tx, snapshot, !queued);
+      this.storeTask(tx, snapshot, !queued);
       return queued ? { ok: true, code: 'QUEUED', detail: snapshot.context.reason, taskId }
         : { ok: true, code: 'OK', detail: 'created', taskId };
     }));
@@ -354,7 +364,7 @@ export class TeamEngine {
       const stored = tx.room.tasks[taskId]; if (!stored) return { ok: false, code: 'TASK_NOT_FOUND', detail: taskId };
       const current = decode(stored), phase = executionState(current, work.id, work.attempt);
       if (phase !== 'authorized' && phase !== 'cancelled') return { ok: false, code: 'EXECUTION_START_UNVERIFIED', detail: '执行许可已经使用或无法证明从未启动。', taskId };
-      const next = this.step(current, event); storeTask(tx, next); return { ...next.context.reply, taskId };
+      const next = this.step(current, event); this.storeTask(tx, next); return { ...next.context.reply, taskId };
     }));
   }
   recordAcquisition(roomId: string, taskId: string, receipt: HostAcquisition): CommandResult {
@@ -444,7 +454,7 @@ export class TeamEngine {
           next = this.step(next, { type: 'WORK_FAILED', id: `${event.id}:reserved`, at: event.at, intentId: event.intentId,
             reason: `${reply.code}: 已保留负责人续办额度，当前协助工作无法继续`, transient: false });
         }
-        storeTask(tx, next, reactivating && reply.ok);
+        this.storeTask(tx, next, reactivating && reply.ok);
         return reply;
       }, result => {
         if (!result.ok && event.type === 'RECORD_ACQUISITION' && result.code === 'ACQUISITION_WORK_UNAVAILABLE') return false;
@@ -467,7 +477,7 @@ export class TeamEngine {
       if (!localEnabled(this.config, c.owner) || source && !localEnabled(this.config, source.target)) return { ok: false, code: 'LOCAL_TOOLS_DISABLED', detail: '本地工具权限已关闭' };
       const next = this.step(current, { type: 'REQUEST_HOST_RETRY', id: commandId, at: this.clock(), sourceWorkId, sourceOperationId, sourceRequestHash,
         requestHash: fingerprint({ action: hostRetryAction(op), workspaceId: op.workspaceId, namespace: op.namespace }), currentConfig: this.config, fence: { epoch: c.epoch, goalVersion: c.goalVersion } });
-      storeTask(tx, next, next.context.reply.ok); return { ...next.context.reply, taskId };
+      this.storeTask(tx, next, next.context.reply.ok); return { ...next.context.reply, taskId };
     }, result => result.ok || result.code !== 'WINDOW_EXPIRED'));
   }
   decideHostApproval(roomId: string, taskId: string, intentId: string, operationId: string, approvalId: string, decision: 'approve' | 'approveSession' | 'deny', commandId: string): CommandResult {
@@ -513,8 +523,7 @@ export class TeamEngine {
     return structuredClone({ phase: taskPhase(snapshot), context: snapshot.context });
   }
   /** One consistent room read; storage decoding and snapshot recovery stay inside the trusted engine. */
-  viewTasks(roomId: string): TaskView[] {
-    const room = this.store.read(roomId);
+  viewTasks(roomId: string, room = this.store.read(roomId)): TaskView[] {
     return structuredClone(Object.values(room.tasks).map(value => {
       const snapshot = decode(value);
       return { phase: taskPhase(snapshot), context: snapshot.context };
@@ -527,12 +536,7 @@ export class TeamEngine {
     if (this.deletionRejection(roomId)) return [];
     const view = this.view(roomId, taskId);
     if (!view) return [];
-    const kind: Partial<Record<TaskView['phase'], Intent['kind'][]>> = {
-      interpreting: ['interpretation'], running: ['owner', 'tool'], waitingAssistance: ['assistance'], coordinating: ['facilitator'], checking: ['check'],
-    };
-    const compatible = !taskProtocolChanged(view.context.config, this.config);
-    return view.context.intents.filter(i => i.status === 'pending' && !localAwaitingApproval(i) && (i.kind === 'cancel'
-      || (compatible && !view.context.stopped && view.context.outcome === null && (i.discussionId || kind[view.phase]?.includes(i.kind)) && workLaneAvailable(view.context, i))));
+    return pendingWork(view, this.config);
   }
   claim(roomId: string, taskId: string, intentId: string): Intent | null {
     const view = this.view(roomId, taskId);
@@ -552,7 +556,7 @@ export class TeamEngine {
       if (!actual || actual.kind !== 'cancel' && recoveryIssue(current.context, this.config)) return false;
       const result = startTaskExecution(current, work.id, work.attempt, this.clock(), (snapshot, event) => this.step(snapshot, event));
       if (!result.allowed) return false;
-      storeTask(tx, result.snapshot);
+      this.storeTask(tx, result.snapshot);
       return true;
     });
   }
@@ -562,16 +566,14 @@ export class TeamEngine {
   }
   flushResults(roomId: string, taskId: string): boolean {
     if (this.deletionRejection(roomId)) return false;
-    if (!this.view(roomId, taskId)?.context.results.some(r => !r.consumed)) return false;
+    const view = this.view(roomId, taskId);
+    if (!view || !handoffReady(view.context, this.config)) return false;
     return this.transact(roomId, tx => {
       if (!tx.room.tasks[taskId]) return false;
       const current = decode(tx.room.tasks[taskId]);
       const c = current.context;
-      if (taskProtocolChanged(c.config, this.config)) return false;
-      const result = c.results.find(r => !r.consumed);
-      if (!result) return false;
-      if (!c.stopped && c.outcome === null
-        && c.intents.some(i => !i.discussionId && i.kind !== 'cancel' && i.status === 'inflight' && i.payload.requestId !== result.requestId)) return false;
+      if (!handoffReady(c, this.config)) return false;
+      const result = c.results.find(r => !r.consumed)!;
       const checkpoint = this.pendingObservations?.length ?? 0;
       const next = this.step(current, { type: 'HELP_RESULT', id: `consume:${result.resultId}`, at: this.clock(),
         requestId: result.requestId, resultId: result.resultId, status: result.status, answer: result.answer,
@@ -583,12 +585,23 @@ export class TeamEngine {
         this.pendingObservations?.splice(checkpoint);
         return false;
       }
-      storeTask(tx, next);
+      this.storeTask(tx, next);
       return true;
+    });
+  }
+  refreshSchedule(roomId: string): void {
+    let queued = false;
+    this.store.rebuildSchedules?.(roomId, room => {
+      queued = !room.activeTaskId && Object.values(room.tasks).some(queuedTask);
+      return Object.entries(room.tasks).map(([id, value]) => [id, this.schedule(decode(value), room)]);
+    });
+    if (queued && !this.deletionRejection(roomId)) this.transact(roomId, tx => {
+      if (!tx.room.activeTaskId) this.startNextQueuedTask(tx);
     });
   }
   recover(roomId: string): void {
     if (this.deletionRejection(roomId)) return;
+    this.refreshSchedule(roomId);
     const room = this.store.read(roomId);
     for (const [id, value] of Object.entries(room.tasks)) {
       if (queuedTask(value)) continue;
@@ -608,11 +621,19 @@ export class TeamEngine {
     if (!room.activeTaskId && Object.values(room.tasks).some(queuedTask)) this.transact(roomId, tx => {
       if (!tx.room.activeTaskId) this.startNextQueuedTask(tx);
     });
-    for (const [taskId, value] of Object.entries(room.tasks)) {
+    for (const value of Object.values(room.tasks)) {
       if (queuedTask(value)) continue;
-      const view = this.view(roomId, taskId);
-      if (view) this.tickTask(roomId, view);
+      const snapshot = decode(value);
+      this.tickTask(roomId, { phase: taskPhase(snapshot), context: snapshot.context });
     }
+  }
+  serviceTask(roomId: string, taskId: string, maintenance: boolean): void {
+    if (this.deletionRejection(roomId)) return;
+    if (maintenance) this.maintainExecutionMemory(roomId, taskId);
+    const view = this.view(roomId, taskId);
+    if (!view) return;
+    const wake = nextTaskWake(view, this.config, this.clock());
+    if (wake !== null && wake <= this.clock()) this.tickTask(roomId, view);
   }
   private tickTask(roomId: string, view: TaskView): void {
     if (view.phase === 'ended' && !view.context.resilience?.cleanup.some(item => item.state === 'pending')
@@ -657,35 +678,12 @@ export class TeamEngine {
     const room = this.store.read(roomId);
     if (this.config.executionMemory && Object.keys(room.executionMemory?.pending ?? {}).length) return this.clock();
     if (!room.activeTaskId && Object.values(room.tasks).some(queuedTask)) return this.clock();
-    const wakes = Object.keys(room.tasks).map(id => this.view(roomId, id)).filter((v): v is TaskView => v !== null)
-      .map(view => this.nextTaskWake(roomId, view)).filter((value): value is number => value !== null);
-    return wakes.length ? Math.min(...wakes) : null;
-  }
-  private nextTaskWake(roomId: string, view: TaskView): number | null {
-    if (view.phase === 'queued') return null;
-    if (view.phase === 'ended' && !view.context.resilience?.cleanup.some(item => item.state === 'pending')
-      && !view.context.intents.some(work => localPhysicalPending(work) || work.replay === 'unsafe' && ['inflight', 'uncertain'].includes(work.status))) return null;
-    if (taskProtocolChanged(view.context.config, this.config) && !taskHumanGate(view.context)) return this.clock();
-    const r = view.context.resilience;
-    const supervision = [taskHumanGate(view.context) && !r?.cleanup.some(item => item.state === 'pending') ? null : r?.nextSupervisionAt,
-      ...(r?.cleanup.filter(item => item.state === 'pending').map(item => item.nextCheckAt) ?? []),
-      ...(windowExpiryUnobserved(view.context) ? [processingWindow(view.context).hardDeadline] : [])]
-      .filter((n): n is number => typeof n === 'number');
-    const earliest = (values: number[]) => [...values, ...supervision].length ? Math.min(...values, ...supervision) : null;
-    if (view.phase === 'ended') return earliest([]);
-    if (!view.context.stopped && hostRetryBatchRetirable(view.context)) return this.clock();
-    const discussing = view.context.discussion && !['delivered', 'cancelled'].includes(view.context.discussion.status);
-    const retryDeadlines = (view.context.hostRetryRequests ?? []).filter(r => r.status === 'pending' || r.status === 'active' && !r.operationId).map(r => r.deadline);
-    if (view.phase === 'waitingHuman' && !discussing) return earliest(retryDeadlines);
-    if (view.context.results.some(r => !r.consumed)) return this.clock();
-    const work = view.context.intents.filter(i => ['pending', 'inflight'].includes(i.status) && i.deadline !== null).map(i => i.deadline!);
-    work.push(...retryDeadlines);
-    for (const intent of view.context.intents) for (const op of intent.localOperations ?? []) {
-      if (op.status === 'awaitingApproval' && op.approval) work.push(op.approval.expiresAt);
-      if (op.deadline !== undefined && ['queued', 'awaitingApproval'].includes(op.status)) work.push(op.deadline);
+    let earliest: number | null = null;
+    for (const value of Object.values(room.tasks)) {
+      const snapshot = decode(value);
+      const wake = nextTaskWake({ phase: taskPhase(snapshot), context: snapshot.context }, this.config, this.clock());
+      if (wake !== null && (earliest === null || wake < earliest)) earliest = wake;
     }
-    if (view.phase === 'running' && progressCoordinationAllowed(view.context, Math.max(this.clock(), view.context.nextCheckAt)))
-      work.push(view.context.nextCheckAt);
-    return earliest(work);
+    return earliest;
   }
 }

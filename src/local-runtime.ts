@@ -8,6 +8,9 @@ import { formatPlanningSkillHints } from './planner-skill-hints.js';
 import type { CliDiscoveryOptions } from './automatic-cli-catalog.js';
 import { observeCliAcquisitions, readerForAction, type CliAcquisitionReader } from './acquisition-readers.js';
 import type { ReadingPattern } from './task/execution-memory.js';
+import { documentReadExhausted, documentReadTarget, exactDocumentReader, savedDocumentRead } from './task/document-read.js';
+import { evidencePageFeedback } from './task/evidence.js';
+import { hostSessionActive } from './host-session.js';
 import { release } from 'node:os';
 import type { HostAcquisition } from './resource-acquisition.js';
 import { RuntimeOwnership, type ClaimedRuntimeCleanup, type RoomCleanupInput } from './runtime-ownership.js';
@@ -19,7 +22,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { constants, createReadStream } from 'node:fs';
 import { chmod, copyFile, lstat, mkdir, open, readFile, readdir, realpath, rm, symlink, writeFile } from 'node:fs/promises';
 import { dirname, isAbsolute, join, relative, resolve } from 'node:path';
-import type { Intent } from './types.js';
+import type { Intent, TaskContext } from './types.js';
 import { attachCapturedEvidence } from './evidence-reader.js';
 import { cliArtifactMaxBytes, type CapturedCliArtifact, type HostApproval, type HostCommandPlan, type LocalOperation, type LocalToolResult, type SkillBinding } from './local-operation.js';
 import { digest, LocalToolError, within, type RegistryOptions, type SkillPage } from './local-skills.js';
@@ -65,6 +68,45 @@ export class LocalRuntime {
       return sandbox !== host && !executableObservation(action.executable, sandbox) && !!executableObservation(action.executable, host);
     });
     return reason ? { ...action, execution: 'host', reason } : action;
+  }
+  private readonly documentReads = new Set<string>();
+
+  async withDocumentRead<T>(action: LocalAction, work: Intent, namespace: string, goal: TaskContext['goal'], signal: AbortSignal, run: () => Promise<T>): Promise<T> {
+    const target = action.type === 'runCli' && documentReadTarget(goal, action, this.options.acquisitionReaders ?? []);
+    if (!target) return run();
+    const key = JSON.stringify(['document', namespace, work.epoch, work.goalVersion, target]);
+    while (this.documentReads.has(key)) await this.waitForWorkspace(key, this.workspaceGeneration(key), signal);
+    signal.throwIfAborted();
+    this.documentReads.add(key);
+    try { return await run(); }
+    finally { this.documentReads.delete(key); this.notifyWorkspace(key); this.workspaceWaiters.delete(key); }
+  }
+
+  private documentBinding(reader: CliAcquisitionReader, action: Extract<LocalAction, { type: 'runCli' }>, cwd: string) {
+    const host = action.execution === 'host', profile = this.options.commandEnv?.[action.executable];
+    const env = host ? hostCliEnvironment(profile, this.options.redact) : minimalCliEnvironment(cwd, profile);
+    const executable = executableObservation(action.executable, env.PATH!);
+    if (!executable) return undefined;
+    const accountScope = reader.reading?.accountEnvironment;
+    return digest(JSON.stringify([reader, executable, hostIdentity(), accountScope ? process.env[accountScope] ?? null : null,
+      Object.entries(env).sort(([a], [b]) => a.localeCompare(b))]));
+  }
+
+  documentAction(c: TaskContext, work: Intent, action: Extract<LocalAction, { type: 'runCli' }>, namespace: string): LocalAction | 'exhausted' {
+    const readers = this.options.acquisitionReaders ?? [], reader = exactDocumentReader(readers, action);
+    if (reader) {
+      const source = savedDocumentRead(c, work, action, reader, this.workspaceId(work, namespace), op => {
+        if (op.approval?.sessionGrantId && (!hostSessionActive(c) || op.approval.sessionGrantId !== c.hostSession?.id)) return false;
+        const data = op.result?.data, invocation = data?.invocation as { cwd?: string } | undefined;
+        return typeof data?.documentReaderBinding === 'string' && !!invocation?.cwd && this.documentBinding(reader, action, invocation.cwd) === data.documentReaderBinding;
+      });
+      if (source) {
+        const read = { type: 'readEvidence', sourceOperationId: source.id, stream: 'stdout' } as const;
+        const next = evidencePageFeedback(c, work, read)?.data.nextUnreadCursor;
+        return typeof next === 'string' ? { ...read, cursor: next } : read;
+      }
+    }
+    return documentReadExhausted(c, action, readers, work) ? 'exhausted' : action;
   }
   protectedReadingPrefixes(): string[] {
     return [...new Set((this.options.acquisitionReaders ?? []).flatMap(reader => reader.reading?.urlPrefix ?? []))];
@@ -409,6 +451,8 @@ export class LocalRuntime {
         && (reader.documentIdArgument === undefined || reader.documentIdArgument === readArgument! + 1)
         && args.length === readArgument! + (reader.documentIdArgument === undefined ? 1 : 2) ? reader : undefined;
       const readingPattern = boundReader && this.readingPattern(boundReader, host ? 'host' : 'sandbox', this.toolInventory(), executable);
+      const exactReader = exactDocumentReader(this.options.acquisitionReaders ?? [], action);
+      const documentReaderBinding = exactReader && this.documentBinding(exactReader, action, cwd);
       const environmentHash = digest(JSON.stringify(Object.entries(env).sort(([a], [b]) => a.localeCompare(b))));
       if (action.stdin) stdin = await prepareCliStdin(workspace.path, action.stdin, this.options.dataRoot, signal);
       invocation = { executable, args, cwd, execution: host ? 'host' : 'sandbox', environmentHash, ...(stdin ? { stdin: stdin.plan } : {}) };
@@ -474,7 +518,7 @@ export class LocalRuntime {
         : action.artifactPath && result.result.ok && !artifact ? 'CLI_ARTIFACT_UNAVAILABLE' : undefined;
       completion = { ...result, ...(artifact ? { artifact } : {}), result: attachCapturedEvidence(this.boundedResult({ ...result.result, ...(resultCode ? { ok: false, code: resultCode } : {}), data: { ...result.result.data, workspaceRevision: workspace.revision, isolated: workspace.isolated,
         outputFiles, outputFilesTruncated, validationInputsChanged, invocation, execution: host ? 'host' : 'sandbox',
-        ...(readingPattern ? { readingPattern } : {}), ...(sandboxReadFailure ? { sandboxReadFailure: true } : {}) } })), workspaceRevision: workspace.revision, isolated: workspace.isolated };
+        ...(documentReaderBinding ? { documentReaderBinding } : {}), ...(readingPattern ? { readingPattern } : {}), ...(sandboxReadFailure ? { sandboxReadFailure: true } : {}) } })), workspaceRevision: workspace.revision, isolated: workspace.isolated };
     } catch (error) {
       finishPreparation();
       completion = { result: this.boundedResult({ ok: false, code: signal.aborted ? 'cancelled' : error instanceof LocalToolError ? error.code : 'CLI_EXECUTION_FAILED',

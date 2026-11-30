@@ -33,8 +33,12 @@ registerHooks({ load(url, context, nextLoad) {
     edits.push({ kind: 'observation', scope: 'WorkRunner.runOne', count: 1 });
   }
   if (path.endsWith('/src/web/service.ts')) {
+    const registration = 'this.running.set(key, { roomId, taskId, job });';
+    if (source.split(registration).length !== 2) throw new Error('Service registration observation anchor drift');
+    source = source.replace(registration, registration + '\n      globalThis.__squadServiceComposition?.onRegistered?.();');
+    edits.push({ kind: 'observation', scope: 'WebService.dispatchTask.register', count: 1 });
     if (mode === 'drop-recovery-close') source = within(source,
-      '  private async recoverLocal(): Promise<void> {', '  rooms(): WebRoom[] {', section => {
+      '  private async recoverLocal(): Promise<void> {', '  rooms(id?: string): WebRoom[] {', section => {
         // One policy now has two effective barriers around the awaited reconciliation.
         // Disable both only in startup recovery so the original second-call oracle can detect it.
         section = change(section, '          if (this.closing) return;\n          const reconciliation',

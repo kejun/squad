@@ -13,8 +13,11 @@ export interface RoomData {
   archive?: RoomArchive;
   executionMemory?: RoomExecutionMemory;
 }
+export interface TaskSchedule { ready: boolean; wakeAt: number | null; maintenance: boolean }
+export interface ScheduledTask { roomId: string; taskId: string; wakeAt: number | null; maintenance: number }
 export interface Transaction {
   room: RoomData;
+  setSchedule?(taskId: string, schedule: TaskSchedule): void;
   receipt(id: string): { fingerprint: string; result: unknown } | undefined;
   remember(id: string, fingerprint: string, result: unknown): void;
   /** Global across rooms; held until a confirmed child-operation settlement. */
@@ -24,8 +27,10 @@ export interface Transaction {
   releaseResources?(keys: string[], owner: string, phase?: ResourceLease['phase']): void;
 }
 export interface Store {
-  transact<T>(roomId: string, fn: (tx: Transaction) => T): T;
+  transact<T>(roomId: string, fn: (tx: Transaction) => T, schedules?: 'projected'): T;
   read(roomId: string): RoomData;
+  readArchive?(roomId: string): RoomArchive | undefined;
+  rebuildSchedules?(roomId: string, project: (room: RoomData) => [string, TaskSchedule][]): void;
   /** Read-only observation. Only a transactional acquisition grants execution. */
   resourceBlockers?(workspaceId: string, owner: string, requests?: ResourceLease[]): string[];
   leaseInventory?(): ExecutionLease[];
@@ -56,14 +61,20 @@ export function operationLeaseOwner(roomId: string, taskId: string, operationId:
   return createHash('sha256').update(JSON.stringify({ operationId, roomId, taskId })).digest('hex');
 }
 /** Pre-resource snapshots still quarantine unknown adapter effects across rooms. */
-function unsafeWorkBarriers(rooms: [string, RoomData][], requester: string): { key: string; owner: string }[] {
-  return rooms.flatMap(([roomId, room]) => Object.entries(room.tasks).flatMap(([taskId, value]) => {
+interface UnsafeWork { owner: string; children: string[] }
+function unsafeRoomWork(roomId: string, room: RoomData): UnsafeWork[] {
+  return Object.entries(room.tasks).flatMap(([taskId, value]) => {
     const intents = (value as { snapshot?: { context?: { intents?: { id: string; kind: string; replay: string; status: string; localOperations?: { id: string }[] }[] } } })?.snapshot?.context?.intents ?? [];
-    return intents.filter(work => work.kind !== 'cancel' && work.replay === 'unsafe' && ['inflight', 'uncertain'].includes(work.status)).map(work => {
-      const ownsChild = work.status === 'inflight' && work.localOperations?.some(op => operationLeaseOwner(roomId, taskId, op.id) === requester);
-      return { key: unconfinedEffectsKey, owner: ownsChild ? requester : operationLeaseOwner(roomId, taskId, work.id) };
-    });
-  }));
+    return intents.filter(work => work.kind !== 'cancel' && work.replay === 'unsafe' && ['inflight', 'uncertain'].includes(work.status))
+      .map(work => ({ owner: operationLeaseOwner(roomId, taskId, work.id), children: work.status === 'inflight'
+        ? (work.localOperations ?? []).map(op => operationLeaseOwner(roomId, taskId, op.id)) : [] }));
+  });
+}
+function workBarriers(unsafe: UnsafeWork[], requester: string) {
+  return unsafe.map(work => ({ key: unconfinedEffectsKey, owner: work.children.includes(requester) ? requester : work.owner }));
+}
+function unsafeWorkBarriers(rooms: [string, RoomData][], requester: string) {
+  return rooms.flatMap(([id, room]) => workBarriers(unsafeRoomWork(id, room), requester));
 }
 function ownedLeaseIds(saved: SavedRoomDeletion | undefined, room: RoomData): Set<string> {
   const ids = new Set(saved?.context.tasks.flatMap(task => task.operationIds.map(id => operationLeaseOwner(saved.context.roomId, task.taskId, id))) ?? []);
@@ -137,7 +148,66 @@ export class SqliteStore implements DeletionStore {
     this.db.exec('CREATE TABLE IF NOT EXISTS workspace_leases(key TEXT PRIMARY KEY, owner TEXT NOT NULL);');
     this.db.exec("CREATE TABLE IF NOT EXISTS resource_leases(key TEXT NOT NULL,owner TEXT NOT NULL,mode TEXT NOT NULL CHECK(mode IN ('read','write')),phase TEXT NOT NULL CHECK(phase IN ('prepare','execute')),PRIMARY KEY(key,owner,phase));");
     this.db.exec('CREATE TABLE IF NOT EXISTS rooms(id TEXT PRIMARY KEY, data TEXT NOT NULL); CREATE TABLE IF NOT EXISTS receipts(room_id TEXT, id TEXT, fingerprint TEXT NOT NULL, result TEXT NOT NULL, PRIMARY KEY(room_id,id));');
+    this.db.exec(`CREATE TABLE IF NOT EXISTS task_schedule(
+      room_id TEXT NOT NULL, task_id TEXT NOT NULL, ready INTEGER NOT NULL, wake_at INTEGER, maintenance INTEGER NOT NULL,
+      PRIMARY KEY(room_id,task_id));
+      CREATE INDEX IF NOT EXISTS schedule_deadline ON task_schedule(wake_at) WHERE wake_at IS NOT NULL;
+      CREATE INDEX IF NOT EXISTS schedule_ready ON task_schedule(ready) WHERE ready=1;
+      CREATE INDEX IF NOT EXISTS schedule_maintenance ON task_schedule(maintenance) WHERE maintenance=1;`);
     this.db.exec('CREATE TABLE IF NOT EXISTS room_deletions(room_id TEXT PRIMARY KEY, data TEXT NOT NULL);');
+    this.db.exec("CREATE INDEX IF NOT EXISTS active_deletion ON room_deletions(room_id) WHERE json_extract(data,'$.value') NOT IN ('idle','deleted')");
+    this.db.exec(`CREATE TABLE IF NOT EXISTS dirty_room_schedule(room_id TEXT PRIMARY KEY);
+      CREATE TABLE IF NOT EXISTS room_runtime(room_id TEXT PRIMARY KEY, archive TEXT, unsafe_work TEXT NOT NULL);
+      CREATE INDEX IF NOT EXISTS runtime_barriers ON room_runtime(room_id) WHERE unsafe_work<>'[]';
+      CREATE TRIGGER IF NOT EXISTS insert_room_runtime AFTER INSERT ON rooms
+        BEGIN INSERT INTO room_runtime VALUES(NEW.id,NULL,'null')
+          ON CONFLICT(room_id) DO UPDATE SET archive=NULL,unsafe_work='null';
+          INSERT INTO dirty_room_schedule VALUES(NEW.id) ON CONFLICT DO NOTHING; END;
+      CREATE TRIGGER IF NOT EXISTS invalidate_room_runtime AFTER UPDATE OF data ON rooms
+        BEGIN INSERT INTO room_runtime VALUES(NEW.id,NULL,'null')
+          ON CONFLICT(room_id) DO UPDATE SET archive=NULL,unsafe_work='null';
+          INSERT INTO dirty_room_schedule VALUES(NEW.id) ON CONFLICT DO NOTHING; END;
+      CREATE TRIGGER IF NOT EXISTS delete_room_runtime AFTER DELETE ON rooms
+        BEGIN DELETE FROM room_runtime WHERE room_id=OLD.id;
+          DELETE FROM dirty_room_schedule WHERE room_id=OLD.id; DELETE FROM task_schedule WHERE room_id=OLD.id; END;`);
+    // Old snapshots and external writers may have no projection. Backfill under the same write lock as leases.
+    this.atomic(() => {
+      for (const { id } of this.missingRuntimeRooms()) this.indexRuntime(id, this.read(id));
+    });
+  }
+  private missingRuntimeRooms() {
+    return this.db.prepare("SELECT id FROM rooms WHERE id NOT IN (SELECT room_id FROM room_runtime WHERE unsafe_work<>'null')").all() as { id: string }[];
+  }
+  private indexRuntime(id: string, room: RoomData) {
+    this.db.prepare('INSERT OR REPLACE INTO room_runtime VALUES(?,?,?)').run(id, room.archive ? JSON.stringify(room.archive) : null,
+      JSON.stringify(unsafeRoomWork(id, room)));
+  }
+  readArchive(roomId: string): RoomArchive | undefined {
+    const row = this.db.prepare("SELECT archive FROM room_runtime WHERE room_id=? AND unsafe_work<>'null'").get(roomId) as { archive: string | null } | undefined;
+    return row ? row.archive ? JSON.parse(row.archive) as RoomArchive : undefined : this.read(roomId).archive;
+  }
+  private setSchedule(roomId: string, taskId: string, s: TaskSchedule) {
+    if (!s.ready && s.wakeAt === null && !s.maintenance) {
+      this.db.prepare('DELETE FROM task_schedule WHERE room_id=? AND task_id=?').run(roomId, taskId);
+    } else {
+      this.db.prepare(`INSERT INTO task_schedule VALUES(?,?,?,?,?) ON CONFLICT(room_id,task_id)
+        DO UPDATE SET ready=excluded.ready,wake_at=excluded.wake_at,maintenance=excluded.maintenance`)
+        .run(roomId, taskId, Number(s.ready), s.wakeAt, Number(s.maintenance));
+    }
+  }
+  rebuildSchedules(roomId: string, project: (room: RoomData) => [string, TaskSchedule][]): void {
+    this.atomic(() => {
+      this.db.prepare('DELETE FROM task_schedule WHERE room_id=?').run(roomId);
+      for (const [id, schedule] of project(this.read(roomId))) this.setSchedule(roomId, id, schedule);
+      this.db.prepare('DELETE FROM dirty_room_schedule WHERE room_id=?').run(roomId);
+    });
+  }
+  dirtyScheduleRooms(): string[] {
+    return this.db.prepare('SELECT room_id FROM dirty_room_schedule').all().map(row => String(row.room_id));
+  }
+  scheduledTasks(at: number, roomId?: string): ScheduledTask[] {
+    const query = 'SELECT room_id AS roomId,task_id AS taskId,wake_at AS wakeAt,maintenance FROM task_schedule WHERE (ready=1 OR wake_at<=? OR maintenance=1)';
+    return (roomId === undefined ? this.db.prepare(query).all(at) : this.db.prepare(query + ' AND room_id=?').all(at, roomId)) as unknown as ScheduledTask[];
   }
   read(roomId: string): RoomData {
     const row = this.db.prepare('SELECT data FROM rooms WHERE id=?').get(roomId) as { data: string } | undefined;
@@ -145,8 +215,8 @@ export class SqliteStore implements DeletionStore {
     if (data.schemaVersion !== 1) throw new Error('Unsupported storage schema');
     return data;
   }
-  transact<T>(roomId: string, fn: (tx: Transaction) => T): T {
-    return this.transactRoom(roomId, fn);
+  transact<T>(roomId: string, fn: (tx: Transaction) => T, schedules?: 'projected'): T {
+    return this.transactRoom(roomId, fn, undefined, schedules);
   }
   private atomic<T>(fn: () => T): T {
     this.db.exec('BEGIN IMMEDIATE');
@@ -157,13 +227,16 @@ export class SqliteStore implements DeletionStore {
       return result;
     } catch (error) { this.db.exec('ROLLBACK'); throw error; }
   }
-  private transactRoom<T>(roomId: string, fn: (tx: Transaction) => T, proof?: DeletionSettlementProof): T {
+  private transactRoom<T>(roomId: string, fn: (tx: Transaction) => T, proof?: DeletionSettlementProof, schedules?: 'projected'): T {
     return this.atomic(() => {
+      // Never clear an earlier raw snapshot change until the engine has reprojected all its tasks.
+      const fullyProjected = schedules === 'projected' && !this.db.prepare('SELECT 1 FROM dirty_room_schedule WHERE room_id=?').get(roomId);
       const room = this.read(roomId);
       const deletion = this.readDeletion(roomId);
       if (proof) assertSettlement(deletion, room, roomId, proof); else assertBarrier(deletion, roomId);
       const tx: Transaction = {
         room,
+        setSchedule: (taskId, schedule) => this.setSchedule(roomId, taskId, schedule),
         receipt: id => {
           const row = this.db.prepare('SELECT fingerprint,result FROM receipts WHERE room_id=? AND id=?').get(roomId, id) as { fingerprint: string; result: string } | undefined;
           return row ? { fingerprint: row.fingerprint, result: JSON.parse(row.result) as unknown } : undefined;
@@ -190,12 +263,22 @@ export class SqliteStore implements DeletionStore {
         remember: (id, fingerprint, result) => { this.db.prepare('INSERT INTO receipts(room_id,id,fingerprint,result) VALUES(?,?,?,?)').run(roomId, id, fingerprint, JSON.stringify(result)); },
       };
       const result = fn(tx);
-      this.db.prepare('INSERT INTO rooms(id,data) VALUES(?,?) ON CONFLICT(id) DO UPDATE SET data=excluded.data').run(roomId, JSON.stringify(room));
+      const write = this.db.prepare('INSERT INTO rooms(id,data) VALUES(?,?) ON CONFLICT(id) DO UPDATE SET data=excluded.data WHERE rooms.data<>excluded.data')
+        .run(roomId, JSON.stringify(room));
+      if (write.changes) {
+        this.indexRuntime(roomId, room);
+        if (fullyProjected) this.db.prepare('DELETE FROM dirty_room_schedule WHERE room_id=?').run(roomId);
+      }
       return result;
     });
   }
   private unsafeWorkBarriers(owner: string) {
-    return unsafeWorkBarriers((this.db.prepare('SELECT id,data FROM rooms').all() as { id: string; data: string }[]).map(row => [row.id, JSON.parse(row.data) as RoomData]), owner);
+    const rows = this.db.prepare("SELECT room_id,unsafe_work FROM room_runtime WHERE unsafe_work<>'[]'").all() as { room_id: string; unsafe_work: string }[];
+    return rows.flatMap(row => {
+      // A direct SQLite writer invalidates just its room. A legacy barrier must still fail closed.
+      const work = row.unsafe_work === 'null' ? unsafeRoomWork(row.room_id, this.read(row.room_id)) : JSON.parse(row.unsafe_work) as UnsafeWork[];
+      return workBarriers(work, owner);
+    });
   }
   resourceBlockers(workspaceId: string, owner: string, requests?: ResourceLease[]): string[] {
     const rows = this.db.prepare('SELECT key,owner,mode,phase FROM resource_leases').all() as unknown as ResourceLeaseRow[];
@@ -218,6 +301,10 @@ export class SqliteStore implements DeletionStore {
     return (this.db.prepare('SELECT room_id FROM room_deletions ORDER BY rowid').all() as { room_id: string }[])
       .map(row => this.readDeletion(row.room_id)!);
   }
+  dueDeletionRooms(at: number): string[] {
+    return (this.db.prepare(`SELECT room_id FROM room_deletions WHERE json_extract(data,'$.value') NOT IN ('idle','deleted')
+      AND (json_extract(data,'$.value') NOT IN ('waiting','paused') OR json_extract(data,'$.context.nextWake')<=?)`).all(at) as { room_id: string }[]).map(row => row.room_id);
+  }
   private saveDeletion(roomId: string, saved: SavedRoomDeletion) {
     if (saved.value !== 'idle') this.db.prepare('INSERT INTO room_deletions(room_id,data) VALUES(?,?) ON CONFLICT(room_id) DO UPDATE SET data=excluded.data')
       .run(roomId, JSON.stringify(saved));
@@ -231,10 +318,13 @@ export class SqliteStore implements DeletionStore {
     });
   }
   transactDeletionSettlement<T>(roomId: string, proof: DeletionSettlementProof, fn: (tx: Transaction) => T): T {
-    return this.transactRoom(roomId, fn, proof);
+    return this.transactRoom(roomId, fn, proof, 'projected');
   }
   private hasTable(table: string) { return !!this.db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?").get(table); }
   private removeRoomData(roomId: string) {
+    this.db.prepare('DELETE FROM dirty_room_schedule WHERE room_id=?').run(roomId);
+    this.db.prepare('DELETE FROM room_runtime WHERE room_id=?').run(roomId);
+    this.db.prepare('DELETE FROM task_schedule WHERE room_id=?').run(roomId);
     this.db.prepare('DELETE FROM receipts WHERE room_id=?').run(roomId);
     this.db.prepare('DELETE FROM rooms WHERE id=?').run(roomId);
     if (this.hasTable('web_rooms')) this.db.prepare('DELETE FROM web_rooms WHERE id=?').run(roomId);
@@ -259,6 +349,8 @@ export class SqliteStore implements DeletionStore {
     });
   }
   verifyDeletionDataGone(roomId: string): boolean {
+    if (this.db.prepare('SELECT 1 FROM task_schedule WHERE room_id=? UNION ALL SELECT 1 FROM dirty_room_schedule WHERE room_id=? UNION ALL SELECT 1 FROM room_runtime WHERE room_id=? LIMIT 1')
+      .get(roomId, roomId, roomId)) return false;
     if (this.db.prepare('SELECT 1 FROM rooms WHERE id=?').get(roomId) || this.db.prepare('SELECT 1 FROM receipts WHERE room_id=?').get(roomId)) return false;
     if (this.hasTable('web_rooms') && this.db.prepare('SELECT 1 FROM web_rooms WHERE id=?').get(roomId)) return false;
     if (this.hasTable('web_events') && this.db.prepare('SELECT 1 FROM web_events WHERE roomId=?').get(roomId)) return false;
