@@ -3,6 +3,7 @@ import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { z } from 'zod';
 import { digest, LocalToolError, type SkillMetadata, type SkillRegistry } from './local-skills.js';
+import type { ToolInventorySnapshot } from './tool-inventory.js';
 import type { TaskContext } from './types.js';
 import type { GatewayBinding, LocalAction, LocalToolResult } from './local-operation.js';
 
@@ -52,6 +53,17 @@ const manifestSchema = z.strictObject({
 });
 type SkillPlan = { action: LocalAction; binding: GatewayBinding } | { result: LocalToolResult };
 const rejected = (code: string, data: Record<string, unknown> = {}): SkillPlan => ({ result: { ok: false, code, data } });
+
+/** The caller chooses a command. Its registered argv and environment never come from the model. */
+export function registeredCliHelp(snapshot: ToolInventorySnapshot | undefined, inputs: Record<string, unknown>):
+  { action: Extract<LocalAction, { type: 'runCli' }> } | { result: LocalToolResult } {
+  if (typeof inputs.command !== 'string' || Object.keys(inputs).length !== 1)
+    return { result: { ok: false, code: 'CLI_HELP_INPUT_INVALID', data: { field: 'command' } } };
+  const entry = snapshot?.cli.entries.find(item => item.command === inputs.command);
+  if (!entry?.helpArgs) return { result: { ok: false, code: 'CLI_HELP_UNAVAILABLE', data: {} } };
+  return { action: { type: 'runCli', executable: entry.command, args: [...entry.helpArgs], execution: entry.execution ?? 'sandbox',
+    ...(entry.execution === 'host' ? { reason: `读取 ${entry.command} 的已登记宿主帮助` } : {}) } };
+}
 
 /** Selection has no execution authority. Only the runner can save and claim the returned operation. */
 export async function resolveSkillInvocation(registry: SkillRegistry, catalog: ResidentCatalog, call: SkillInvocation): Promise<SkillPlan> {

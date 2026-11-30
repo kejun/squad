@@ -119,7 +119,7 @@ function discoverHostForModel(message: Record<string, unknown>): Record<string, 
   const compactCli = cli && catalog && Array.isArray(catalog.entries) ? { ...cli, catalog: { ...catalog,
     entries: catalog.entries.map(value => {
       const entry = record(value);
-      return { command: entry?.command, description: entry?.description, execution: entry?.execution };
+      return { command: entry?.command, description: entry?.description, domains: entry?.domains, execution: entry?.execution };
     }) } } : cli;
   return { ...message, data: { ...data, cli: compactCli, skills: { ...skills,
     skills: skills.skills.flatMap(value => {

@@ -42,7 +42,7 @@ When('成员一次读取完整匹配结果并核对旧游标', async function (t
 Then('应无遗漏且无重复地读完匹配条目', function (this: SpecWorld) { assert(state(this).verified); });
 Then('修改查询或目录版本后不得复用旧游标', function (this: SpecWorld) { assert(state(this).verified); });
 Given('模型只知道需要读取文档而不知道宿主命令名', function (this: SpecWorld) { state(this); });
-When('模型查询目录并按返回的帮助参数调用命令', async function (this: SpecWorld) { await catalogModelLoopAcceptance(); state(this).verified = true; });
+When('模型查询用途并按命令名通过网关请求已登记的帮助调用', async function (this: SpecWorld) { await catalogModelLoopAcceptance(); state(this).verified = true; });
 Then('模型应收到目录和真实命令回执且执行仍经过持久化本地操作', function (this: SpecWorld) { assert(state(this).verified); });
 Given('成员查询{string}时提供伪造的分页游标', function (this: SpecWorld, kind: string) { state(this).kind = kind; });
 When('读取对应目录页', async function (this: SpecWorld) { await catalogForgedCursorAcceptance(state(this).kind!); state(this).verified = true; });

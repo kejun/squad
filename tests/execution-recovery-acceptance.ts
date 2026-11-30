@@ -148,7 +148,11 @@ export async function configurationDiagnosticAcceptance(label: string) {
     if (label === '已核实相关命令未安装') assert.equal(readiness?.installation, 'not_found');
     if (label === '已核实宿主授权被拒绝') assert.equal(readiness?.authorization, 'denied');
     if (label === '已核实相关账号需要认证') assert.equal(readiness?.authentication, 'required');
-    if (label === '已配置目录但无相同词项') assert.equal(chosen?.description, 'unrelated backup');
+    if (label === '已配置目录但无相同词项') {
+      assert(chosen);
+      assert.equal(f.runtime.toolInventory().cli.entries.find(entry => entry.command === chosen.command)?.description, 'unrelated backup');
+      assert(!Object.hasOwn(chosen, 'helpArgs'));
+    }
     assert.equal(inventory.executionAuthority, false);
     assert(!JSON.stringify(inventory).includes('host-model-secret'));
     const credentialsLeaked = JSON.stringify({ requests: f.requests, context: f.h.context() }).includes('sensitive-tool-configuration');

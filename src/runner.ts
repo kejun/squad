@@ -450,7 +450,7 @@ export class WorkRunner {
       const catalogInventory = () => {
         this.assertAttached();
         const current = this.engine.view(roomId, taskId)!.context, member = currentWork(current);
-        if (!localEnabled(this.engine.config, member.target) || !toolGuidanceAllowed(current, member, this.clock())) return undefined;
+        if (!localEnabled(this.engine.config, member.target) || localParentProblem(current, member, this.clock())) return undefined;
         return runtime.toolInventory();
       };
       const toolInventory = () => {

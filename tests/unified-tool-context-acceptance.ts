@@ -387,7 +387,8 @@ export async function incompleteInventoryAcceptance(kind: string) {
     if (kind === '技能源缺失') {
       assert.equal(inventory.skills.complete, false);
       assert.deepEqual(inventory.skills.skills, []);
-      assert.deepEqual(inventory.skills.diagnostics, [{ source: join(fixture.root, 'missing-skills'), code: 'SKILLS_ROOT_MISSING' }]);
+      assert.deepEqual(inventory.skills.diagnostics, [{ code: 'SKILLS_ROOT_MISSING' }]);
+      assert.deepEqual(localCatalog.diagnostics, [{ source: join(fixture.root, 'missing-skills'), code: 'SKILLS_ROOT_MISSING' }]);
     }
     assert.equal(localCatalog.complete, inventory.skills.complete,
       'The same skill generation must report consistent completeness through the public local catalog');
@@ -399,8 +400,9 @@ export async function incompleteInventoryAcceptance(kind: string) {
     assert.deepEqual(localCatalog.skills, allSkills.skills);
     assert.deepEqual(discoveredSkills.skills, allSkills.skills);
     if (inventory.skills.skills.length) assert.deepEqual(localCatalog.skills, inventory.skills.skills);
-    assert.deepEqual(localCatalog.diagnostics, inventory.skills.diagnostics); assert.deepEqual(allSkills.diagnostics, inventory.skills.diagnostics);
-    assert.deepEqual(discoveredSkills.diagnostics, inventory.skills.diagnostics);
+    assert.deepEqual(localCatalog.diagnostics.map(({ code }) => ({ code })), inventory.skills.diagnostics);
+    assert.deepEqual(allSkills.diagnostics, localCatalog.diagnostics);
+    assert.deepEqual(discoveredSkills.diagnostics, localCatalog.diagnostics);
     if (kind === '宿主MCP未接入本服务') {
       assert(!inventory.actions.some(name => name.startsWith('mcp')));
       assert(fixture.requests[0]!.messages[0]!.content.includes('no native MCP transport'));
