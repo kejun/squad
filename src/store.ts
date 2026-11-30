@@ -443,8 +443,6 @@ export class MemoryStore implements DeletionStore {
     return [...[...this.leases].map(([key, owner]) => ({ key, owner })), ...this.resources.values()].filter(row => owners.has(row.owner)).map(({ key, owner }) => ({ key, owner }));
   }
   private removeRoomData(roomId: string) {
-    this.db.prepare('DELETE FROM dirty_room_schedule WHERE room_id=?').run(roomId);
-    this.db.prepare('DELETE FROM room_runtime WHERE room_id=?').run(roomId);
     this.rooms.delete(roomId);
     for (const key of this.receipts.keys()) if ((JSON.parse(key) as string[])[0] === roomId) this.receipts.delete(key);
   }
