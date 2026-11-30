@@ -43,7 +43,7 @@
     "src/model-tool-inventory.ts": "8ec2bafc4cdfca525f306e264d4c7877af46926424ec71046791265b52e45237",
     "src/planner-skill-hints.ts": "fc800241f2bd9e8996ccf1cd75c6d878b48d287e368ad746a0226ca3e2ebc1d5",
     "src/presentation.ts": "4b48cc7008c20619935cfa13dc45cb784ff802649aa51019a5d8f3f13f8be462",
-    "src/receipt-projection.ts": "913b4eec0329e54eff6a9d365594624cf3972d560c8dcd0217c0b140c878c87f",
+    "src/receipt-projection.ts": "1047d077379e0184255e7355d7a83ebfa29d44ebb756bbff35449a0b0228d9d3",
     "src/resource-acquisition.ts": "b3076fec4fc0b3e6d4a2a70a16419a657824056d861224bc3f57f4a47f8e311c",
     "src/room-deletion.machine.ts": "0c3612e96d95064146ce9741e7594e44182354d2b3b146202ef71162f293da7c",
     "src/room.machine.ts": "f7d9d37923315e54ef66efc0bcd6469960c39597ff5ad43980dff65076a06350",
