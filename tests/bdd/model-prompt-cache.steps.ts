@@ -11,6 +11,7 @@ import { withFixtureAcceptance } from '../delivery-protocol-fixture.js';
 import { Harness } from '../helpers.js';
 import { hostUntil } from '../host-approval-fixture.js';
 import { LocalFixture, localConfig } from '../local-tools-fixture.js';
+import { MapReduceFixture } from '../map-reduce-fixture.js';
 import { modelResponse, type CapturedModelRequest } from '../model-regeneration-fixture.js';
 import type { SpecWorld } from './steps.js';
 
@@ -35,11 +36,13 @@ function userBlocks(request: Request) {
 
 interface CacheCase { requests: Request[]; local?: LocalFixture; owner?: Harness; service?: WebService; taskId?: string }
 const cases = new WeakMap<SpecWorld, CacheCase>();
+const summaries = new WeakMap<SpecWorld, MapReduceFixture[]>();
 After(async function (this: SpecWorld) {
   const sample = cases.get(this);
   await sample?.service?.close();
   await sample?.local?.close();
   sample?.owner?.store.close();
+  for (const map of summaries.get(this) ?? []) map.close();
 });
 
 Given('规划工作命中一个本地技能且需要连续两次查询资料', async function (this: SpecWorld) {
@@ -168,4 +171,32 @@ Then('任务的缓存报告应包含网页发起的每次模型传输', function
     assert.equal(cache.requests.length, sample.requests.length);
     assert.deepEqual(cache.requests.map(request => request.hitRate), [0, 0.8, 0.8, 0.8]);
   } finally { db.close(); }
+});
+
+const summaryQuestions = ['按数据来源汇总两份材料', '按核验结论汇总两份材料'];
+Given('两个讨论汇总使用相同成员成果和不同的当前问题', async function (this: SpecWorld) {
+  const maps: MapReduceFixture[] = [];
+  summaries.set(this, maps);
+  for (const question of summaryQuestions) {
+    const map = new MapReduceFixture();
+    maps.push(map);
+    assert(map.submit(question).ok);
+    await map.run();
+    await map.beginParallel();
+    map.releaseMaps();
+    await map.parallel;
+    assert.equal(map.pending('discussionSummary').length, 1);
+  }
+});
+When('协调员分别收到这两份汇总工作', async function (this: SpecWorld) {
+  for (const map of summaries.get(this)!) assert(await map.run());
+});
+Then('两次汇总均应收到完整成果与各自问题，且第二次在受控前缀缓存中至少命中百分之八十的输入', function (this: SpecWorld) {
+  const requests = summaries.get(this)!.map(map => map.requests.find(request => request.kind === 'discussionSummary')!);
+  const contexts = requests.map(request => userBlocks(request).find(block => block.workId).context);
+  assert.deepEqual(contexts.map(context => context.discussion.request), summaryQuestions);
+  assert.equal(contexts[0].discussion.results.length, 2);
+  assert.deepEqual(contexts[1].discussion.results, contexts[0].discussion.results);
+  const rate = cachedFraction(requests[0]!, requests[1]!);
+  assert(rate >= 0.8, `讨论汇总可复用比例 ${rate}`);
 });

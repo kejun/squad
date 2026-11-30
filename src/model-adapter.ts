@@ -9,7 +9,7 @@ import { checkModelInput, checkSourceFields, checkSourceReadProblem, readCheckSo
 import { modelSignature, resolveModel } from './model-config.js';
 import { initialModelRequestId, providerUsage, publishObservation, type ModelObservation, type ModelOutputField } from './measurement.js';
 import { validWorkOutput, WorkFailure, type WorkAdapter, type WorkOutput, type WorkScope } from './runner.js';
-import { validateConfig, type ArtifactSource, type InputAnalysis, type InputReference, type Intent, type ModelOutputIssue, type ModelService, type TeamConfig } from './types.js';
+import { validateConfig, type ArtifactSource, type DiscussionRound, type InputAnalysis, type InputReference, type Intent, type ModelOutputIssue, type ModelService, type TeamConfig } from './types.js';
 import { inputIntentJsonSchema, inputIntentProblems, omitInvalidOkr } from './input-intent.js';
 import { validArtifactDrafts, validSummary } from './presentation.js';
 import { validWebFetchInput, validWebSearchInput, webFetchInputProblem, webSearchInputProblem } from './web-tools.js';
@@ -130,6 +130,16 @@ function normalizeUnusedSkillId(output: Record<string, unknown>): Record<string,
 }
 
 type ModelMessage = { role: 'system' | 'user' | 'assistant'; content: string };
+
+function promptContext(work: Intent) {
+  const { roster, capabilities, sourceArtifact, ...context } = work.payload;
+  if (work.kind === 'discussionSummary' && context.discussion && typeof context.discussion === 'object' && !Array.isArray(context.discussion)) {
+    const { discussion, ...assignment } = context;
+    const { results, mapReduce, ...round } = discussion as DiscussionRound;
+    return { roster, capabilities, sourceArtifact, discussion: { results, mapReduce, ...round }, ...assignment };
+  }
+  return { roster, capabilities, sourceArtifact, ...context };
+}
 
 function checkMessages(work: Intent, materials: CheckMaterials): ModelMessage[] {
   return [
@@ -460,8 +470,7 @@ export class OpenAICompatibleAdapter implements WorkAdapter {
         work.kind === 'interpretation' && hasCurrentOkr ? `For a follow-up, use the latest OKR in context.inputIntents for the supplied goalVersion. Omit okr when the user leaves it unchanged. When the user edits a key result or marks its status (KR1 refers to the first key result), return the full revised list, preserving untouched entries. Only mark results inProgress or achieved when the user says so. For an OKR-only edit, copy the existing objective verbatim, leave constraints, expectedOutputs and acceptanceCriteria empty, and omit decomposition. Do not drop any explicit change to deliverables or constraints.` : '',
         work.kind === 'interpretation' && work.payload.sources ? 'When context.sources lists the sources for a decomposition, use sourceIndices on each partition to select their existing one-based indices, preserving coverage. Never invent indices.' : '',
       ].filter(Boolean).join('\n') },
-      { role: 'user', content: JSON.stringify({ context: {
-        roster: work.payload.roster, capabilities, sourceArtifact, ...work.payload },
+      { role: 'user', content: JSON.stringify({ context: promptContext(work),
         ...(canUseLocal && work.localSkills?.length ? { pinnedSkills: work.localSkills } : {}),
         ...(hasCurrentOkr ? { goalVersion: work.goalVersion } : {}),
         ...(work.toolRecovery?.failures.length ? { toolRecovery: work.toolRecovery } : {}), workId: work.id }) },
