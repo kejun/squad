@@ -37,6 +37,20 @@ function saveCliArtifact(c: TaskContext, event: TaskEvent & LocalEvent, work: In
   return { ...event, result: { ...event.result, data: { ...event.result.data, artifact: { id, name, sha256 } } } };
 }
 
+/** Upgrade once, using the version and description that the old task actually activated. */
+function freezeLegacyCatalog(c: TaskContext, id: string) {
+  c.skillCatalogId = id;
+  const pins = c.localSkillVersions;
+  if (!pins?.length) return;
+  const receipts = c.intents.flatMap(work => work.localOperations ?? []).filter(op => op.action.type === 'loadSkill'
+    && op.status === 'succeeded' && op.result?.ok).map(op => op.result!.data);
+  c.legacyCatalogPins = pins.map(pin => {
+    const data = receipts.find(item => item.skillId === pin.skillId && item.skillVersion === pin.skillVersion);
+    return { ...pin, ...(typeof data?.name === 'string' ? { name: data.name } : {}),
+      ...(typeof data?.description === 'string' ? { description: data.description } : {}) };
+  });
+}
+
 export function reduce(original: TaskContext, e: TaskEvent): TaskContext {
   const c = structuredClone(original);
   const received = e;
@@ -446,6 +460,7 @@ export function reduce(original: TaskContext, e: TaskEvent): TaskContext {
       break;
     }
     case 'CLAIM': {
+      if (!c.skillCatalogId && e.skillCatalogId) freezeLegacyCatalog(c, e.skillCatalogId);
       const work = c.intents.find(i => i.id === e.intentId)!;
       const mapDeadline = mapClaimDeadline(c, work);
       if (mapDeadline !== undefined) work.deadline = work.attempt

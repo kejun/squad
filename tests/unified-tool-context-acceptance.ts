@@ -41,12 +41,13 @@ export async function completeToolInventoryAcceptance() {
     assert.equal(inventory.cli.entries.length, 0);
     assert.equal(inventory.skills.skillCount, 29, 'Complete inventory must retain every installed skill');
     assert.equal(inventory.skills.skills.length, 0);
-    assert(inventory.interfaces.some(tool => tool.type === 'web_fetch'));
-    assert(inventory.interfaces.some(tool => tool.type === 'web_search'));
+    assert(inventory.actions.includes('web_fetch'));
+    assert(inventory.actions.includes('web_search'));
     assert.equal(fixture.backend.calls.length, 0);
     const discovered = inventoryObservation(fixture.requests[1]!);
     const reader = discovered.cli.entries.find(entry => entry.command === 'node')!;
-    assert.deepEqual(reader.examples, hostReader.examples);
+    assert.equal(reader.examples, undefined);
+    assert.deepEqual(fixture.runtime.toolInventory().cli.entries.find(entry => entry.command === 'node')!.examples, hostReader.examples);
     assert.deepEqual(reader.variants.map(variant => variant.execution), ['sandbox', 'host']);
     assert.equal(reader.variants.find(variant => variant.execution === 'host')!.approvalRequired, true);
     assert(reader.variants.every(variant => variant.readiness.authentication === 'unknown' && variant.readiness.network === 'unknown'));
@@ -280,7 +281,9 @@ export async function pinnedSkillInventoryAcceptance() {
       { type: 'answer', text: '继续使用本任务已经固定的技能内容。' });
     await fixture.runner().runOne(fixture.h.room, fixture.h.task);
     const last = inventoryObservation(fixture.requests.at(-1)!);
-    const currentSkill = last.skills.skills.find(item => item.skillId === fixture.skillId)!;
+    assert.notEqual(last.skills.catalogVersion, original.skills.catalogVersion);
+    assert.deepEqual(last.skills.skills, []);
+    const currentSkill = fixture.runtime.toolInventory().skills.skills.find(item => item.skillId === fixture.skillId)!;
     assert.notEqual(currentSkill.skillVersion, skill.skillVersion);
     const owner = fixture.h.context().intents.find(work => work.kind === 'owner')!;
     assert.equal(owner.localSkills![0]!.skillVersion, skill.skillVersion);
@@ -384,7 +387,8 @@ export async function incompleteInventoryAcceptance(kind: string) {
     if (kind === '技能源缺失') {
       assert.equal(inventory.skills.complete, false);
       assert.deepEqual(inventory.skills.skills, []);
-      assert.deepEqual(inventory.skills.diagnostics, [{ source: join(fixture.root, 'missing-skills'), code: 'SKILLS_ROOT_MISSING' }]);
+      assert.deepEqual(inventory.skills.diagnostics, [{ code: 'SKILLS_ROOT_MISSING' }]);
+      assert.deepEqual(localCatalog.diagnostics, [{ source: join(fixture.root, 'missing-skills'), code: 'SKILLS_ROOT_MISSING' }]);
     }
     assert.equal(localCatalog.complete, inventory.skills.complete,
       'The same skill generation must report consistent completeness through the public local catalog');
@@ -396,10 +400,11 @@ export async function incompleteInventoryAcceptance(kind: string) {
     assert.deepEqual(localCatalog.skills, allSkills.skills);
     assert.deepEqual(discoveredSkills.skills, allSkills.skills);
     if (inventory.skills.skills.length) assert.deepEqual(localCatalog.skills, inventory.skills.skills);
-    assert.deepEqual(localCatalog.diagnostics, inventory.skills.diagnostics); assert.deepEqual(allSkills.diagnostics, inventory.skills.diagnostics);
-    assert.deepEqual(discoveredSkills.diagnostics, inventory.skills.diagnostics);
+    assert.deepEqual(localCatalog.diagnostics.map(({ code }) => ({ code })), inventory.skills.diagnostics);
+    assert.deepEqual(allSkills.diagnostics, localCatalog.diagnostics);
+    assert.deepEqual(discoveredSkills.diagnostics, localCatalog.diagnostics);
     if (kind === '宿主MCP未接入本服务') {
-      assert(!inventory.interfaces.some(tool => tool.type.startsWith('mcp')));
+      assert(!inventory.actions.some(name => name.startsWith('mcp')));
       assert(fixture.requests[0]!.messages[0]!.content.includes('no native MCP transport'));
     }
     assert.equal(fixture.backend.calls.length, 0);

@@ -7,7 +7,7 @@ import { basename, dirname, join, resolve } from 'node:path';
 import { CliCatalog, type CliCatalogEntry, type CliCatalogConfiguration } from './cli-catalog.js';
 import { discoverCliCatalog, type CliDiscoveryOptions } from './automatic-cli-catalog.js';
 import { LocalToolError, SkillRegistry, type RegistryOptions, type SkillPage } from './local-skills.js';
-import { PlannerSkillIndex } from './planner-skill-hints.js';
+import { publishSkillCatalog, restoreSkillCatalog, type ResidentCatalog } from './skill-gateway.js';
 
 export interface ToolInventorySnapshot {
   schemaVersion: 1;
@@ -38,7 +38,7 @@ export interface ToolInventoryOptions {
   clock?: () => number;
 }
 interface SandboxObservation { available: boolean; unavailableReason?: string | undefined }
-interface InventoryGeneration { cli: CliCatalog; registry: SkillRegistry; planningIndex: PlannerSkillIndex; snapshot: ToolInventorySnapshot }
+interface InventoryGeneration { cli: CliCatalog; registry: SkillRegistry; catalog: ResidentCatalog; snapshot: ToolInventorySnapshot }
 const partialScanDiagnostics = new Set(['SKILLS_SCAN_LIMIT', 'SKILL_PACKAGE_LIMIT', 'SKILL_BINDING_INVALID', 'SKILL_BINDINGS_UNREADABLE']);
 const refreshFailureCodes = new Set(['CLI_CATALOG_INVALID', 'CLI_CATALOG_UNAVAILABLE', 'SKILLS_ROOT_MISSING',
   'SKILLS_ROOT_UNREADABLE', 'SKILL_METADATA_INVALID', 'SKILL_VERSION_CHANGED', 'SKILL_UNREADABLE',
@@ -82,7 +82,10 @@ export class ToolInventoryStore {
   }
   get cliCatalog(): CliCatalog { return this.current.cli; }
   get registry(): SkillRegistry { return this.current.registry; }
-  get planningIndex(): PlannerSkillIndex { return this.current.planningIndex; }
+  get skillCatalogId(): string { return this.current.catalog.id; }
+  async skillCatalog(id: string): Promise<ResidentCatalog> {
+    return this.current.catalog.id === id ? this.current.catalog : restoreSkillCatalog(join(this.options.dataRoot, 'skill-catalogs'), id);
+  }
   snapshot(): ToolInventorySnapshot { return this.current.snapshot; }
   async initialize(): Promise<void> {
     await this.refresh();
@@ -139,9 +142,9 @@ export class ToolInventoryStore {
         skills: skillPage.skills, diagnostics: skillPage.diagnostics },
       refresh: { status: 'current', checkedAt: this.now() } });
     if (this.closed) return this.generation?.snapshot ?? snapshot;
-    const planningIndex = this.generation?.registry.catalogVersion === registry.catalogVersion
-      ? this.generation.planningIndex : new PlannerSkillIndex(skillPage.skills);
-    this.generation = { cli, registry, planningIndex, snapshot };
+    const catalog = this.generation?.registry.catalogVersion === registry.catalogVersion
+      ? this.generation.catalog : await publishSkillCatalog(join(this.options.dataRoot, 'skill-catalogs'), skillPage.skills);
+    this.generation = { cli, registry, catalog, snapshot };
     return snapshot;
   }
   private scheduleRefresh(): void {

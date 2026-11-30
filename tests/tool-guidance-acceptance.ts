@@ -96,7 +96,7 @@ export async function incompleteSkillGuidanceAcceptance() {
     assert.equal(observation.skills.complete, false);
     assert.equal(observation.skills.skills.length, 0);
     assert.equal(observation.skills.skillCount, 1);
-    assert(observation.interfaces.some(item => item.type === 'listSkills'));
+    assert(observation.actions.includes('listSkills'));
     assert(observation.skills.diagnostics.some(item => item.code === 'SKILLS_SCAN_LIMIT'));
     assert.equal(f.backend.calls.length, 0);
     assert.equal(f.h.context().intents[0]!.localOperations, undefined);
@@ -150,7 +150,8 @@ export async function correctedCliAcceptance() {
     assert.deepEqual(operations.map(op => op.status), ['failed', 'succeeded', 'succeeded']);
     assert.equal(guidance(f.requests[1]!).failures[0]!.category, 'arguments');
     assert.equal(guidance(f.requests[1]!).failures[0]!.operationId, operations[0]!.id);
-    assert.deepEqual(inventoryObservation(f.requests[0]!).cli.entries[0]!.helpArgs, ['--help']);
+    assert.equal(inventoryObservation(f.requests[0]!).cli.entries[0]!.helpArgs, undefined);
+    assert.deepEqual(f.runtime.toolInventory().cli.entries[0]!.helpArgs, ['--help']);
     assert.deepEqual(f.backend.calls.map(call => call.args), [['--squad-invalid'], ['--help'], ['--version']]);
     assert(String(operations[1]!.result!.data.stdout).includes('Usage:'));
     assert.equal(operations[2]!.result!.data.stdout, `${process.version}\n`);

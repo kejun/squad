@@ -22,22 +22,9 @@ function revealedCommands(c: TaskContext, work: Intent): Set<string> {
   return commands;
 }
 
-function activatedSkillIds(c: TaskContext, work: Intent): Set<string> {
-  const ids = new Set<string>();
-  const intents = c.intents.filter(item => item.epoch === c.epoch && item.goalVersion === c.goalVersion);
-  for (const intent of [...intents, work]) {
-    for (const operation of intent.localOperations ?? []) {
-      if (operation.action.type === 'loadSkill' && operation.status === 'succeeded' && operation.action.skillId) ids.add(operation.action.skillId);
-      for (const binding of operation.skillBindings ?? []) ids.add(binding.skillId);
-    }
-  }
-  return ids;
-}
-
-/** Progressive model view: interfaces and counts stay complete; metadata loads through discovery and activation. */
+/** Keep host observations for commands the member can identify. The task prefix owns skill metadata. */
 export function projectModelToolInventory(c: TaskContext, work: Intent, snapshot: ToolInventorySnapshot): ToolInventoryView {
   const commands = revealedCommands(c, work);
-  const skills = activatedSkillIds(c, work);
   const includeConfiguredCatalog = snapshot.cli.configuration.source === 'configured'
     && snapshot.cli.entries.length > 0 && snapshot.cli.entries.length <= 64;
   const filtered = {
@@ -52,7 +39,7 @@ export function projectModelToolInventory(c: TaskContext, work: Intent, snapshot
     skills: {
       ...snapshot.skills,
       skillCount: snapshot.skills.skills.length,
-      skills: snapshot.skills.skills.filter(skill => skills.has(skill.skillId)),
+      skills: [],
     },
   };
   return withToolInventoryReadiness(c, work, filtered);

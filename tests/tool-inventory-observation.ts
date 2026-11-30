@@ -18,7 +18,7 @@ export interface InventoryObservation {
     diagnostics: { code: string }[] };
   environment: { sandbox: { available: boolean }; host: { approvalRequired: true } };
   refresh: { status: 'current' | 'failed'; checkedAt: number; error?: string };
-  interfaces: { type: string }[];
+  actions: string[];
 }
 export function inventoryObservation(request: LocalFixture['requests'][number]): InventoryObservation {
   const observations = request.messages.filter(message => message.role === 'user' && message.content.startsWith('{'))

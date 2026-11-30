@@ -20,6 +20,16 @@ export interface SkillResource { skillId: string; skillVersion: string; path: st
 export interface RegistryOptions { roots?: string[]; snapshotRoot: string; maxSkills?: number; maxFiles?: number; maxFileBytes?: number; maxPackageBytes?: number; scanTimeoutMs?: number }
 const defaults = { maxSkills: 200, maxFiles: 1500, maxFileBytes: 2 * 1024 * 1024, maxPackageBytes: 32 * 1024 * 1024, scanTimeoutMs: 10_000 };
 
+async function archivedBinding(options: RegistryOptions & typeof defaults, file: string): Promise<SkillEntry | undefined> {
+  const raw = await readFile(join(options.snapshotRoot, 'bindings', file), 'utf8');
+  if (raw.length > 512_000) return;
+  const saved = JSON.parse(raw) as SkillEntry;
+  if (!/^local:[a-f0-9]{20}$/.test(saved.skillId) || !/^[a-f0-9]{64}$/.test(saved.skillVersion) || !Array.isArray(saved.files)
+    || saved.files.length > options.maxFiles || digest(JSON.stringify(saved.files)) !== saved.skillVersion
+    || file !== digest(`${saved.skillId}:${saved.skillVersion}`) + '.json') return;
+  return { ...saved, root: join(options.snapshotRoot, saved.skillVersion) };
+}
+
 /** Immutable catalog generation. Content hashes bind the entire package across refreshes. */
 export class SkillRegistry {
   readonly catalogVersion: string;
@@ -69,12 +79,8 @@ export class SkillRegistry {
       const bindings = (await readdir(join(opts.snapshotRoot, 'bindings'))).filter(n => /^[a-f0-9]{64}\.json$/.test(n)).slice(0, opts.maxSkills * 5);
       for (const file of bindings) {
         try {
-          const raw = await readFile(join(opts.snapshotRoot, 'bindings', file), 'utf8');
-          if (raw.length > 512_000) continue;
-          const saved = JSON.parse(raw) as SkillEntry;
-          if (!/^local:[a-f0-9]{20}$/.test(saved.skillId) || !/^[a-f0-9]{64}$/.test(saved.skillVersion) || !Array.isArray(saved.files)
-            || saved.files.length > opts.maxFiles || digest(JSON.stringify(saved.files)) !== saved.skillVersion) continue;
-          archived.push({ ...saved, root: join(opts.snapshotRoot, saved.skillVersion) });
+          const entry = await archivedBinding(opts, file);
+          if (entry) archived.push(entry);
         } catch { diagnostics.push({ source: file, code: 'SKILL_BINDING_INVALID' }); }
       }
     } catch (error) { if ((error as NodeJS.ErrnoException).code !== 'ENOENT') diagnostics.push({ source: opts.snapshotRoot, code: 'SKILL_BINDINGS_UNREADABLE' }); }
@@ -122,9 +128,33 @@ export class SkillRegistry {
     if (!entry) throw new LocalToolError('SKILL_NOT_FOUND');
     return entry;
   }
+  private async versionEntry(id: string, version?: string): Promise<SkillEntry> {
+    try { return this.entry(id, version); } catch (error) {
+      if (!(error instanceof LocalToolError) || error.code !== 'SKILL_VERSION_UNAVAILABLE' || !version) throw error;
+      // Startup scans a bounded number of receipts. A task may still own a much older archived binding.
+      const file = digest(`${id}:${version}`) + '.json';
+      try {
+        const entry = await archivedBinding(this.options, file);
+        if (entry?.skillId === id && entry.skillVersion === version) { this.archived.push(entry); return entry; }
+      } catch (cause) {
+        if ((cause as NodeJS.ErrnoException).code !== 'ENOENT') throw new LocalToolError('SKILL_BINDING_INVALID');
+      }
+      throw error;
+    }
+  }
+  hasResource(id: string, version: string, path: string): boolean {
+    return this.entry(id, version).files.some(file => file.path === path);
+  }
+  async gatewayManifest(id: string, version: string): Promise<unknown> {
+    const file = (await this.versionEntry(id, version)).files.find(file => file.path === 'squad-gateway.json');
+    if (!file) return undefined;
+    if (file.bytes > 16_384) throw new LocalToolError('SKILL_GATEWAY_INVALID');
+    const page = await this.read(id, file.path, version);
+    try { return JSON.parse(page.content); } catch { throw new LocalToolError('SKILL_GATEWAY_INVALID'); }
+  }
   resolveId(id: string): string { return this.entry(id).skillId; }
   async snapshot(id: string, version?: string): Promise<{ entry: SkillMetadata; path: string }> {
-    const entry = this.entry(id, version); const key = entry.skillVersion;
+    const entry = await this.versionEntry(id, version); const key = entry.skillVersion;
     let promise = this.snapshots.get(key);
     if (!promise) { promise = this.publish(entry); this.snapshots.set(key, promise); promise.catch(() => this.snapshots.delete(key)); }
     const path = await promise;

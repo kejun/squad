@@ -123,12 +123,13 @@ export async function catalogForgedCursorAcceptance(kind: string) {
 export async function catalogModelLoopAcceptance() {
   await withCatalog(async f => {
     f.replies.push({ type: 'discoverHost', query: 'read documents' },
-      { type: 'runCli', executable: 'node', args: ['--version'] }, { type: 'answer', text: '已按宿主说明验证命令版本。' });
+      { type: 'invokeSkill', name: 'system.cliHelp', inputs: { command: 'node' } }, { type: 'answer', text: '已按宿主说明验证命令版本。' });
     await f.runner().runOne(f.h.room, f.h.task);
     const work = f.h.context().intents[0]!;
     assert.deepEqual(work.localOperations!.map(op => [op.action.type, op.status]), [['discoverHost', 'succeeded'], ['runCli', 'succeeded']]);
     assert.equal(f.backend.calls.length, 1); assert.deepEqual(f.backend.calls[0]!.args, entry.helpArgs);
-    assert(f.requests[1]!.messages.some(message => message.content.includes('docs.example.com') && message.content.includes('helpArgs')));
+    assert(f.requests[1]!.messages.some(message => message.content.includes('docs.example.com')));
+    assert(f.requests[1]!.messages.every(message => !message.content.includes('"helpArgs":')));
     assert(f.requests[2]!.messages.some(message => message.content.includes(process.version)));
     assert.equal(f.h.context().usage.ordinary, 4);
     await assert.rejects(readFile(join(f.source, 'dist', 'runs.txt')), { code: 'ENOENT' });

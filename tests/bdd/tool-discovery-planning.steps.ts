@@ -25,7 +25,7 @@ When('尚未召回目录的成员首次选择当前任务工具', function (this
 });
 Then('模型应收到内置接口目录规模与观察版本', function (this: SpecWorld) {
   const proof = state(this).progressive; assert(proof);
-  assert(proof.inventory.interfaces.length > 0);
+  assert(proof.inventory.actions.length > 0);
   assert(proof.inventory.cli.entryCount! > 64);
 });
 Then('不得默认附带全部已注册 CLI 与全部已扫描技能的完整条目', function (this: SpecWorld) {

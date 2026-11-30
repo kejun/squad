@@ -4,7 +4,6 @@ import { repeatedCliFailures } from './cli-failure.js';
 import { discoverHostCapabilities } from './host-capabilities.js';
 import { CliCatalogError, requiredHostCliReason, type CliCatalogEntry } from './cli-catalog.js';
 import { cliEntryVersion, ToolInventoryStore, type ToolInventorySnapshot } from './tool-inventory.js';
-import { formatPlanningSkillHints } from './planner-skill-hints.js';
 import type { CliDiscoveryOptions } from './automatic-cli-catalog.js';
 import { observeCliAcquisitions, readerForAction, type CliAcquisitionReader } from './acquisition-readers.js';
 import type { ReadingPattern } from './task/execution-memory.js';
@@ -138,10 +137,8 @@ export class LocalRuntime {
         release(), hostIdentity(), accountId ?? null, Object.entries(profile ?? {}).sort(([a], [b]) => a.localeCompare(b))])) };
   }
   refreshToolInventory(): Promise<ToolInventorySnapshot> { return this.inventory.refresh(); }
-  planningSkillHints(objective: string, sourceName?: string, bindings?: readonly SkillBinding[]): string | undefined {
-    const hints = this.inventory.planningIndex.search(objective, sourceName, bindings);
-    return hints.length ? formatPlanningSkillHints(this.clean(hints)) : undefined;
-  }
+  get skillCatalogId(): string { return this.inventory.skillCatalogId; }
+  skillCatalog(id: string) { return this.inventory.skillCatalog(id); }
   /** Synchronous metadata only; no filesystem, executable probes, credential reads or process launches. */
   recommendTools(objective: string) {
     return { metadataOnly: true as const, cli: this.cliCatalog.recommend(objective), skills: this.registry.recommend(objective) };
@@ -388,7 +385,7 @@ export class LocalRuntime {
             data: { expectedRevision: action.expectedRevision, currentRevision, copyRevision } }, settled: true, effectsKnown: true };
         }
         else if (action.type === 'loadSkill') {
-          const binding = this.binding(work, action.skillId); data = await this.registry.load(binding?.skillId ?? action.skillId, binding?.skillVersion);
+          const binding = op.skillBindings?.find(item => item.skillId === action.skillId) ?? this.binding(work, action.skillId); data = await this.registry.load(binding?.skillId ?? action.skillId, binding?.skillVersion);
         }
         else {
           const binding = this.binding(work, action.skillId); if (!binding) throw new LocalToolError('SKILL_NOT_ACTIVE');

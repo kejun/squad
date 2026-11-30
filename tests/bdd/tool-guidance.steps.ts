@@ -57,6 +57,6 @@ Then('应明确来源扫描不完整且保留真实扫描规模和继续发现�
   const observation = state(this).incomplete!.observation;
   assert.equal(observation.skills.complete, false); assert.equal(observation.skills.skillCount, 1);
   assert.equal(observation.skills.skills.length, 0);
-  assert(observation.interfaces.some(item => item.type === 'listSkills'));
+  assert(observation.actions.includes('listSkills'));
 });
 Then('推荐不得因扫描不完整而自动执行或补装技能', function (this: SpecWorld) { assert.equal(state(this).incomplete!.executions, 0); assert.equal(state(this).incomplete!.ordinaryUsed, 1); });
