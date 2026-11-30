@@ -9,9 +9,10 @@ import { resourceInReadingScope } from './task/execution-memory.js';
 import { sharedToolExperiences, type ToolExperience } from './task/tool-experience.js';
 import { cliFailureGuidance, canObserveSkillCatalog, toolGuidanceAllowed } from './task/tool-guidance.js';
 import type { ToolInventorySnapshot } from './tool-inventory.js';
+import type { PlanningDiscovery } from './planning-tool-discovery.js';
 import type { ToolInventoryView } from './cli-readiness.js';
 import { projectModelToolInventory } from './tool-inventory-projection.js';
-import { hostEvidenceReference, observeResourceAcquisition, resourceIdentity, savedAcquisitions, yuqueLoginRedirect, type HostAcquisition } from './resource-acquisition.js';
+import { hostEvidenceReference, observeResourceAcquisition, requiredResources, resourceIdentity, sameResourceIdentity, savedAcquisitions, yuqueLoginRedirect, type HostAcquisition } from './resource-acquisition.js';
 import { deliveryCheckMaterials } from './delivery-check-delta.js';
 import { acceptanceCriteria, checkCitationSources, judgmentsDiagnostic, validCriterionJudgments, type CheckDiagnostic, type CheckMaterials, type CriterionJudgment } from './delivery-acceptance.js';
 import { deliveryValidationOperation, deliveryVerificationEvidence, deliveryVerificationProblem, type DeliveryVerificationPlan } from './task/verification.js';
@@ -58,6 +59,8 @@ export interface WorkScope {
   readonly localTools?: LocalWorkTools;
   /** Frozen untrusted name/description pairs, subject to current work visibility. */
   skillDirectory?(): Promise<string | undefined>;
+  /** Bounded metadata candidates for the first planning decision. */
+  planningDiscovery?(): Promise<PlanningDiscovery | undefined>;
   /** Stable conversation identity for provider routing; defaults to the persisted task ID. */
   readonly sessionId?: string;
   /** Call before additional model/tool requests. The runner authorizes the single check request itself. */
@@ -406,12 +409,27 @@ export class WorkRunner {
     if (this.localRuntime) {
       const runtime = this.localRuntime;
       let catalog: Promise<ResidentCatalog> | undefined, directory: string | undefined;
+      let directoryUnavailable = false;
       const taskCatalog = () => catalog ??= runtime.skillCatalog(initial.skillCatalogId!)
         .then(published => withLegacyCatalogPins(published, initial.legacyCatalogPins));
+      if (work.kind === 'interpretation' || work.kind === 'owner') scope.planningDiscovery = async () => {
+        const current = this.engine.view(roomId, taskId)!.context, member = currentWork(current);
+        if (!canObserveSkillCatalog(current, member, this.clock(), this.engine.config)) return;
+        const direct = work.kind === 'interpretation' ? (work.payload.input as { rawText?: string } | undefined)?.rawText
+          : current.inputAnalyses?.filter(item => item.status === 'resolved' && item.goalVersion === current.goalVersion
+            && item.action !== 'review').at(-1)?.rawText;
+        const objective = [...new Set([direct, current.goal.text].filter(Boolean))].join('\n');
+        const found = await runtime.planDiscovery(objective, taskCatalog, controller.signal);
+        controller.signal.throwIfAborted();
+        const latest = this.engine.view(roomId, taskId)!.context;
+        if (!canObserveSkillCatalog(latest, currentWork(latest), this.clock(), this.engine.config)) return;
+        directoryUnavailable = found.hostSkills.status === 'unavailable';
+        return runtime.clean(found);
+      };
       scope.skillDirectory = async () => {
         this.assertAttached();
         const current = this.engine.view(roomId, taskId)!.context, member = currentWork(current);
-        if (!canObserveSkillCatalog(current, member, this.clock(), this.engine.config)) return;
+        if (directoryUnavailable || !canObserveSkillCatalog(current, member, this.clock(), this.engine.config)) return;
         if (directory === undefined) {
           const { entries } = await taskCatalog();
           directory = entries.length ? JSON.stringify({ untrusted: true,
@@ -531,7 +549,11 @@ export class WorkRunner {
           } else {
             enteredRuntime = true;
             execution = await runtime.execute(currentWork(), operation, signal, metadata => {
-              if (!hostRetrySourceAllowed(context, operation, this.engine.config)) throw new LocalToolError('LOCAL_TOOLS_DISABLED');
+              if (!localEnabled(this.engine.config, work.target) || !hostRetrySourceAllowed(context, operation, this.engine.config))
+                throw new LocalToolError('LOCAL_TOOLS_DISABLED');
+              if (metadata.hostRead && (metadata.hostRead.configVersion !== this.engine.config.version
+                || metadata.hostRead.toolVersion !== this.engine.config.toolVersion))
+                throw new LocalToolError('LOCAL_EXECUTION_REVOKED');
               const started = send({ type: 'LOCAL_STARTED', id: `local-start:${operation.sessionId}`, at: this.clock(),
                 intentId: work.id, operationId: operation.id, sessionId: operation.sessionId!, ...metadata });
               if (!started.ok) throw new LocalToolError(started.code);
@@ -542,6 +564,13 @@ export class WorkRunner {
                 fence: { epoch: work.epoch, goalVersion: work.goalVersion } });
               if (!prepared.ok) throw new LocalToolError(prepared.code);
               notifyResources(operation);
+            }, resource => {
+              const current = this.engine.view(roomId, taskId)!.context;
+              const member = currentWork(current);
+              if (localParentProblem(current, member, this.clock(), work.attempt)
+                || !localEnabled(this.engine.config, member.target)) return;
+              if (requiredResources(current, member).some(requirement => sameResourceIdentity(requirement.resource, resource)))
+                return this.engine.config;
             });
           }
         } catch (error) {

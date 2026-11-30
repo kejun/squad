@@ -5,13 +5,13 @@ import { discoverHostCapabilities } from './host-capabilities.js';
 import { CliCatalogError, requiredHostCliReason, type CliCatalogEntry } from './cli-catalog.js';
 import { cliEntryVersion, ToolInventoryStore, type ToolInventorySnapshot } from './tool-inventory.js';
 import type { CliDiscoveryOptions } from './automatic-cli-catalog.js';
-import { observeCliAcquisitions, readerForAction, type CliAcquisitionReader } from './acquisition-readers.js';
+import { observeCliAcquisitions, readerForAction, readerTargets, type CliAcquisitionReader } from './acquisition-readers.js';
 import type { ReadingPattern } from './task/execution-memory.js';
 import { documentReadExhausted, documentReadTarget, exactDocumentReader, savedDocumentRead } from './task/document-read.js';
 import { evidencePageFeedback } from './task/evidence.js';
 import { hostSessionActive } from './host-session.js';
 import { release } from 'node:os';
-import type { HostAcquisition } from './resource-acquisition.js';
+import type { HostAcquisition, ResourceIdentity } from './resource-acquisition.js';
 import { RuntimeOwnership, type ClaimedRuntimeCleanup, type RoomCleanupInput } from './runtime-ownership.js';
 import type { RuntimeCleanupInventory } from './room-deletion.machine.js';
 import { resolveLocalResourcePolicy } from './local-resource-policy.js';
@@ -21,10 +21,11 @@ import { createHash, randomUUID } from 'node:crypto';
 import { constants, createReadStream } from 'node:fs';
 import { chmod, copyFile, lstat, mkdir, open, readFile, readdir, realpath, rm, symlink, writeFile } from 'node:fs/promises';
 import { dirname, isAbsolute, join, relative, resolve } from 'node:path';
-import type { Intent, TaskContext } from './types.js';
+import type { Intent, TaskContext, TeamConfig } from './types.js';
 import { attachCapturedEvidence } from './evidence-reader.js';
-import { cliArtifactMaxBytes, type CapturedCliArtifact, type HostApproval, type HostCommandPlan, type LocalOperation, type LocalToolResult, type SkillBinding } from './local-operation.js';
+import { cliArtifactMaxBytes, hostReadAuthorization, type CapturedCliArtifact, type HostApproval, type HostCommandPlan, type LocalOperation, type LocalStartedMetadata, type LocalToolResult, type SkillBinding } from './local-operation.js';
 import { digest, LocalToolError, within, type RegistryOptions, type SkillPage } from './local-skills.js';
+import type { ResidentCatalog } from './skill-gateway.js';
 import { CliJournal, cliSearchPath, executableObservation, hostCliEnvironment, hostIdentity, identityAlive, minimalCliEnvironment, processIdentity, resolveExecutable, runProcess, SandboxCliBackend, type CliBackend, type CliCompletion } from './local-cli.js';
 
 export interface LocalRuntimeOptions {
@@ -44,6 +45,7 @@ export interface LocalRuntimeOptions {
   clock?: () => number;
 }
 interface Workspace { path: string; revision: string; isolated: boolean }
+type HostReadScope = (resource: ResourceIdentity) => Pick<TeamConfig, 'version' | 'toolVersion'> | undefined;
 async function executableDigest(path: string, signal: AbortSignal): Promise<string> {
   const hash = createHash('sha256');
   for await (const chunk of createReadStream(path, { signal })) hash.update(chunk);
@@ -139,6 +141,9 @@ export class LocalRuntime {
   refreshToolInventory(): Promise<ToolInventorySnapshot> { return this.inventory.refresh(); }
   get skillCatalogId(): string { return this.inventory.skillCatalogId; }
   skillCatalog(id: string) { return this.inventory.skillCatalog(id); }
+  planDiscovery(objective: string, catalog: () => Promise<ResidentCatalog>, signal: AbortSignal) {
+    return this.inventory.planDiscovery(objective, catalog, signal);
+  }
   /** Synchronous metadata only; no filesystem, executable probes, credential reads or process launches. */
   recommendTools(objective: string) {
     return { metadataOnly: true as const, cli: this.cliCatalog.recommend(objective), skills: this.registry.recommend(objective) };
@@ -342,17 +347,19 @@ export class LocalRuntime {
     return { ok: false, code: 'LOCAL_RESULT_LIMIT', data: { originalCode: cleaned.code } };
   }
   execute(work: Intent, op: LocalOperation, signal: AbortSignal,
-    started: (metadata: { workspaceRevision?: string; isolated?: boolean }) => void,
+    started: (metadata: LocalStartedMetadata) => void,
     observe?: (phase: 'local.prepareStarted' | 'local.prepareFinished' | 'local.processStarted' | 'local.processFinished') => void,
     owner?: { roomId: string; taskId: string },
-    workspacePrepared?: (metadata: { workspaceRevision?: string; isolated?: boolean }) => void): Promise<LocalExecution> {
-    return this.trackPhysical(owner?.roomId, this.executeOperation(work, op, signal, started, observe, owner, workspacePrepared));
+    workspacePrepared?: (metadata: { workspaceRevision?: string; isolated?: boolean }) => void,
+    hostReadScope?: HostReadScope): Promise<LocalExecution> {
+    return this.trackPhysical(owner?.roomId, this.executeOperation(work, op, signal, started, observe, owner, workspacePrepared, hostReadScope));
   }
   private async executeOperation(work: Intent, op: LocalOperation, signal: AbortSignal,
-    started: (metadata: { workspaceRevision?: string; isolated?: boolean }) => void,
+    started: (metadata: LocalStartedMetadata) => void,
     observe?: (phase: 'local.prepareStarted' | 'local.prepareFinished' | 'local.processStarted' | 'local.processFinished') => void,
     owner?: { roomId: string; taskId: string },
-    workspacePrepared?: (metadata: { workspaceRevision?: string; isolated?: boolean }) => void): Promise<LocalExecution> {
+    workspacePrepared?: (metadata: { workspaceRevision?: string; isolated?: boolean }) => void,
+    hostReadScope?: HostReadScope): Promise<LocalExecution> {
     const action = op.action; signal.throwIfAborted();
     // A persisted sandbox intent cannot acquire host authority during restoration.
     if (this.routeCli(action) !== action) return { result: { ok: false, code: 'HOST_EXECUTION_REQUIRED',
@@ -366,7 +373,7 @@ export class LocalRuntime {
           platform: process.platform, arch: process.arch, runtimeVersion: process.version,
           sandbox: { available: this.backend.available, ...(this.backend.unavailableReason ? { reason: this.backend.unavailableReason } : {}) },
           skills: this.catalog(),
-          catalog: this.cliCatalog.recall(action),
+          catalog: this.inventory.recallCli(action),
           locate: async (command, execution) => {
             const profile = this.options.commandEnv?.[command];
             const env = { PATH: cliSearchPath(execution, profile) };
@@ -454,22 +461,43 @@ export class LocalRuntime {
       if (action.stdin) stdin = await prepareCliStdin(workspace.path, action.stdin, this.options.dataRoot, signal);
       invocation = { executable, args, cwd, execution: host ? 'host' : 'sandbox', environmentHash, ...(stdin ? { stdin: stdin.plan } : {}) };
       if (stdin && repeatedCliFailures(work, action, { ...stdin.plan, environmentHash }) >= 2) throw new LocalToolError('CLI_REPEAT_FAILURE_LIMIT');
+      let hostRead: LocalStartedMetadata['hostRead'];
       if (host) {
-        const plan: HostCommandPlan = { executable, args, cwd, workspaceRevision: digest(JSON.stringify(await workspaceManifest(workspace.path))),
-          executableHash: await executableDigest(executable, signal), environmentHash,
+        const executableHash = await executableDigest(executable, signal);
+        const rule = exactReader?.hostRead;
+        const target = exactReader && rule && rule.executablePath === executable && rule.executableHash === executableHash
+          && !op.approval && !op.hostRetryRequestId && !op.forceManualApproval
+          && !within(workspace.path, executable) && !within(this.options.dataRoot, executable)
+          ? readerTargets(exactReader, action.args)[0] : undefined;
+        const documentId = target?.documentId;
+        const resource = target?.resource;
+        // Normalized aliases and metacharacters never enter the unattended invocation.
+        const canonicalRead = resource?.kind === 'url' && !!documentId && /^[A-Za-z0-9_][A-Za-z0-9_-]{0,127}$/.test(documentId)
+          && exactReader?.reading !== undefined && 'index' in exactReader.resource
+          && action.args[exactReader.resource.index] === (exactReader.resource.kind === 'url-argument' ? resource.url : documentId)
+          && action.args.every((arg, index) => arg === args[index]);
+        const configuration = canonicalRead && hostReadScope?.(resource);
+        const plan: HostCommandPlan = { executable, args, cwd,
+          workspaceRevision: configuration ? workspace.revision : digest(JSON.stringify(await workspaceManifest(workspace.path))),
+          executableHash, environmentHash,
           ...hostIdentity(), reason: action.reason!, ...(stdin ? { stdin: stdin.plan } : {}) };
-        const commandDigest = digest(JSON.stringify({ plan, action, requestHash: op.requestHash, workId: work.id, epoch: work.epoch, goalVersion: work.goalVersion }));
-        const now = (this.options.clock ?? Date.now)();
-        if (!op.approval) {
-          const approval: HostApproval = { id: randomUUID(), digest: commandDigest, plan, status: 'pending', expiresAt: Math.min(now + 600_000, work.deadline ?? Infinity, op.deadline ?? Infinity) };
-          const prepared = { result: { ok: false, code: 'HOST_APPROVAL_REQUIRED', data: {} }, settled: true, effectsKnown: true };
-          await this.journal.write({ operationId: op.id, sessionId, phase: 'settled', completion: prepared });
-          finishPreparation();
-          return { ...prepared, approval };
+        if (configuration && exactReader) {
+          hostRead = hostReadAuthorization(op, work, configuration, plan, { verifier: exactReader.id,
+            binding: digest(JSON.stringify([exactReader, resource, plan])) });
+        } else {
+          const commandDigest = digest(JSON.stringify({ plan, action, requestHash: op.requestHash, workId: work.id, epoch: work.epoch, goalVersion: work.goalVersion }));
+          const now = (this.options.clock ?? Date.now)();
+          if (!op.approval) {
+            const approval: HostApproval = { id: randomUUID(), digest: commandDigest, plan, status: 'pending', expiresAt: Math.min(now + 600_000, work.deadline ?? Infinity, op.deadline ?? Infinity) };
+            const prepared = { result: { ok: false, code: 'HOST_APPROVAL_REQUIRED', data: {} }, settled: true, effectsKnown: true };
+            await this.journal.write({ operationId: op.id, sessionId, phase: 'settled', completion: prepared });
+            finishPreparation();
+            return { ...prepared, approval };
+          }
+          if (op.approval.status !== 'approved') throw new LocalToolError('HOST_APPROVAL_REQUIRED');
+          if (now >= op.approval.expiresAt) throw new LocalToolError('HOST_APPROVAL_EXPIRED');
+          if (op.approval.digest !== commandDigest) throw new LocalToolError('HOST_APPROVAL_STALE');
         }
-        if (op.approval.status !== 'approved') throw new LocalToolError('HOST_APPROVAL_REQUIRED');
-        if (now >= op.approval.expiresAt) throw new LocalToolError('HOST_APPROVAL_EXPIRED');
-        if (op.approval.digest !== commandDigest) throw new LocalToolError('HOST_APPROVAL_STALE');
       }
       const deadline = Math.min(work.deadline ?? Infinity, op.deadline ?? Infinity);
       const remaining = deadline === Infinity ? maximumTimeoutMs : deadline - (this.options.clock ?? Date.now)();
@@ -478,7 +506,7 @@ export class LocalRuntime {
       const baseline = new Map((await workspaceManifest(workspace.path)).map(file => [file.path, file.hash]));
       const markStarted = () => {
         signal.throwIfAborted();
-        started({ workspaceRevision: workspace.revision, isolated: workspace.isolated });
+        started({ workspaceRevision: workspace.revision, isolated: workspace.isolated, ...(hostRead ? { hostRead } : {}) });
         launched = true;
       };
       const execute: typeof runProcess = host ? runProcess : (input, executionSignal, onSpawn) => {

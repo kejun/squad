@@ -22,16 +22,17 @@ export function checkModelInput(materials: CheckMaterials) {
     ...(retryDiagnostic ? { retryDiagnostic } : {}) };
 }
 
-export function checkSourceReadProblem(value: Record<string, unknown>): string | undefined {
-  if (Object.keys(value).some(key => !['type', ...checkSourceFields].includes(key))) return 'additionalProperties';
-  if (typeof value.sourceId !== 'string' || !value.sourceId.trim() || value.sourceId.length > 4096 || value.sourceId.includes('\0')) return 'sourceId';
-  if (value.stream !== undefined && value.stream !== 'content' && value.stream !== 'stdout' && value.stream !== 'stderr') return 'stream';
-  if (value.cursor !== undefined && (typeof value.cursor !== 'string' || !/^[a-f0-9]{64}:[1-9][0-9]{0,14}$/.test(value.cursor))) return 'cursor';
-  return undefined;
+export function checkSourceReadProblems(value: Record<string, unknown>): string[] {
+  const fields: string[] = [];
+  if (Object.keys(value).some(key => !['type', ...checkSourceFields].includes(key))) fields.push('additionalProperties');
+  if (typeof value.sourceId !== 'string' || !value.sourceId.trim() || value.sourceId.length > 4096 || value.sourceId.includes('\0')) fields.push('sourceId');
+  if (value.stream !== undefined && value.stream !== 'content' && value.stream !== 'stdout' && value.stream !== 'stderr') fields.push('stream');
+  if (value.cursor !== undefined && (typeof value.cursor !== 'string' || !/^[a-f0-9]{64}:[1-9][0-9]{0,14}$/.test(value.cursor))) fields.push('cursor');
+  return fields;
 }
 
 export function validCheckSourceRead(value: Record<string, unknown>): value is Record<string, unknown> & CheckSourceRead {
-  return checkSourceReadProblem(value) === undefined;
+  return checkSourceReadProblems(value).length === 0;
 }
 
 /** Pages are selected from the already bound materials, independent of live filesystem and web privileges. */

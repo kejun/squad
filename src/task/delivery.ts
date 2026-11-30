@@ -168,7 +168,7 @@ export function checkDisposition(c: TaskContext, e: CheckResult, work: Intent): 
   const diagnostic = e.passed !== undefined || e.gaps !== undefined ? { code: 'CHECK_INVALID_CRITERIA_RESULTS' }
     : e.repair && work.payload.manualCheck === true ? { code: 'CHECK_RETRY_CANNOT_REPLACE_DELIVERY' }
     : judgmentsDiagnostic(c.candidate!.acceptance!.criteria, e.criteriaResults, sources);
-  if (diagnostic) return { kind: canRetryDeliveryCheck(c, work, e.at, true) ? 'retry' : 'finish', code: diagnostic.code, diagnostic };
+  if (diagnostic) return { kind: canRetryDeliveryCheck(c, work, e.at, 'protocol') ? 'retry' : 'finish', code: diagnostic.code, diagnostic };
   return checkedDelivery(c, e, work);
 }
 

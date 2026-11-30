@@ -5,9 +5,11 @@ import type { ReadingEnvironment } from './task/execution-memory.js';
 import { homedir } from 'node:os';
 import { basename, dirname, join, resolve } from 'node:path';
 import { CliCatalog, type CliCatalogEntry, type CliCatalogConfiguration } from './cli-catalog.js';
+import { CatalogBm25Index } from './catalog-bm25.js';
 import { discoverCliCatalog, type CliDiscoveryOptions } from './automatic-cli-catalog.js';
 import { LocalToolError, SkillRegistry, type RegistryOptions, type SkillPage } from './local-skills.js';
 import { publishSkillCatalog, restoreSkillCatalog, type ResidentCatalog } from './skill-gateway.js';
+import { PlanningToolDiscovery, type PlanningDiscovery } from './planning-tool-discovery.js';
 
 export interface ToolInventorySnapshot {
   schemaVersion: 1;
@@ -38,11 +40,14 @@ export interface ToolInventoryOptions {
   clock?: () => number;
 }
 interface SandboxObservation { available: boolean; unavailableReason?: string | undefined }
-interface InventoryGeneration { cli: CliCatalog; registry: SkillRegistry; catalog: ResidentCatalog; snapshot: ToolInventorySnapshot }
+interface InventoryGeneration {
+  cli: CliCatalog; registry: SkillRegistry; catalog: ResidentCatalog; snapshot: ToolInventorySnapshot; discovery: PlanningToolDiscovery;
+  explicitIndex?: CatalogBm25Index;
+}
 const partialScanDiagnostics = new Set(['SKILLS_SCAN_LIMIT', 'SKILL_PACKAGE_LIMIT', 'SKILL_BINDING_INVALID', 'SKILL_BINDINGS_UNREADABLE']);
 const refreshFailureCodes = new Set(['CLI_CATALOG_INVALID', 'CLI_CATALOG_UNAVAILABLE', 'SKILLS_ROOT_MISSING',
   'SKILLS_ROOT_UNREADABLE', 'SKILL_METADATA_INVALID', 'SKILL_VERSION_CHANGED', 'SKILL_UNREADABLE',
-  'SKILL_PATH_ESCAPE', 'SKILL_LINK_CYCLE', 'SKILL_SPECIAL_FILE']);
+  'SKILL_PATH_ESCAPE', 'SKILL_LINK_CYCLE', 'SKILL_SPECIAL_FILE', 'TOOL_DISCOVERY_INDEX_UNAVAILABLE']);
 
 const canonical = (value: unknown): string => value === null || typeof value !== 'object' ? JSON.stringify(value)
   : Array.isArray(value) ? `[${value.map(canonical).join(',')}]`
@@ -65,6 +70,7 @@ function freeze<T>(value: T): T {
 export class ToolInventoryStore {
   private generation: InventoryGeneration | undefined;
   private refreshJob: Promise<ToolInventorySnapshot> | undefined;
+  private closeJob: Promise<void> | undefined;
   private timer: ReturnType<typeof setInterval> | undefined;
   private debounce: ReturnType<typeof setTimeout> | undefined;
   private watchers: FSWatcher[] = [];
@@ -87,6 +93,15 @@ export class ToolInventoryStore {
     return this.current.catalog.id === id ? this.current.catalog : restoreSkillCatalog(join(this.options.dataRoot, 'skill-catalogs'), id);
   }
   snapshot(): ToolInventorySnapshot { return this.current.snapshot; }
+  planDiscovery(objective: string, skillCatalog: () => Promise<ResidentCatalog>, signal: AbortSignal): Promise<PlanningDiscovery> {
+    return this.current.discovery.search(objective, skillCatalog, signal);
+  }
+  recallCli(input: Parameters<CliCatalog['recall']>[0]) {
+    const generation = this.current;
+    if (!input?.query?.trim() && !input?.terms?.some(term => term.trim())) return generation.cli.recall(input);
+    const index = generation.explicitIndex ??= new CatalogBm25Index(generation.snapshot.cli.entries);
+    return generation.cli.recall(input, index);
+  }
   async initialize(): Promise<void> {
     await this.refresh();
     if (!this.closed && this.interval > 0) this.startWatching();
@@ -141,10 +156,26 @@ export class ToolInventoryStore {
       skills: { catalogVersion: skillPage.catalogVersion, complete: skillComplete, skillCount: skillPage.skills.length,
         skills: skillPage.skills, diagnostics: skillPage.diagnostics },
       refresh: { status: 'current', checkedAt: this.now() } });
-    if (this.closed) return this.generation?.snapshot ?? snapshot;
-    const catalog = this.generation?.registry.catalogVersion === registry.catalogVersion
-      ? this.generation.catalog : await publishSkillCatalog(join(this.options.dataRoot, 'skill-catalogs'), skillPage.skills);
-    this.generation = { cli, registry, catalog, snapshot };
+    const previous = this.generation;
+    if (this.closed) return previous?.snapshot ?? snapshot;
+    const catalog = previous?.registry.catalogVersion === registry.catalogVersion
+      ? previous.catalog : await publishSkillCatalog(join(this.options.dataRoot, 'skill-catalogs'), skillPage.skills);
+    const sameCli = previous?.cli.catalogVersion === cli.catalogVersion;
+    const discovery = sameCli && previous.discovery.available
+      ? previous.discovery : new PlanningToolDiscovery(cliPage.entries, environment.sandbox.available);
+    await discovery.initialize();
+    if (this.closed) {
+      if (discovery !== previous?.discovery) await discovery.close();
+      return previous?.snapshot ?? snapshot;
+    }
+    if (!discovery.available && previous?.discovery.available) {
+      await discovery.close();
+      throw new LocalToolError('TOOL_DISCOVERY_INDEX_UNAVAILABLE');
+    }
+    this.generation = { cli, registry, catalog, snapshot, discovery,
+      ...(sameCli && previous.explicitIndex ? { explicitIndex: previous.explicitIndex } : {}) };
+    if (!sameCli) previous?.explicitIndex?.close();
+    if (previous && previous.discovery !== discovery) await previous.discovery.close();
     return snapshot;
   }
   private scheduleRefresh(): void {
@@ -177,12 +208,18 @@ export class ToolInventoryStore {
     this.timer = setInterval(() => { void this.refresh().catch(() => {}); }, this.interval);
     this.timer.unref();
   }
-  async close(): Promise<void> {
+  close(): Promise<void> { return this.closeJob ??= this.closeInventory(); }
+
+  private async closeInventory(): Promise<void> {
     this.closed = true;
     if (this.timer) clearInterval(this.timer);
     if (this.debounce) clearTimeout(this.debounce);
     for (const watcher of this.watchers) watcher.close();
     this.watchers = [];
-    await this.refreshJob;
+    try { await this.refreshJob; }
+    finally {
+      this.generation?.explicitIndex?.close();
+      await this.generation?.discovery.close();
+    }
   }
 }

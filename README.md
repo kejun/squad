@@ -132,6 +132,8 @@ npm start
 
 应用启动时扫描宿主全局技能。输入理解和可选择技能的成员在任务前缀中看到全部名称与描述。任务固定目录代次，成员可通过统一入口选择说明或已注册脚本。见[目录与 gateway 约定](docs/requirements/resident-skill-gateway.md)。
 
+输入理解和首次负责人规划同时召回沙箱工具、宿主技能和宿主 CLI。候选用于规划。注册的宿主文档读取器可通过路径、文件指纹和任务目标核验后直接运行。见[三路工具发现](docs/requirements/intent-tool-discovery.md)和[宿主只读规则](docs/requirements/verified-host-reads.md)。
+
 完整工具目录与已结算 CLI 诊断的原权限和持久限次边界见[工具推荐与失败纠正](docs/state-diagrams.md#工具推荐与失败纠正kej-112)。上下文读取不产生 I/O；相同 CLI 两次可诊断失败后由本地请求守卫拒绝第三次，恢复沿用持久化操作记录。
 
 下游一次接收完整报告和冻结来源，在当前工作直接补救；原增量重审已移除，见[单向交付](docs/state-diagrams.md#上下游最新结论)。
@@ -140,7 +142,7 @@ npm start
 
 同任务成员可复用已结算的 CLI 调用经验，边界见[调用经验投影](docs/state-diagrams.md#同任务-cli-调用经验投影)（BT_L109–L110）；实际执行仍须独立领取和授权。
 
-可选引用不再触发二次审核；必要 JSON 协议错误最多技术补试一次。BT_F60–F62 验收正常采用下游结论及停止后的隔离。
+可选引用不触发二次审核。结构化检查结果不合规时，检查员沿用当前候选和材料，根据最新字段诊断重写，直至通过校验或触及任务的权限、期限和额度边界。BT_F60–F62 验收正常采用下游结论及停止后的隔离。
 
 KEJ-107／108 的 [17 项组合验证索引](docs/formal-verification.md#kej-107108-组合覆盖)覆盖本地效果恢复、宿主续办、工程检查、预算、输入与讨论，以及交付、评审、授权、来源、网页和宿主接线。[组合状态图](docs/state-diagrams.md#kej-107108-组合验证补充)区分真实 XState、任务上下文、宿主流程和 UI 投影，不把验证抽象画成新增产品节点。
 
@@ -264,9 +266,9 @@ stateDiagram-v2
 | 下游直接补救与缺口交付 | [自适应交付修订](docs/state-diagrams.md#自适应交付修订kej-110)，BT_F77–BT_F81 |
 | 成员复用能力事实与充分分片 | [任务能力事实与充分分片](docs/state-diagrams.md#任务能力事实与充分分片kej-110)，BT_L113–BT_L116、BT_Q34–BT_Q35 |
 | 文档工作项的原始来源与状态预检 | [文档工作项来源预检](docs/state-diagrams.md#文档工作项来源预检kej-110)，BT_F71–BT_F76、BT_F82 |
-| 意图领取、工具、格式修正、本地操作与宿主 | [执行与适配器](docs/state-diagrams.md#执行与适配器边界)和[模型协议字段诊断](docs/state-diagrams.md#模型输出格式修正)：BT_M、BT_W、BT_L、BT_I30 |
+| 意图领取、工具、格式修正、本地操作与宿主 | [执行与适配器](docs/state-diagrams.md#执行与适配器边界)和[模型协议字段诊断](docs/state-diagrams.md#模型输出格式修正)：BT_M、BT_W、BT_L、BT_I30。BT_M80–M82 核对重写所用字段、检查补试诊断及多参数修正。 |
 | 任务内证据查读、刷新与历史观测 | [任务级证据读取](docs/state-diagrams.md#任务级证据读取)：BT_L38–BT_L43 |
-| 按次/本次任务会话批准宿主 CLI、拒绝与恢复（BT_L35–BT_L37） | [宿主命令授权](docs/state-diagrams.md#宿主命令按次授权)：BT_L23–BT_L30；默认仍为沙箱 |
+| 核验只读宿主 CLI、按次和会话审批、拒绝与恢复 | [宿主命令授权](docs/state-diagrams.md#宿主命令按次授权)（BT_L23–BT_L30、BT_L35–BT_L37、BT_L132–BT_L133） |
 | 沙箱失败后的主动申请、用户续办和遗留批次恢复 | [失败命令的宿主续办](docs/state-diagrams.md#失败命令的宿主续办)（BT_L31–BT_L34、BT_L45–BT_L55） |
 | 成功交付后收起输入区的失败提示 | [沙箱失败提示](docs/state-diagrams.md#沙箱失败提示)（BT_L59） |
 | 模型请求、实际本地执行与耗时 | [执行测量](docs/state-diagrams.md#执行测量)：BT_Z01–BT_Z05；原业务状态不变 |

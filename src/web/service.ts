@@ -783,6 +783,7 @@ export class WebService {
           sessionId: roomId,
           get coordinationView() { return scope.coordinationView; },
           ...(scope.skillDirectory ? { skillDirectory: scope.skillDirectory } : {}),
+          ...(scope.planningDiscovery ? { planningDiscovery: scope.planningDiscovery } : {}),
           ...(scope.receiptSources ? { receiptSources: scope.receiptSources } : {}),
           ...(scope.observeModel ? { observeModel: scope.observeModel } : {}),
           ...(scope.recordToolFailure ? { recordToolFailure: scope.recordToolFailure } : {}),

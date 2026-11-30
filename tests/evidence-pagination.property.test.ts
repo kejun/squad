@@ -40,13 +40,16 @@ describe('[BT_L125–BT_L129] 宿主工具与证据分页性质', () => {
     }
   });
   const cursors = [null, '', 4000, '8000', ' ', false, ['cursor'], { offset: 8000 }, 'f'.repeat(64) + ':4000'];
+  const cursorNeedsRewrite = [false, true, true, true, true, true, true, true, false];
   it.each(cursors.map((_, i) => i))('适配器对畸形或未签发游标组合 %i 能归还进度并有界收尾', async index => {
-    const f = await LocalFixture.create('方案师', true, false, { ordinaryLimit: 40 });
+    const next = (index + 3) % cursors.length;
+    const expectedRepairs = Number(cursorNeedsRewrite[index]) + Number(cursorNeedsRewrite[next]);
+    const f = await LocalFixture.create('方案师', true, false, { ordinaryLimit: 40, retriesLimit: expectedRepairs });
     try {
       const ignore = index % 2 === 1;
-      await runPageSequence(f, ignore, cursors[index], cursors[(index + 3) % cursors.length]);
-      assertPages(f);
-      assert.equal(f.requests.length, ignore ? 9 : 8);
+      await runPageSequence(f, ignore, cursors[index], cursors[next]);
+      assertPages(f, expectedRepairs);
+      assert.equal(f.requests.length, (ignore ? 9 : 8) + expectedRepairs);
       assert.equal(!!f.h.context().candidate, !ignore);
     } finally { await f.close(); }
   });

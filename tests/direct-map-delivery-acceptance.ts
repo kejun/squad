@@ -23,6 +23,7 @@ export class DirectMapProvider {
   constructor(readonly legacyAnswer = false, readonly webSource = false, readonly checkRepair = false) {}
   checkToolRequests = 0; checkModelRequests = 0;
   checkFault?: string;
+  retiredField = false;
   failAfterRead = false; networkFailureSent = false;
   webReads = 0;
   async open() {
@@ -42,7 +43,7 @@ export class DirectMapProvider {
         if (this.checkFault) {
           this.checks++; res.writeHead(200, { 'content-type': 'application/json' });
           res.end(this.checkFault === 'invalid-json' ? '{broken' : this.checkFault === 'invalid-body' ? 'null'
-            : JSON.stringify({ choices: [{ finish_reason: 'tool_calls', message: { content: null, tool_calls: [{}] } }] })); return;
+            : JSON.stringify({ choices: [{ finish_reason: 'content_filter', message: { content: null } }] })); return;
         }
         const acquired = messages.some((m: { role: string; content: string }) => m.role === 'user' && m.content.includes('"type":"web_fetch_result"'))
           || messages.some((message: { content: string }) => message.content.includes('新取得的普通网页正文'));
@@ -86,9 +87,11 @@ export class DirectMapProvider {
         assert(results.filter(r => r.status === 'failed').every(r => r.answer === '' && r.artifactIds.length === 0));
         assert(!JSON.stringify(context.artifacts).includes('FAILED_FILE_'));
         assert(!body.includes('partitionRecoveries'), 'The prompt must no longer request the removed protocol');
-        output = { type: this.legacyAnswer ? 'answer' : 'deliver', text: 'doc-7 已汇总，其余七份资料未取得并列入失败项。', artifactIds: [],
+        output = { type: this.legacyAnswer ? 'answer' : 'deliver', text: 'doc-7 已汇总，其余七份资料未取得并列入失败项。',
+          ...(!this.legacyAnswer ? { artifactIds: [] } : {}),
           artifacts: [{ name: '汇总.md', content: '# 可用结果\n\ndoc-7 已保存的可用正文\n\n# 失败项\n\ndoc-1、doc-2、doc-3、doc-4、doc-5、doc-6、doc-8 未取得正文。' }],
-          partitionRecoveries: [{ discussionId: discussion.id, partitionId: 'doc-7', sourceOperationIds: [] }] };
+          ...(this.retiredField && this.ownerCalls === 1
+            ? { partitionRecoveries: [{ discussionId: discussion.id, partitionId: 'doc-7', sourceOperationIds: [] }] } : {}) };
       }
       res.writeHead(200, { 'content-type': 'application/json' });
       res.end(JSON.stringify({ choices: [{ finish_reason: 'stop', message: { content: JSON.stringify(output) } }] }));
@@ -113,7 +116,8 @@ export class DirectMapProvider {
   }
   verify(snapshot: RoomSnapshot) {
     const task = snapshot.tasks.find(t => t.id === snapshot.activeTaskId) ?? snapshot.tasks.at(-1)!;
-    assert.equal(task.outcome, 'complete'); assert.equal(this.ownerCalls, 1); assert.equal(this.checks, 1); assert.equal(this.summaries, 1);
+    assert.equal(task.outcome, 'complete'); assert.equal(this.ownerCalls, this.retiredField ? 2 : 1);
+    assert.equal(this.checks, 1); assert.equal(this.summaries, 1);
     assert.equal(this.children.length, 8); assert.equal(new Set(this.children).size, 8);
     assert(!JSON.stringify(snapshot).includes('MAP_RECOVERY_'));
   }
@@ -122,11 +126,13 @@ export class DirectMapProvider {
   }
 }
 
-export async function directMapEngineAcceptance(legacyAnswer = false, webSource = false, checkRepair = false, checkFault?: string, failAfterRead = false) {
+export async function directMapEngineAcceptance(legacyAnswer = false, webSource = false, checkRepair = false, checkFault?: string, failAfterRead = false,
+  { includeRetiredField = false } = {}) {
   const root = await mkdtemp(join(tmpdir(), 'squad-direct-map-'));
   const provider = await new DirectMapProvider(legacyAnswer, webSource, checkRepair).open();
   if (checkFault) provider.checkFault = checkFault;
   provider.failAfterRead = failAfterRead;
+  provider.retiredField = includeRetiredField;
   let service: WebService | undefined, server: Server | undefined;
   try {
     const config = provider.config();
@@ -153,7 +159,12 @@ export async function directMapEngineAcceptance(legacyAnswer = false, webSource 
     } else provider.verify(snapshot);
     assert.equal(c.discussion!.results.filter(r => r.status === 'failed').length, 7);
     assert(c.discussion!.results.filter(r => r.status === 'failed').every(r => r.answer === '' && r.artifactIds.length === 0));
-    assert(c.intents.every(w => !w.outputRepair));
+    const rewrites = c.intents.filter(w => w.outputRepair);
+    assert.equal(rewrites.length, includeRetiredField ? 1 : 0);
+    if (includeRetiredField) {
+      assert.equal(rewrites[0]?.outputRepair?.count, 1);
+      assert(provider.bodies.some(body => body.includes('model_output_validation_error') && body.includes('additionalProperties')));
+    }
     assert(c.discussion!.mapReduce!.queue!.every(p => !Reflect.has(p, 'resolution')));
     if (checkRepair) {
       assert.equal(provider.checkToolRequests, 1); assert.equal(provider.webReads, 1);

@@ -23,23 +23,27 @@ export interface CloudflareWebToolsOptions {
   allowedHosts?: string[];
 }
 export function validWebSearchInput(input: unknown): input is WebSearchToolInput {
-  return webSearchInputProblem(input) === undefined;
+  return webSearchInputProblems(input).length === 0;
 }
-export function webSearchInputProblem(input: unknown): string | undefined {
-  if (!input || typeof input !== 'object') return 'query';
+export function webSearchInputProblems(input: unknown): string[] {
+  if (!input || typeof input !== 'object') return ['query'];
   const { query, limit } = input as WebSearchToolInput;
-  if (typeof query !== 'string' || query.trim().length === 0 || query.trim().length > 1024) return 'query';
-  return limit === undefined || (Number.isSafeInteger(limit) && limit > 0) ? undefined : 'limit';
+  const fields: string[] = [];
+  if (typeof query !== 'string' || query.trim().length === 0 || query.trim().length > 1024) fields.push('query');
+  if (limit !== undefined && (!Number.isSafeInteger(limit) || limit <= 0)) fields.push('limit');
+  return fields;
 }
 export function validWebFetchInput(input: unknown): input is WebFetchToolInput {
-  return webFetchInputProblem(input) === undefined;
+  return webFetchInputProblems(input).length === 0;
 }
-export function webFetchInputProblem(input: unknown): string | undefined {
-  if (!input || typeof input !== 'object') return 'url';
+export function webFetchInputProblems(input: unknown): string[] {
+  if (!input || typeof input !== 'object') return ['url'];
   const { url, offset, format } = input as WebFetchToolInput;
-  if (typeof url !== 'string' || url.trim().length === 0 || url.trim().length > 2000) return 'url';
-  if (offset !== undefined && (!Number.isSafeInteger(offset) || offset < 0)) return 'offset';
-  return format === undefined || format === 'auto' || format === 'raw' ? undefined : 'format';
+  const fields: string[] = [];
+  if (typeof url !== 'string' || url.trim().length === 0 || url.trim().length > 2000) fields.push('url');
+  if (offset !== undefined && (!Number.isSafeInteger(offset) || offset < 0)) fields.push('offset');
+  if (format !== undefined && format !== 'auto' && format !== 'raw') fields.push('format');
+  return fields;
 }
 
 /** Node host for the SDK's public sources. No Worker deployment or model-provider change is required. */

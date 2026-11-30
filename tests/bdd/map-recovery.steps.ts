@@ -92,6 +92,12 @@ Then('检查材料应包含原要求且不包含逐片补救验收说明', funct
   assert(materials.requirements.length); assert(!JSON.stringify(materials.requirements).includes('map-recovery:'));
 });
 Given('模型仍在普通回答中附带旧分片补救字段', function (this: SpecWorld) { state(this).kind = 'legacy-answer'; });
-When('真实模型适配器处理该回答并完成普通交付', timeout, async function (this: SpecWorld) { state(this).integration = await directMapEngineAcceptance(state(this).kind === 'legacy-answer'); });
-Then('不应为该遗留字段增加请求或陷入补救循环', function (this: SpecWorld) { assert.equal(state(this).integration!.outcome, 'complete'); assert.equal(state(this).integration!.ownerRequests, 1); });
+When('真实模型适配器处理该回答并完成普通交付', timeout, async function (this: SpecWorld) {
+  const includeRetiredField = state(this).kind === 'legacy-answer';
+  state(this).integration = await directMapEngineAcceptance(true, false, false, undefined, false, { includeRetiredField });
+});
+Then('应指出多余字段并在模型提交合法回答后发布普通交付', function (this: SpecWorld) {
+  assert.equal(state(this).integration!.outcome, 'complete');
+  assert.equal(state(this).integration!.ownerRequests, 2);
+});
 Then('失败结果中不会交付的无效文件结构不得触发重新申报',function(){childResultModel('failed','失败诊断',true);});

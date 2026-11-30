@@ -35,6 +35,16 @@ export interface HostApproval {
   id: string; digest: string; plan: HostCommandPlan; expiresAt: number; sessionGrantId?: string;
   status: 'pending' | 'approved' | 'denied' | 'expired';
 }
+interface HostReadVerification { verifier: string; binding: string }
+export interface HostReadAuthorization extends HostReadVerification {
+  kind: 'registered_read';
+  claim: readonly [operationId: string, namespace: string, requestHash: string, sessionId: string | undefined,
+    workId: string, epoch: number, goalVersion: number, parentAttempt: number, attempt: number];
+  configVersion: string;
+  toolVersion: string;
+  plan: HostCommandPlan;
+}
+export interface LocalStartedMetadata { workspaceRevision?: string; isolated?: boolean; hostRead?: HostReadAuthorization }
 export interface LocalOperation {
   id: string; namespace: string; requestHash: string; action: LocalAction;
   status: 'queued' | 'claimed' | 'awaitingApproval' | 'running' | 'succeeded' | 'failed' | 'cancelling' | 'cancelled' | 'uncertain';
@@ -45,6 +55,7 @@ export interface LocalOperation {
   createdAt: number; startedAt?: number; finishedAt?: number;
   result?: LocalToolResult;
   approval?: HostApproval;
+  hostRead?: HostReadVerification;
   hostRetryIntentId?: string;
   hostRetryOf?: string;
   hostRetryRequestId?: string;
@@ -61,7 +72,7 @@ export type LocalEvent =
   | { type: 'LOCAL_APPROVAL_DECISION'; intentId: string; operationId: string; approvalId: string; decision: 'approve' | 'approveSession' | 'deny' }
   | { type: 'LOCAL_RETRY_EXPIRED'; intentId: string; operationId: string }
   | { type: 'LOCAL_APPROVAL_EXPIRED'; intentId: string; operationId: string }
-  | { type: 'LOCAL_STARTED'; intentId: string; operationId: string; sessionId: string; workspaceRevision?: string; isolated?: boolean }
+  | ({ type: 'LOCAL_STARTED'; intentId: string; operationId: string; sessionId: string } & LocalStartedMetadata)
   | { type: 'LOCAL_PREPARED'; intentId: string; operationId: string; sessionId: string; workspaceRevision?: string; isolated?: boolean }
   | ({ type: 'LOCAL_RESULT'; intentId: string; operationId: string; sessionId: string; result: LocalToolResult; settled: boolean; effectsKnown: boolean } & CliArtifactResult)
   | ({ type: 'LOCAL_RECONCILE'; intentId: string; operationId: string; sessionId: string; resolution: 'notStarted' | 'receipt'; result?: LocalToolResult; detail: string } & CliArtifactResult);
@@ -77,37 +88,43 @@ export function validLocalAction(value: unknown): value is LocalAction {
 }
 
 export function localActionProblem(value: unknown): string | undefined {
-  if (!value || typeof value !== 'object' || Array.isArray(value)) return 'type';
+  return localActionProblems(value)[0];
+}
+
+export function localActionProblems(value: unknown): string[] {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return ['type'];
   const a = value as Record<string, unknown>;
   const text = (v: unknown, max = 4096) => typeof v === 'string' && !!v.trim() && v.length <= max && !v.includes('\0');
   const optional = (key: string) => a[key] === undefined || text(a[key]);
-  const firstInvalid = (checks: Record<string, boolean>) => Object.keys(checks).find(key => !checks[key]);
-  if (typeof a.type !== 'string' || !Object.hasOwn(localActionFields, a.type)) return 'type';
+  const invalidFields = (checks: Record<string, boolean>) => Object.keys(checks).filter(key => !checks[key]);
+  if (typeof a.type !== 'string' || !Object.hasOwn(localActionFields, a.type)) return ['type'];
   const fields: readonly string[] = localActionFields[a.type as LocalAction['type']];
   const unknownFields = Object.keys(a).some(key => key !== 'type' && !fields.includes(key));
-  let invalid: string | undefined;
+  let invalid: string[];
   switch (a.type) {
-    case 'verifyWorkspace': invalid = firstInvalid({ expectedRevision: typeof a.expectedRevision === 'string' && /^[a-f0-9]{64}$/.test(a.expectedRevision) }); break;
-    case 'discoverHost': invalid = firstInvalid({ query: optional('query'), cursor: optional('cursor'),
+    case 'verifyWorkspace': invalid = invalidFields({ expectedRevision: typeof a.expectedRevision === 'string' && /^[a-f0-9]{64}$/.test(a.expectedRevision) }); break;
+    case 'discoverHost': invalid = invalidFields({ query: optional('query'), cursor: optional('cursor'),
       terms: a.terms === undefined || Array.isArray(a.terms) && a.terms.length <= 64 && a.terms.every(term => text(term, 256)),
       commands: a.commands === undefined || Array.isArray(a.commands)
         && a.commands.every(command => typeof command === 'string' && /^[A-Za-z0-9][A-Za-z0-9._+-]{0,63}$/.test(command)) }); break;
-    case 'listSkills': invalid = firstInvalid({ query: optional('query'), cursor: optional('cursor') }); break;
-    case 'loadSkill': invalid = firstInvalid({ skillId: text(a.skillId) }); break;
-    case 'readArtifact': invalid = firstInvalid({ artifactId: text(a.artifactId, 1024),
+    case 'listSkills': invalid = invalidFields({ query: optional('query'), cursor: optional('cursor') }); break;
+    case 'loadSkill': invalid = invalidFields({ skillId: text(a.skillId) }); break;
+    case 'readArtifact': invalid = invalidFields({ artifactId: text(a.artifactId, 1024),
       cursor: a.cursor === undefined || typeof a.cursor === 'string' && /^[a-f0-9]{64}:[1-9][0-9]{0,14}$/.test(a.cursor) }); break;
-    case 'readEvidence': invalid = firstInvalid({ sourceOperationId: text(a.sourceOperationId, 1024), stream: a.stream === 'stdout' || a.stream === 'stderr',
+    case 'readEvidence': invalid = invalidFields({ sourceOperationId: text(a.sourceOperationId, 1024), stream: a.stream === 'stdout' || a.stream === 'stderr',
       cursor: a.cursor === undefined || a.cursor === null || typeof a.cursor === 'string' && /^[a-f0-9]{64}:[1-9][0-9]{0,5}$/.test(a.cursor) }); break;
-    case 'readSkillResource': invalid = firstInvalid({ skillId: text(a.skillId), path: text(a.path),
+    case 'readSkillResource': invalid = invalidFields({ skillId: text(a.skillId), path: text(a.path),
       offset: a.offset === undefined || Number.isSafeInteger(a.offset) && Number(a.offset) >= 0 }); break;
-    case 'runCli': invalid = firstInvalid({ executable: text(a.executable),
+    case 'runCli': invalid = invalidFields({ executable: text(a.executable),
       args: Array.isArray(a.args) && a.args.length <= 128 && a.args.every(v => typeof v === 'string' && v.length <= 8192 && !v.includes('\0')),
       cwd: optional('cwd'), skillId: optional('skillId'), reason: a.execution === 'host' ? text(a.reason, 1000) : optional('reason'),
       stdin: a.stdin === undefined || validCliStdin(a.stdin), execution: a.execution === undefined || a.execution === 'sandbox' || a.execution === 'host',
       artifactPath: a.artifactPath === undefined || validCliArtifactPath(a.artifactPath),
       timeoutMs: a.timeoutMs === undefined || Number.isSafeInteger(a.timeoutMs) && Number(a.timeoutMs) > 0 && Number(a.timeoutMs) <= maximumTimeoutMs }); break;
+    default: return ['type'];
   }
-  return invalid ?? (unknownFields ? 'additionalProperties' : undefined);
+  if (unknownFields) invalid.push('additionalProperties');
+  return invalid;
 }
 function validCliArtifactPath(path: unknown): path is string {
   return typeof path === 'string' && path.length <= 4096 && !/[\\:\x00-\x1f\x7f]/.test(path)
@@ -209,6 +226,38 @@ export function localParentProblem(c: TaskContext, work: Intent | undefined, at:
   if ((work.payload.capabilities as { localTools?: boolean } | undefined)?.localTools !== true) return 'LOCAL_TOOLS_NOT_AUTHORIZED';
   return null;
 }
+
+function hostReadClaim(op: LocalOperation, work: Intent): HostReadAuthorization['claim'] {
+  return [op.id, op.namespace, op.requestHash, op.sessionId, work.id, work.epoch, work.goalVersion, work.attempt, op.attempt];
+}
+
+/** Internal start evidence from a verified host reader. A model action cannot provide this. */
+export function hostReadAuthorization(op: LocalOperation, work: Intent, config: Pick<TeamConfig, 'version' | 'toolVersion'>,
+  plan: HostCommandPlan, { verifier, binding }: HostReadVerification): HostReadAuthorization {
+  return { kind: 'registered_read', claim: hostReadClaim(op, work), configVersion: config.version,
+    toolVersion: config.toolVersion, verifier, binding, plan };
+}
+
+function validHostReadAuthorization(c: TaskContext, work: Intent, op: LocalOperation, started: LocalStartedMetadata): boolean {
+  const verified = started.hostRead;
+  if (!verified || verified.kind !== 'registered_read' || verified.configVersion !== c.config.version || verified.toolVersion !== c.config.toolVersion
+    || op.status !== 'claimed' || op.startedAt !== undefined || op.approval || op.hostRetryRequestId || op.forceManualApproval) return false;
+  const action = op.action;
+  if (action.type !== 'runCli' || action.execution !== 'host' || !/^[A-Za-z0-9][A-Za-z0-9._+-]{0,63}$/.test(action.executable)
+    || (action.cwd ?? '.') !== '.' || action.skillId || action.stdin || action.artifactPath) return false;
+  const claim = hostReadClaim(op, work);
+  if (!Array.isArray(verified.claim) || verified.claim.length !== claim.length || !claim.every((part, index) => part === verified.claim[index])
+    || typeof verified.verifier !== 'string' || !verified.verifier.trim() || verified.verifier.length > 128
+    || typeof verified.binding !== 'string' || !/^[a-f0-9]{64}$/.test(verified.binding)) return false;
+  const { plan } = verified;
+  return !!plan && validLocalAction({ type: 'runCli', executable: plan.executable, args: plan.args, cwd: plan.cwd })
+    && plan.executable.startsWith('/') && plan.cwd.startsWith('/') && plan.stdin === undefined && plan.reason === action.reason
+    && plan.args.length === action.args.length && action.args.every((arg, index) => arg === plan.args[index])
+    && plan.workspaceRevision === started.workspaceRevision && (op.preparedAt === undefined || op.workspaceRevision === plan.workspaceRevision)
+    && [plan.workspaceRevision, plan.executableHash, plan.environmentHash].every(value => typeof value === 'string' && /^[a-f0-9]{64}$/.test(value))
+    && [plan.host, plan.account].every(value => typeof value === 'string' && !!value && value.length <= 256);
+}
+
 export function localEventProblem(c: TaskContext, e: TaskEvent, budget: (work: Intent) => string | null): string | null {
   if (!e.type.startsWith('LOCAL_')) return 'INVALID_LOCAL_EVENT';
   const event = e as TaskEvent & LocalEvent;
@@ -307,17 +356,20 @@ export function localEventProblem(c: TaskContext, e: TaskEvent, budget: (work: I
       if (event.workspaceRevision !== undefined && !/^[a-f0-9]{64}$/.test(event.workspaceRevision)) return 'INVALID_WORKSPACE_REVISION';
       return null;
     }
-    case 'LOCAL_STARTED':
+    case 'LOCAL_STARTED': {
       if (!op || op.sessionId !== event.sessionId || !['claimed', 'cancelling'].includes(op.status)) return 'LOCAL_SESSION_MISMATCH';
       if (op.resourceLeases?.some(lease => lease.phase === 'prepare') && op.preparedAt === undefined) return 'LOCAL_PREPARATION_REQUIRED';
-      if (op.action.type === 'runCli' && op.action.execution === 'host' && op.approval?.status !== 'approved') return 'HOST_APPROVAL_REQUIRED';
+      const host = op.action.type === 'runCli' && op.action.execution === 'host';
+      if (event.hostRead !== undefined && !validHostReadAuthorization(c, work, op, event)) return 'INVALID_HOST_READ_AUTHORIZATION';
+      if (host && op.approval?.status !== 'approved' && !event.hostRead) return 'HOST_APPROVAL_REQUIRED';
       if (op.approval?.sessionGrantId && (op.approval.sessionGrantId !== c.hostSession?.id || !hostSessionMatches(c, work, op, op.approval))) return 'HOST_APPROVAL_REQUIRED';
-      if (op.deadline !== undefined || op.action.type === 'runCli' && op.action.execution === 'host') {
-        const problem = localParentProblem(c, work, e.at);
+      if (op.deadline !== undefined || host) {
+        const problem = localParentProblem(c, work, e.at, op.parentAttempt);
         if (problem || op.deadline !== undefined && e.at >= op.deadline) return problem ?? 'WORK_EXPIRED';
         if (op.approval && e.at >= op.approval.expiresAt) return 'HOST_APPROVAL_EXPIRED';
       }
-      return null;
+      return event.hostRead && !freeLocalClaim(c, work, op) ? budget({ ...work, bucket: 'ordinary' }) : null;
+    }
     case 'LOCAL_RESULT':
       if (!op || op.sessionId !== event.sessionId || !['claimed', 'running', 'cancelling', 'uncertain'].includes(op.status)) return 'LOCAL_SESSION_MISMATCH';
       if (!event.result || typeof event.result.ok !== 'boolean' || typeof event.result.code !== 'string' || !event.result.data || JSON.stringify(event.result).length > 96_000 && !(event.result.ok && event.result.code === op.action.type && ['discoverHost', 'listSkills'].includes(op.action.type))) return 'INVALID_LOCAL_RESULT';
@@ -410,6 +462,12 @@ export function applyLocalEvent(c: TaskContext, e: TaskEvent & LocalEvent): void
       if (e.isolated !== undefined) op!.isolated = e.isolated;
       break;
     case 'LOCAL_STARTED':
+      if (e.hostRead) {
+        if (!freeLocalClaim(c, work, op!)) c.usage.ordinary++;
+        op!.executionCharged = true;
+        const { verifier, binding } = e.hostRead;
+        op!.hostRead = { verifier, binding };
+      }
       if (op!.status !== 'cancelling') op!.status = 'running';
       op!.startedAt = e.at;
       if (e.workspaceRevision !== undefined) op!.workspaceRevision = e.workspaceRevision;
@@ -440,6 +498,7 @@ export function applyLocalEvent(c: TaskContext, e: TaskEvent & LocalEvent): void
       else {
         op!.status = c.stopped || work.epoch !== c.epoch || work.goalVersion !== c.goalVersion ? 'cancelled' : 'queued';
         delete op!.sessionId;
+        if (op!.hostRead) { delete op!.hostRead; delete op!.startedAt; }
         if (op!.status === 'queued' && op!.approval) {
           op!.status = 'awaitingApproval'; op!.approval!.status = 'pending'; delete op!.approval!.sessionGrantId; op!.approval!.id = `${e.id}:${op!.id}`;
         }

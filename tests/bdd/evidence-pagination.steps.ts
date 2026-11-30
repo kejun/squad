@@ -33,17 +33,23 @@ Then('自己的正文应可见且可读，对方的正文应不可见且不可�
 });
 
 Given('负责人有一份超过两页的已保存正文', async function(this: SpecWorld) {
-  runs.set(this, await LocalFixture.create('方案师', true, false, { ordinaryLimit: 40 }));
+  runs.set(this, await LocalFixture.create('方案师', true, false, { ordinaryLimit: 40, retriesLimit: 1 }));
+});
+Given('负责人有一份超过两页的已保存正文且修正额度已耗尽', async function(this: SpecWorld) {
+  runs.set(this, await LocalFixture.create('方案师', true, false, { ordinaryLimit: 40, retriesLimit: 0 }));
 });
 When('模型在阅读中误传偏移、重读首页并在末页回传空游标', async function(this: SpecWorld) {
-  await runPageSequence(runs.get(this)!, false);
+  await runPageSequence(runs.get(this)!, false, 4000);
 });
 When('模型在末页后持续索取相同正文并忽略收尾指令', async function(this: SpecWorld) {
   await runPageSequence(runs.get(this)!, true);
 });
-Then('应交付读取结果，每个不同页只扣一次读取额度且工具修复次数为零', function(this: SpecWorld) {
-  const f = runs.get(this)!; assertPages(f);
-  assert.equal(f.requests.length, 8);
+Then('应明确指出无效的偏移字段并修正，每个不同页只扣一次读取额度', function(this: SpecWorld) {
+  const f = runs.get(this)!; assertPages(f, 1);
+  assert.equal(f.requests.length, 9);
+  const feedback = JSON.parse(f.requests[3]!.messages[1]!.content);
+  assert.deepEqual(feedback.invalidFields, ['readEvidence.cursor']);
+  assert.match(feedback.fieldRequirements['readEvidence.cursor'], /copy an exact saved nextCursor/);
   assert.equal(f.h.context().candidate?.text, '已核对三页，最后一页为尾。');
 });
 Then('工作应有界地报告阻塞，保留已读证据且不再执行命令', function(this: SpecWorld) {
@@ -63,7 +69,7 @@ Then('首次请求应保存原参数并进入宿主审批，沙箱尝试为零�
 });
 
 Given('「{word}」持有一项待采集的证据工作', async function(this: SpecWorld, role: string) {
-  const f = await LocalFixture.create(); runs.set(this, f);
+  const f = await LocalFixture.create('方案师', false, false, { retriesLimit: 1 }); runs.set(this, f);
   if (role === '协助者') {
     const owner = f.h.claim('owner');
     assert(f.h.event({ type: 'HELP', workId: owner.id, fence: owner, caller: owner.target, target: 'B', requestId: 'help-evidence',

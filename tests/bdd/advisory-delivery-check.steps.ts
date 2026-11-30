@@ -233,7 +233,8 @@ Given('主笔准备好正文和文件并明确报告一个影响结果使用的�
 When('主笔通过{string}提交成果并附带次要建议', async function (this: SpecWorld, form: string) {
   assert(['最终交付', '普通答复'].includes(form));
   const { fixture } = summarySessions.get(this)!;
-  fixture.replies[0] = { type: form === '普通答复' ? 'answer' : 'deliver', text: delivered, artifactIds: [],
+  fixture.replies[0] = { type: form === '普通答复' ? 'answer' : 'deliver', text: delivered,
+    ...(form === '最终交付' ? { artifactIds: [] } : {}),
     artifacts: [{ name: 'delivery.md', content }], deliveryFindings: [minorFinding, seriousFinding, seriousFinding] };
   await publishSummary(this);
 });

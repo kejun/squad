@@ -1,6 +1,6 @@
 import { maximumCount } from '../budget-defaults.js';
 import { hostRetryReservation } from '../host-retry.js';
-import { type Intent, type TaskContext, type TaskEvent } from '../types.js';
+import { modelOutputIssues, type Intent, type TaskContext, type TaskEvent } from '../types.js';
 import { discussionActive, hasOrdinary, parallelReviewWork } from './facts.js';
 import { deliveryCheckBudgetProblem, hasDeliveryRetryPermit, isBoundedCheck } from './delivery.js';
 import { queuedMapPartitions } from './map-queue.js';
@@ -32,13 +32,20 @@ export function requestBudgetProblem(c: TaskContext, work: Intent): string | nul
 export function canRetryWork(c: TaskContext, e: TaskEvent): boolean {
   if (e.type !== 'WORK_FAILED' || e.code === 'WINDOW_EXPIRED') return false;
   const work = c.intents.find(i => i.id === e.intentId);
-  if (isBoundedCheck(work)) return e.transient && !e.resultUncertain && canRetryDeliveryCheck(c, work, e.at, !!e.checkDiagnostic);
+  if (isBoundedCheck(work)) {
+    const diagnostic = e.checkDiagnostic;
+    const rewrite = diagnostic?.outputIssue && modelOutputIssues.includes(diagnostic.outputIssue) && diagnostic.invalidFields?.length;
+    return e.transient && !e.resultUncertain && canRetryDeliveryCheck(c, work, e.at, rewrite ? 'rewrite' : diagnostic ? 'protocol' : 'transport');
+  }
   return !!work && e.transient && !e.resultUncertain && work.replay !== 'unsafe' && !c.stopped
     && c.usage.retries < c.config.limits.retries && hasOrdinary(c) && !requestBudgetProblem(c, work);
 }
 
-export function canRetryDeliveryCheck(c: TaskContext, work: Intent, at: number, protocolError = false): boolean {
-  return work.payload.manualCheck !== true && !!c.deliveryCycle && (!c.deliveryCycle.retry || !protocolError && c.config.limits.retries === maximumCount && c.deliveryCycle.retry.status === 'used') && !c.stopped && work.requestCount > 0
+export function canRetryDeliveryCheck(c: TaskContext, work: Intent, at: number, reason: 'transport' | 'protocol' | 'rewrite' = 'transport'): boolean {
+  const previous = c.deliveryCycle?.retry;
+  const canReserve = !previous || previous.workId === work.id && previous.status === 'used'
+    && (reason === 'rewrite' || reason === 'transport' && c.config.limits.retries === maximumCount);
+  return (reason === 'rewrite' || work.payload.manualCheck !== true) && !!c.deliveryCycle && canReserve && !c.stopped && work.requestCount > 0
     && c.usage.retries < c.config.limits.retries && !deliveryCheckBudgetProblem(c, true)
     && (work.deadline === null || at < work.deadline);
 }
