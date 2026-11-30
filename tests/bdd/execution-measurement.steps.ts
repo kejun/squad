@@ -188,7 +188,7 @@ function measurementRecord(runId: string, monotonicMs: number, observation: Exec
   };
 }
 
-Given('一组模型调用包含冷缓存、恰好达标、低于目标、缺失或无效用量以及传输失败', function (this: SpecWorld) {
+Given('一组模型调用包含冷缓存、恰好达标、低于目标、缺失或相互矛盾的用量以及传输失败', function (this: SpecWorld) {
   const samples = [
     { prompt_tokens: 1000, prompt_tokens_details: { cached_tokens: 0, cache_write_tokens: 900 } },
     { prompt_cache_hit_tokens: 800, prompt_cache_miss_tokens: 200 },
@@ -199,6 +199,9 @@ Given('一组模型调用包含冷缓存、恰好达标、低于目标、缺失�
     undefined,
     { prompt_tokens: 10, opencode: { tokens: { input: 10, cache_read: 850, cache_write_5m: 100, cache_write_1h: 40 } } },
     { prompt_tokens: 1000, opencode: { tokens: { input: 1000, cache_read: 850 } } },
+    { prompt_tokens: 1000, prompt_tokens_details: { cached_tokens: 800 }, prompt_cache_hit_tokens: 800, prompt_cache_miss_tokens: 200 },
+    { prompt_tokens: 100, prompt_tokens_details: { cached_tokens: 120 }, prompt_cache_hit_tokens: 120, prompt_cache_miss_tokens: 0 },
+    { prompt_tokens: 1000, prompt_tokens_details: { cached_tokens: 900 }, prompt_cache_hit_tokens: 800, prompt_cache_miss_tokens: 200 },
   ];
   const timingRecords = samples.flatMap((usage, index) => {
     const requestId = '__initial_reserved_request__';
@@ -218,9 +221,11 @@ When('我查看该任务每次模型调用的缓存用量', function (this: Spec
 Then('报告应按工作尝试逐次列出命中比例和百分之八十的达标结果', function (this: SpecWorld) {
   const cache = state(this).timingSummary![0]!.usage.promptCache;
   assert.equal(cache.target, 0.8);
-  assert.deepEqual([cache.met, cache.below, cache.unknown], [2, 2, 5]);
-  assert.deepEqual(cache.requests.map(request => request.hitRate), [0, 0.8, 0.7999, null, null, null, null, 0.85, null]);
-  assert.deepEqual(cache.requests.map(request => request.status), ['below', 'met', 'below', 'unknown', 'unknown', 'unknown', 'unknown', 'met', 'unknown']);
+  assert.deepEqual([cache.met, cache.below, cache.unknown], [3, 2, 7]);
+  assert.deepEqual(cache.requests.map(request => request.hitRate), [0, 0.8, 0.7999, null, null, null, null, 0.85, null, 0.8, null, null]);
+  assert.deepEqual(cache.requests.map(request => request.status), [
+    'below', 'met', 'below', 'unknown', 'unknown', 'unknown', 'unknown', 'met', 'unknown', 'met', 'unknown', 'unknown',
+  ]);
   assert.deepEqual(cache.requests.slice(0, 2).map(({ workId, attempt }) => [workId, attempt]), [['work-0', 1], ['work-0', 2]]);
 });
 
