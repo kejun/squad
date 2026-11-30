@@ -50,9 +50,9 @@
     "src/local-runtime.ts": "ffa6b68085e8dee68f74dbbc44d8801ba1fe808f1f455ead43140c901cbb8335",
     "src/local-skills.ts": "ee63e411cc932479195a90199a2b961899b93e28093bfa1e53a6b013ee24d09a",
     "src/local-stdin.ts": "3ba3b53ee6583598f78edc2abb1e164897e0fc0b5523cb6344ebffb7e1faaf6d",
-    "src/measurement-report.ts": "ccd928e084df80175db8d13c91d8c5a4aa038871e3f3309fcb6ab1f3344ba8b3",
-    "src/measurement.ts": "eca4a17c5a5cb6a4e40ed24560f6db282ba24641aabd8e9c7cf346b364cf7582",
-    "src/model-adapter.ts": "4f4d9f40e40403d8d4429f6353e0a5dd8cfe898a7610a7a82d6d7fb3c823206f",
+    "src/measurement-report.ts": "ab1a8463b2b3664ca4172809f0d94b826496539481916ea12d12167f438f0a0e",
+    "src/measurement.ts": "b872054058fe2ad1ad5ec06267b040e77300ca4967667c6754669ca119e2cb33",
+    "src/model-adapter.ts": "1d0d66a839b9e09593ba754f386b7e0bba7a1895635e45dd315b84c4a014d2fc",
     "src/model-config.ts": "154ff18366132b4acd963767d2a522b0b37e1f960442ecb3e6eabd036d2b321e",
     "src/model-env.ts": "eba7d8b4bf4c8425b7ab84e6a7d5ae6af5c5933a813f2127a0d2702a87ff4523",
     "src/model-inventory-format.ts": "6f22e2ef4319c1b7a1cbb7a5f7995277f7022cb2eeac4d4cd7298a0128744b23",
@@ -117,7 +117,7 @@
     "src/web/debug-journal.ts": "5894a650d045569bdfe5e161a54ace71d2e2a89d30a50b2a4c84a6249106eebe",
     "src/web/http.ts": "ed024288de2ef242f4028514344ed6d67b9211d1a16e7b7723eb2dc2ff156fea",
     "src/web/service-lifecycle.ts": "4f5a76926ff291149feba2f3177578145c5476ddddfa62fca862200034979644",
-    "src/web/service.ts": "0c2ec0570ab56b43030aa78fab07578e30da448d8f45c94af3c15e914f969258",
+    "src/web/service.ts": "f1d4ba925a080a62bd2a88669d9e62f4465b5c4ea8e71a96ab8d060c5826dc41",
     "team.config.ts": "3526bc395de7a6c238e59422d728e0bfdfb1ab83dceaa53fc305d34776fbd2b9"
   },
   "maintenanceReviews": [

@@ -2,6 +2,35 @@ import { coveredDuration, type ExecutionObservation, type MeasurementRecord } fr
 
 type Phase = ExecutionObservation['phase'];
 type Interval = readonly [number, number];
+const promptCacheTarget = 0.8;
+
+const requestKey = (entry: MeasurementRecord) => 'requestId' in entry.observation
+  ? JSON.stringify([entry.workId, entry.attempt, entry.observation.requestId]) : undefined;
+
+function promptCacheUsage(entries: readonly MeasurementRecord[]) {
+  type Counts = { workId: string; attempt: number; requestId: string; inputTokens: number | null; cachedTokens: number | null };
+  const calls = new Map<string, Counts>();
+  for (const entry of entries) {
+    const event = entry.observation;
+    if (!event.phase.startsWith('model.') || !('requestId' in event) || event.requestId === null) continue;
+    const key = requestKey(entry)!;
+    const call = calls.get(key) ?? { workId: entry.workId, attempt: entry.attempt, requestId: event.requestId, inputTokens: null, cachedTokens: null };
+    if (event.phase === 'model.usage') {
+      call.inputTokens = event.usage.input;
+      call.cachedTokens = event.usage.cacheRead ?? null;
+    }
+    calls.set(key, call);
+  }
+  const requests = [...calls.values()].map(call => {
+    const { inputTokens, cachedTokens } = call;
+    const hitRate = inputTokens !== null && inputTokens > 0 && cachedTokens !== null && cachedTokens <= inputTokens
+      ? cachedTokens / inputTokens : null;
+    const status = hitRate === null ? 'unknown' : hitRate >= promptCacheTarget ? 'met' : 'below';
+    return { ...call, hitRate, status };
+  });
+  return { target: promptCacheTarget, met: requests.filter(call => call.status === 'met').length,
+    below: requests.filter(call => call.status === 'below').length, unknown: requests.filter(call => call.status === 'unknown').length, requests };
+}
 
 export function summarizeMeasurements(records: readonly MeasurementRecord[]) {
   const byRun = new Map<string, MeasurementRecord[]>();
@@ -12,8 +41,6 @@ export function summarizeMeasurements(records: readonly MeasurementRecord[]) {
   }
   return [...byRun.values()].map(entries => {
     const count = (phase: Phase) => entries.filter(entry => entry.observation.phase === phase).length;
-    const requestKey = (entry: MeasurementRecord) => 'requestId' in entry.observation
-      ? JSON.stringify([entry.workId, entry.attempt, entry.observation.requestId]) : undefined;
     const localSession = (entry: MeasurementRecord) => 'sessionId' in entry.observation ? entry.observation.sessionId : undefined;
     const cliOperation = (entry: MeasurementRecord) => 'operationId' in entry.observation && entry.observation.action === 'runCli'
       ? entry.observation.operationId : undefined;
@@ -100,7 +127,7 @@ export function summarizeMeasurements(records: readonly MeasurementRecord[]) {
       },
       deliveryGapKinds,
       usage: { input: knownUsage('input'), output: knownUsage('output'), total: knownUsage('total'),
-        cacheRead: knownUsage('cacheRead'), cacheWrite: knownUsage('cacheWrite') },
+        cacheRead: knownUsage('cacheRead'), cacheWrite: knownUsage('cacheWrite'), promptCache: promptCacheUsage(entries) },
       durations,
       observedWindowMs: windowMs,
       observedIntervalUnionMs,
