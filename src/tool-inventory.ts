@@ -6,6 +6,7 @@ import { homedir } from 'node:os';
 import { basename, dirname, join, resolve } from 'node:path';
 import { CliCatalog, type CliCatalogEntry, type CliCatalogConfiguration } from './cli-catalog.js';
 import { CatalogBm25Index } from './catalog-bm25.js';
+import { cliDiscoverySummary, cliExecutionMetadata } from './cli-discovery-usage.js';
 import { discoverCliCatalog, type CliDiscoveryOptions } from './automatic-cli-catalog.js';
 import { LocalToolError, SkillRegistry, type RegistryOptions, type SkillPage } from './local-skills.js';
 import { publishSkillCatalog, restoreSkillCatalog, type ResidentCatalog } from './skill-gateway.js';
@@ -54,9 +55,9 @@ const canonical = (value: unknown): string => value === null || typeof value !==
     : `{${Object.entries(value).filter(([, entry]) => entry !== undefined).sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0)
       .map(([key, entry]) => `${JSON.stringify(key)}:${canonical(entry)}`).join(',')}}`;
 const hash = (value: unknown) => createHash('sha256').update(canonical(value)).digest('hex');
-/** Only declared metadata identifies a CLI entry; projections never change its identity. */
+/** Public search references do not participate in executable identity or authorization. */
 export function cliEntryVersion(entry: CliCatalogEntry): string {
-  return hash(entry);
+  return hash(cliExecutionMetadata(entry));
 }
 function freeze<T>(value: T): T {
   if (value && typeof value === 'object') {
@@ -98,9 +99,10 @@ export class ToolInventoryStore {
   }
   recallCli(input: Parameters<CliCatalog['recall']>[0]) {
     const generation = this.current;
-    if (!input?.query?.trim() && !input?.terms?.some(term => term.trim())) return generation.cli.recall(input);
-    const index = generation.explicitIndex ??= new CatalogBm25Index(generation.snapshot.cli.entries);
-    return generation.cli.recall(input, index);
+    const index = input?.query?.trim() || input?.terms?.some(term => term.trim())
+      ? generation.explicitIndex ??= new CatalogBm25Index(generation.snapshot.cli.entries) : undefined;
+    const page = generation.cli.recall(input, index);
+    return { ...page, entries: page.entries.map(cliDiscoverySummary) };
   }
   async initialize(): Promise<void> {
     await this.refresh();

@@ -3,6 +3,7 @@ import { prepareCliStdin, type PreparedCliStdin } from './local-stdin.js';
 import { repeatedCliFailures } from './cli-failure.js';
 import { discoverHostCapabilities } from './host-capabilities.js';
 import { CliCatalogError, requiredHostCliReason, type CliCatalogEntry } from './cli-catalog.js';
+import type { CliDescriptionInput } from './cli-discovery-usage.js';
 import { cliEntryVersion, ToolInventoryStore, type ToolInventorySnapshot } from './tool-inventory.js';
 import type { CliDiscoveryOptions } from './automatic-cli-catalog.js';
 import { observeCliAcquisitions, readerForAction, readerTargets, type CliAcquisitionReader } from './acquisition-readers.js';
@@ -143,6 +144,23 @@ export class LocalRuntime {
   skillCatalog(id: string) { return this.inventory.skillCatalog(id); }
   planDiscovery(objective: string, catalog: () => Promise<ResidentCatalog>, signal: AbortSignal) {
     return this.inventory.planDiscovery(objective, catalog, signal);
+  }
+  describeCli({ command, execution }: CliDescriptionInput): LocalToolResult {
+    const unavailable = { ok: false, code: 'CLIDEX_USAGE_UNAVAILABLE', data: {} };
+    const snapshot = this.toolInventory();
+    if (snapshot.refresh.status !== 'current' || execution === 'sandbox' && !snapshot.environment.sandbox.available) return unavailable;
+    const entry = snapshot.cli.entries.find(item => item.command === command);
+    const variant = entry?.discovery?.find(item => item.execution === execution);
+    if (!entry || !variant || execution === 'sandbox' && requiredHostCliReason(command, [entry])) return unavailable;
+    const usage = (variant.usage ?? entry).clidex;
+    if (!usage) return unavailable;
+    const data = { command, execution, source: 'clidex', generated: usage.generated, sourceSha256: usage.sourceSha256,
+      description: usage.description, exampleSource: 'tldr-pages', examples: (usage.examples ?? []).slice(0, 3) };
+    while (Buffer.byteLength(JSON.stringify(data)) > 2_048) {
+      if (!data.examples.length) return unavailable;
+      data.examples.pop();
+    }
+    return { ok: true, code: 'CLIDEX_USAGE', data };
   }
   /** Synchronous metadata only; no filesystem, executable probes, credential reads or process launches. */
   recommendTools(objective: string) {

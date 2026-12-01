@@ -3,7 +3,7 @@ import { cliEntryVersion, type ToolInventorySnapshot } from './tool-inventory.js
 import type { ToolInventoryView } from './cli-readiness.js';
 
 interface ToolPermissions { local: boolean; search: boolean; fetch: boolean; findSkills: boolean }
-export const localGatewayActions = ['cliHelp', 'discoverHost', 'listSkills', 'loadSkill', 'readSkillResource', 'readEvidence', 'readArtifact', 'runCli'] as const;
+export const localGatewayActions = ['cliHelp', 'describeCli', 'discoverHost', 'listSkills', 'loadSkill', 'readSkillResource', 'readEvidence', 'readArtifact', 'runCli'] as const;
 const webNames = ['web_search', 'web_fetch', 'findSkills'];
 export function builtinGatewayAction(name: string): string | undefined {
   const action = name.startsWith('system.') ? name.slice(7) : '';

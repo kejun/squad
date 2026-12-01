@@ -12,6 +12,7 @@ import type { ToolInventorySnapshot } from './tool-inventory.js';
 import type { PlanningDiscovery } from './planning-tool-discovery.js';
 import type { ToolInventoryView } from './cli-readiness.js';
 import { projectModelToolInventory } from './tool-inventory-projection.js';
+import type { CliDescription } from './cli-discovery-usage.js';
 import { hostEvidenceReference, observeResourceAcquisition, requiredResources, resourceIdentity, sameResourceIdentity, savedAcquisitions, yuqueLoginRedirect, type HostAcquisition } from './resource-acquisition.js';
 import { deliveryCheckMaterials } from './delivery-check-delta.js';
 import { acceptanceCriteria, checkCitationSources, judgmentsDiagnostic, validCriterionJudgments, type CheckDiagnostic, type CheckMaterials, type CriterionJudgment } from './delivery-acceptance.js';
@@ -50,7 +51,7 @@ export interface LocalWorkTools {
   readonly toolExperiences?: ToolExperience[] | undefined;
   readonly toolGuidance?: { failures: ReturnType<typeof cliFailureGuidance> } | undefined;
   readonly checkpoint: LocalCheckpoint | undefined;
-  invoke(action: LocalAction | SkillInvocation | SkillDescription, messages: LocalMessage[], signal: AbortSignal, requested?: (operationId: string) => void): Promise<LocalToolResult>;
+  invoke(action: LocalAction | SkillInvocation | SkillDescription | CliDescription, messages: LocalMessage[], signal: AbortSignal, requested?: (operationId: string) => void): Promise<LocalToolResult>;
   resume(operationId: string, signal: AbortSignal): Promise<LocalToolResult>;
 }
 export interface WorkScope {
@@ -627,13 +628,17 @@ export class WorkRunner {
         get sharedToolKnowledge() { return toolKnowledge(); },
         get toolExperiences() { return toolExperiences(); },
         get toolGuidance() { return toolGuidance(); },
-        invoke: async (input: LocalAction | SkillInvocation | SkillDescription, messages: LocalMessage[], signal: AbortSignal, requested?: (operationId: string) => void) => {
+        invoke: async (input: LocalAction | SkillInvocation | SkillDescription | CliDescription, messages: LocalMessage[], signal: AbortSignal, requested?: (operationId: string) => void) => {
           const combined = AbortSignal.any([controller.signal, signal]);
           combined.throwIfAborted();
           const current = this.engine.view(roomId, taskId)!.context, member = currentWork(current);
           if (!localEnabled(this.engine.config, work.target)) throw new WorkFailure('LOCAL_TOOLS_DISABLED');
           const denied = localParentProblem(current, member, this.clock(), work.attempt);
           if (denied) throw new WorkFailure(denied);
+          if (input.type === 'describeCli') {
+            if (!canObserveSkillCatalog(current, member, this.clock(), this.engine.config)) throw new WorkFailure('LOCAL_TOOLS_NOT_ALLOWED');
+            return runtime.clean(runtime.describeCli(input));
+          }
           let binding: GatewayBinding | undefined;
           if (input.type === 'invokeSkill' || input.type === 'describeTool') {
             if (!canObserveSkillCatalog(current, member, this.clock(), this.engine.config)) throw new WorkFailure('LOCAL_TOOLS_NOT_ALLOWED');
