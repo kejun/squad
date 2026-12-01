@@ -265,7 +265,7 @@ export type TaskEvent = Envelope & (
   | { type: 'BLOCKED'; reason: string }
   | { type: 'COORDINATE'; decision: Decision }
   | { type: 'USER_INPUT'; text: string; goal?: Goal; decision?: boolean; history?: ConversationHistory; reviewTargets?: string[]; reviewParallel?: true }
-  | { type: 'HUMAN_DECISION'; text: string; history?: ConversationHistory; reviewTargets?: string[]; reviewParallel?: true }
+  | { type: 'HUMAN_DECISION'; text: string; history?: ConversationHistory; reviewTargets?: string[]; reviewParallel?: true; clarificationGateId?: string }
   | { type: 'BOUNDARY' }
   | { type: 'HANDOFF'; owner: string }
   | { type: 'WAIT_USER'; question: string }

@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { After, Given, When, Then } from '@cucumber/cucumber';
 import { createTeamConfig } from '../../team.config.js';
-import { MemoryStore, SqliteStore, resolveModel, type InputIntentSpec, type InputReference, type Intent } from '../../src/index.js';
+import { MemoryStore, SqliteStore, resolveModel, type InputAnalysis, type InputIntentSpec, type InputReference, type Intent } from '../../src/index.js';
 import { WebService } from '../../src/web/service.js';
 import { phaseLabel } from '../../web/src/ui.js';
 import { buildDetailDocument } from '../../web/src/detail-document.js';
@@ -147,12 +147,19 @@ Then('应等待用户且不得启动规划或其他成员', function(this: SpecW
 });
 When('用户补充明确的引用并完成解析', async function(this: SpecWorld) {
   const f = state(this).f; assert(f.submit('采用成本方案，仍然只用公开资料', { id: 'clarify', intent: 'decision', replyToTaskId: f.task }).ok);
+  f.replies = [{ type: 'interpretation', spec: parsedIntent('supplement', { objective: '修改成本方案，保留公开来源' }) }];
   assert.equal(f.view().phase, 'interpreting'); await f.run();
 });
 Then('应携带原始约束和澄清结果继续原任务', function(this: SpecWorld) {
   const f = state(this).f; assert.equal(f.view().phase, 'running'); assert.equal(f.context().inputAnalyses?.length, 2);
-  assert(f.context().goal.constraints.some(c => c.includes('公开资料')));
-  assert.equal(f.engine.pending(f.room, f.task)[0]?.kind, 'owner'); assert.equal(f.requests.filter(r => r.kind === 'interpretation').length, 2);
+  const [owner] = f.engine.pending(f.room, f.task);
+  assert(owner?.kind === 'owner');
+  assert.equal((owner.payload.goal as { text: string }).text, '修改上面那个方案，保留公开来源');
+  assert.partialDeepStrictEqual((owner.payload.inputIntents as InputAnalysis[]).at(-1), {
+    rawText: '采用成本方案，仍然只用公开资料', status: 'resolved',
+    spec: { objective: '修改成本方案，保留公开来源', constraints: ['仅使用公开资料并保留出处'] },
+  });
+  assert.equal(f.requests.filter(r => r.kind === 'interpretation').length, 2);
 });
 
 Given('意图服务依次返回{string}和合法意图', function(this: SpecWorld, failure: string) {
@@ -427,4 +434,127 @@ Then('全部角色仍应收到原始目标硬约束并据此检查交付', funct
   assert.equal(f.context().messages.filter(message => message.kind === 'final').at(-1)?.text, f.context().candidate!.text);
   assert(f.context().messages.at(-1)?.text.includes('报告内容与原始硬约束不符'));
   assert.deepEqual(f.engine.pending(f.room, f.task), []);
+});
+
+const libraryConditions = ['三层建筑', '每天开放 10 小时', '日均 800 人', '预算上限 50 万'];
+const libraryPlan = {
+  kind: 'mapReduce' as const,
+  sharedInputs: libraryConditions,
+  partitions: [
+    { id: 'movement', objective: '按人流口径核查各楼层读者动线', expectedOutput: '入口、楼梯和服务台的容量及依据' },
+    { id: 'staffing', objective: '按开放时段测算轮班和人力成本', expectedOutput: '所需工时、费用区间及依据' },
+    { id: 'migration', objective: '核查旧馆借阅目录迁移与验收', expectedOutput: '迁移范围、验收步骤及依据' },
+  ],
+  synthesis: '由负责人统一复核预算、处理冲突并给出一项整体上线建议。',
+};
+const calculationActions = [
+  { action: '筛出', target: '给定数值中不低于 15 的数' },
+  { action: '计算平均值', target: '筛选后剩余数值' },
+  { action: '按条件判断是否合格', target: '根据平均值与 20 的比较结果' },
+];
+const conditionalOutput = '展示计算链，并标明合格方向未确认，仅给出条件性判断。';
+
+Given('用户要求按已知人流和总预算评估图书馆新馆开放并给出一个整体建议', function(this: SpecWorld) {
+  const f = setup(this);
+  assert(f.submit('为虚构市立图书馆的新馆开放写可行性评估。大楼三层、每天开放 10 小时、日均 800 人，预算上限 50 万。评估读者动线、轮班与人力成本、旧馆借阅目录迁移与验收，最后给出一项整体上线建议。').ok);
+  f.replies.push({ type: 'interpretation', spec: parsedIntent('request', {
+    objective: '评估新馆开放并给出一项整体上线建议', constraints: libraryConditions,
+    expectedOutputs: ['开馆可行性报告与一项整体建议'], acceptanceCriteria: ['按共享条件核对三项评估并统一复核预算'],
+    collaboration: { mode: 'parallel', reason: '各方向可先核验数据和依据，再统一取舍。' }, decomposition: libraryPlan,
+  }) });
+});
+Given('用户要求筛选数值后计算平均值并据此判断是否合格且未给出合格规则', function(this: SpecWorld) {
+  const f = setup(this);
+  assert(f.submit('用 23、16、19、10 四个数，先剔除低于 15 的值，再用剩余值求平均，最后用平均数判断 20 是否合格。只展示这条计算链。').ok);
+  f.replies.push({ type: 'interpretation', spec: parsedIntent('request', {
+    objective: '计算筛选后的平均值，并据此判断 20 是否合格', constraints: ['只展示用户要求的计算链'],
+    expectedOutputs: [conditionalOutput], acceptanceCriteria: ['按顺序保留筛选和平均值结果', '明确尚缺合格方向，结论随合格规则而定'],
+    intentDetails: { participants: [], actions: calculationActions, confirmedConditions: ['剔除低于 15 的数值'] },
+    collaboration: { mode: 'singleOwner', reason: '后一步需要前一步的筛选或计算结果。' }, decomposition: null,
+  }) });
+});
+When('系统仅执行该任务的输入理解', async function(this: SpecWorld) {
+  const f = state(this).f;
+  assert.deepEqual(f.engine.pending(f.room, f.task).map(work => work.kind), ['interpretation']);
+  assert(await f.run());
+  assert.deepEqual(f.requests.map(request => request.kind), ['interpretation']);
+});
+function interpretationPrompt(world: SpecWorld): string {
+  const system = state(world).f.requests[0]?.messages.find(message => message.role === 'system');
+  assert(system, '模型请求应携带输入理解指引');
+  return system.content;
+}
+Then('模型应收到区分前置取证依赖与最终归并的指引', function(this: SpecWorld) {
+  const prompt = interpretationPrompt(this);
+  assert(/each start now from common facts.*?independently checkable evidence/i.test(prompt), '取证能独立开始的判据未传给模型');
+  assert(/keep dependent tasks with the owner/i.test(prompt), '最终取舍的归并职责未传给模型');
+  assert(/earlier concrete output.*?before it can start/i.test(prompt), '作为真正前置依赖的产物未在指引中明确');
+});
+Then('解析应保存共同条件和可以独立核验的分片范围并把整体建议留给负责人', function(this: SpecWorld) {
+  const f = state(this).f, parsed = f.context().inputAnalyses?.at(-1)?.spec;
+  assert.equal(parsed?.collaboration?.mode, 'parallel');
+  assert.deepEqual(parsed?.decomposition, libraryPlan);
+  assert.equal(f.context().discussion?.mapReduce?.synthesis, libraryPlan.synthesis);
+  const pending = f.engine.pending(f.room, f.task);
+  assert.deepEqual(pending.map(work => work.kind), ['assistance', 'assistance', 'assistance']);
+  assert.deepEqual(pending.map(work => work.payload.partition), libraryPlan.partitions);
+});
+Then('模型应收到保留实际动作依赖和未确认判据的指引', function(this: SpecWorld) {
+  const prompt = interpretationPrompt(this);
+  assert(/ordered operation as a separate action in the requested order/i.test(prompt), '保留实际动作顺序的要求未传给模型');
+  assert(/step consumes an earlier result, name that input in its target/i.test(prompt), '引用前一步结果的要求未传给模型');
+  assert(/missing decision rule.*?record the gap.*?conditional conclusion/i.test(prompt), '以条件性输出保留未知判据的要求未传给模型');
+  assert(/do not invent a criterion.*?assume a comparison direction.*?decide the outcome/i.test(prompt), '不得编造判据或直接下结论的要求未传给模型');
+});
+Then('解析应记录有序步骤并保留条件性输出且不得擅自补充合格规则或拆分相互依赖的动作', function(this: SpecWorld) {
+  const f = state(this).f, parsed = f.context().inputAnalyses?.at(-1)?.spec;
+  assert.equal(parsed?.collaboration?.mode, 'singleOwner');
+  assert.deepEqual(parsed?.intentDetails?.actions, calculationActions);
+  assert.deepEqual(parsed?.intentDetails?.confirmedConditions, ['剔除低于 15 的数值']);
+  assert.deepEqual(parsed?.acceptanceCriteria, ['按顺序保留筛选和平均值结果', '明确尚缺合格方向，结论随合格规则而定']);
+  assert.deepEqual(parsed?.expectedOutputs, [conditionalOutput]);
+  assert.equal(parsed?.decomposition, null);
+  const pending = f.engine.pending(f.room, f.task);
+  assert.deepEqual(pending.map(work => work.kind), ['owner']);
+  assert.deepEqual(pending[0]?.payload.inputIntents, f.context().inputAnalyses);
+});
+
+const soleAssignment = '只由方案师独自完成，不转交其他成员。';
+const participantCases = new Map([
+  ['普通称谓直接指派', {
+    prompt: `我需要一页风险摘要。${soleAssignment}文档中引用了「请核查员评估调度」，这只是原文。`,
+    spec: parsedIntent('request', {
+      objective: '撰写一页风险摘要', constraints: [soleAssignment], expectedOutputs: ['一页风险摘要'], acceptanceCriteria: [],
+      intentDetails: { participants: ['方案师'], actions: [{ action: '撰写', target: '一页风险摘要' }], confirmedConditions: [soleAssignment] },
+      collaboration: { mode: 'singleOwner', reason: '用户明确限制由方案师独自完成。' },
+    }),
+  }],
+  ['仅有发话者和引文', {
+    prompt: '我需要改写一段引语。请保留原意，把「请核查员一起来审一遍」改成正式语气。',
+    spec: parsedIntent('request', {
+      objective: '以正式语气改写引语', constraints: ['保留引语原意'], expectedOutputs: ['改写后的引语'], acceptanceCriteria: [],
+      intentDetails: { participants: [], actions: [{ action: '改写', target: '引语' }], confirmedConditions: [] },
+      collaboration: { mode: 'singleOwner', reason: '一段引语改写可由负责人直接处理。' },
+    }),
+  }],
+]);
+Given('用户提交「{word}」的请求', function(this: SpecWorld, source: string) {
+  const example = participantCases.get(source);
+  assert(example, `未知的参与者来源 ${source}`);
+  const f = setup(this);
+  assert(f.submit(example.prompt).ok);
+  f.replies.push({ type: 'interpretation', spec: example.spec });
+});
+Then('解析应保存参与者「{word}」并保留明确的指派限制', function(this: SpecWorld, participant: string) {
+  const parsed = state(this).f.context().inputAnalyses?.at(-1)?.spec;
+  assert.deepEqual(parsed?.intentDetails?.participants, participant === '无' ? [] : [participant]);
+  assert.deepEqual(parsed?.constraints, participant === '无' ? ['保留引语原意'] : [soleAssignment]);
+});
+Then('模型应收到保留角色称谓以及排除发话者和引文推测的指引', function(this: SpecWorld) {
+  const prompt = interpretationPrompt(this);
+  assert(/in participants, copy every explicitly assigned.*?role title/i.test(prompt), '直接指派中的角色称谓未明确纳入结构化参与者');
+  assert(/untagged role title counts even if it is the default owner/i.test(prompt), '未指示保留没有点名符号的默认负责人称谓');
+  assert(/named no-delegation restriction/i.test(prompt), '未要求保留指派中的禁止转交限制');
+  assert(/implied author.*?quoted actors.*?not (?:direct|explicit) assignments/i.test(prompt), '发话者和引文中的人物未明确排除');
+  assert(/no participant.*?participants as \[\]/i.test(prompt), '没有直接指派时未要求参与者为空');
 });

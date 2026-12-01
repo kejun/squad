@@ -1,4 +1,5 @@
 import type { DeliveryGap } from '../delivery-acceptance.js';
+import type { HumanGate } from '../task/resilience.js';
 import type {
   Artifact,
   ArtifactSourceMetadata,
@@ -40,6 +41,7 @@ export interface WebBlocker {
   /** Original execution owner when its resource blocks the selected room. */
   source?: { roomId: string; roomTitle: string };
   scope?: 'task' | 'cleanup';
+  kind?: HumanGate['kind'];
   operation?: { workId: string; operationId: string; approvalId?: string };
   id: string; version: number; taskId: string; epoch: number; goalVersion: number;
   title: string; question: string; requiredHuman: boolean; status: 'open' | 'resolved' | 'skipped'; actions: WebBlockerAction[];

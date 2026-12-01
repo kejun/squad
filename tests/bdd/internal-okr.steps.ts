@@ -43,7 +43,8 @@ Then('应在一次解析后把目标和关键结果交给原主笔', async funct
   assert.equal(f.requests.length, 1);
   const prompt = f.requests[0]!.messages[0]!.content;
   assert.match(prompt, /generate 1–3 task-specific, observable okr\.keyResults/);
-  assert.match(prompt, /For one small deliverable .*omit decomposition/);
+  assert(/choose singleOwner for a short/i.test(prompt), '简单任务应交给负责人');
+  assert(/omit decomposition in clarify and singleOwner/i.test(prompt), '负责人直做不应提供分片');
   assert.equal(f.context().usage.ordinary, 1);
   assert.deepEqual(f.context().inputAnalyses?.[0]?.spec, websiteIntent);
   const [pending, ...others] = f.engine.pending(f.room, f.task);

@@ -34,6 +34,7 @@ export interface CommandResult extends Reply { taskId?: string; duplicate?: bool
 export interface Submission {
   id: string; text: string; mentions?: string[]; goal?: Goal;
   intent?: 'new' | 'supplement' | 'decision' | 'continue' | 'retry'; replyToTaskId?: string;
+  clarificationGateId?: string;
   retryAssistanceId?: string;
   extraOrdinary?: number;
   newWindowMs?: number;
@@ -233,6 +234,8 @@ export class TeamEngine {
         return { ok: false, code: 'TASK_NOT_FOUND', detail: '指定的任务不存在，请重新选择任务。' };
       if (input.intent === 'new' && input.replyToTaskId !== undefined)
         return { ok: false, code: 'CONFLICTING_TASK_REQUEST', detail: '新委托不能同时回复原任务。' };
+      if (input.clarificationGateId !== undefined && (input.intent !== 'decision' || !input.replyToTaskId))
+        return { ok: false, code: 'INVALID_HUMAN_DECISION', detail: '澄清答复需要指定原任务。' };
       if (input.sourceArtifact && (input.intent !== undefined && input.intent !== 'new'
         || input.replyToTaskId !== undefined || input.retryAssistanceId !== undefined || input.extraOrdinary !== undefined
         || inputControl(input.text) || requestedRetryTarget(input.text, this.config.bots))) {
@@ -245,6 +248,14 @@ export class TeamEngine {
       const at = this.clock();
       const referencedId = input.replyToTaskId ?? tx.room.activeTaskId ?? Object.keys(tx.room.tasks).at(-1);
       const referenced = referencedId && tx.room.tasks[referencedId] ? decode(tx.room.tasks[referencedId]).context : undefined;
+      const retryBots = [...this.config.bots, ...(referenced?.config.bots ?? []),
+        ...(referenced?.assists ?? []).map(h => ({ id: h.target, name: h.target, instructions: '', tools: [] }))];
+      const retryTarget = control || ['new', 'continue'].includes(input.intent ?? '') ? undefined : requestedRetryTarget(input.text, retryBots);
+      const retryRequested = input.intent === 'retry' || retryTarget !== undefined;
+      if (input.clarificationGateId !== undefined && (control || retryRequested)
+        && (!referenced || permissionProblem(referenced, { type: 'HUMAN_DECISION', id: input.id, at, text: input.text, clarificationGateId: input.clarificationGateId }))) {
+        return { ok: false, code: 'STALE_HUMAN_GATE', detail: '这个澄清已失效，请查看最新任务状态。' };
+      }
       if (control === 'stop') {
         if (!referencedId || !referenced) return { ok: false, code: 'TASK_NOT_FOUND', detail: '没有可停止的任务' };
         const next = this.step(decode(tx.room.tasks[referencedId]), { type: 'STOP', id: input.id, text: input.text, at });
@@ -265,12 +276,8 @@ export class TeamEngine {
           : next.context.reply.code === 'CHECK_RETRY_NOT_AVAILABLE' ? '当前没有可重试的已发布检查。' : next.context.reply.detail;
         return { ...next.context.reply, detail, taskId: referencedId };
       }
-      const retryBots = [...this.config.bots, ...(referenced?.config.bots ?? []),
-        ...(referenced?.assists ?? []).map(h => ({ id: h.target, name: h.target, instructions: '', tools: [] }))];
-      const retryTarget = ['new', 'continue'].includes(input.intent ?? '') ? undefined : requestedRetryTarget(input.text, retryBots);
-      const retryRequested = input.intent === 'retry' || retryTarget !== undefined;
       const retryReject = (code: string): CommandResult => ({ ok: false, code, detail: retryProblemText(code) });
-      const artifactRequest = control || retryRequested || input.intent === 'continue' ? undefined : parseArtifactRequest(input.text);
+      const artifactRequest = control || retryRequested || input.intent === 'continue' || input.clarificationGateId !== undefined ? undefined : parseArtifactRequest(input.text);
       let sourceArtifact: ArtifactSource | undefined;
       if (input.sourceArtifact || artifactRequest) {
         const sources = Object.values(tx.room.tasks).map(task => {
@@ -306,8 +313,11 @@ export class TeamEngine {
         const history = conversationHistory(Object.entries(tx.room.tasks).filter(([id]) => id !== existingId).map(([, task]) => decode(task).context), current.context.sourceArtifact);
         const conversation = { history, ...requestedReview(input.text, input.mentions ?? [], this.config.bots, current.context.owner) };
         if (input.intent === 'decision') {
-          const next = this.step(current, { type: 'HUMAN_DECISION', id: input.id, at, text: input.text, ...conversation }); this.storeTask(tx, next);
-          return { ...next.context.reply, taskId: existingId };
+          const next = this.step(current, { type: 'HUMAN_DECISION', id: input.id, at, text: input.text, ...conversation,
+            ...(input.clarificationGateId === undefined ? {} : { clarificationGateId: input.clarificationGateId }) });
+          this.storeTask(tx, next);
+          const reply = next.context.reply;
+          return { ...reply, ...(reply.code === 'STALE_HUMAN_GATE' ? { detail: '这个澄清已失效，请查看最新任务状态。' } : {}), taskId: existingId };
         }
         if (input.intent === 'continue') {
           if (tx.room.activeTaskId && tx.room.activeTaskId !== existingId) return { ok: false, code: 'ROOM_BUSY', detail: 'Another task is active' };

@@ -294,6 +294,9 @@ export function Workspace({
         }));
       }
       const isRevision = !continueTask && (!!sourceArtifact || !!parseArtifactRequest(content));
+      const taskBlocker = task?.phase === "waitingHuman" ? snapshot?.blockers?.find(blocker =>
+        blocker.taskId === task.id && blocker.scope === 'task' && blocker.requiredHuman && blocker.status === 'open' && !blocker.source) : undefined;
+      const clarificationGateId = taskBlocker?.kind === 'clarification' && taskBlocker.actions.some(action => action.id === 'reply') ? taskBlocker.id : undefined;
       const payload = {
         text: content,
         mentions: (mentionsByRoom[draftKey] ?? []).filter((id) =>
@@ -306,7 +309,8 @@ export function Workspace({
           : newTask
             ? { intent: "new" }
           : !isRevision && task
-            ? { intent: task.phase === "waitingHuman" ? "decision" : "supplement", replyToTaskId: task.id }
+            ? { intent: task.phase === "waitingHuman" ? "decision" : "supplement", replyToTaskId: task.id,
+              ...(clarificationGateId ? { clarificationGateId } : {}) }
             : {}),
       };
       const serialized = JSON.stringify(payload);

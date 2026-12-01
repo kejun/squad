@@ -423,7 +423,7 @@ export class WebService {
           : [{ id: 'reply', label: '回复', requiresText: true }, { id: 'skip', label: '跳过' },
             { id: 'stop', label: '停止任务' }, { id: 'newWindow', label: '授权新窗口', requiresText: true, allowsNewWindowMs: true }];
         blockers.push({ id: gate.id, version: gate.createdAt, taskId, epoch: gate.epoch, goalVersion: gate.goalVersion,
-          scope: gate.scope, ...(gate.code ? { code: gate.code } : {}), ...(gate.workId && gate.operationId ? { operation: { workId: gate.workId, operationId: gate.operationId,
+          scope: gate.scope, kind: gate.kind, ...(gate.code ? { code: gate.code } : {}), ...(gate.workId && gate.operationId ? { operation: { workId: gate.workId, operationId: gate.operationId,
             ...(gate.approvalId ? { approvalId: gate.approvalId } : {}) } } : {}),
           title: gate.scope === 'cleanup' ? '执行效果等待核对' : gate.status === 'skipped' ? '内容已明确跳过'
             : gate.cause === 'modelServiceError' ? '模型服务调用失败' : gate.cause === 'windowExpired' ? '处理窗口已到期' : gate.cause === 'incompatibleExecution' ? '执行配置需要重新核对' : '需要你的回复', question: gate.question, requiredHuman: gate.required, status: gate.status === 'skipped' ? 'skipped' : 'open',

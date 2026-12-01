@@ -61,7 +61,8 @@ Then('模型应收到比较工作量可用并发和分工开销的指引', funct
   assert.equal(request!.context.maxConcurrentPartitions, 4);
   const prompt = request!.messages[0]!.content;
   assert.match(prompt, /compare.+workload.+available concurrency.+repeated context.+synthesis/i);
-  assert.match(prompt, /small deliverable.+brief checks.+omit decomposition/i);
+  assert(/choose singleOwner for a short/i.test(prompt), '简单任务应交给负责人');
+  assert(/omit decomposition in clarify and singleOwner/i.test(prompt), '负责人直做不应提供分片');
   assert.match(prompt, /group.+same short check.+each source separately traceable/i);
 });
 

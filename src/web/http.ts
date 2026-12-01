@@ -174,6 +174,8 @@ export function createWebServer(
             typeof data.replyToTaskId !== "string"
           )
             throw new WebError(400, "任务标识不正确。");
+          if (data.clarificationGateId !== undefined && (typeof data.clarificationGateId !== 'string' || !data.clarificationGateId || data.clarificationGateId.length > 1024))
+            throw new WebError(400, '澄清标识不正确。');
           if (data.retryAssistanceId !== undefined && (typeof data.retryAssistanceId !== "string" || !data.retryAssistanceId || data.retryAssistanceId.length > 512))
             throw new WebError(400, "协助标识不正确。");
           if (data.extraOrdinary !== undefined && (!Number.isSafeInteger(data.extraOrdinary) || Number(data.extraOrdinary) <= 0))
@@ -202,6 +204,7 @@ export function createWebServer(
             ...(typeof data.replyToTaskId === "string"
               ? { replyToTaskId: data.replyToTaskId }
               : {}),
+            ...(typeof data.clarificationGateId === 'string' ? { clarificationGateId: data.clarificationGateId } : {}),
             ...(typeof data.retryAssistanceId === "string" ? { retryAssistanceId: data.retryAssistanceId } : {}),
             ...(typeof data.extraOrdinary === 'number' ? { extraOrdinary: data.extraOrdinary } : {}),
             ...(typeof data.newWindowMs === 'number' ? { newWindowMs: data.newWindowMs } : {}),

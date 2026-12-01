@@ -47,6 +47,7 @@ export class ExecutionMemoryFixture {
   readonly accountVariable = 'SQUAD_FIXTURE_' + randomUUID().replaceAll('-', '').toUpperCase() + '_SCOPE';
   inventoryAvailable = true;
   structuredSources = false;
+  sharedInputs?: string[];
   execution: 'host' | 'sandbox' = 'sandbox';
   approvalCount = 0;
   private readonly webHits = new Map<string, number>();
@@ -138,7 +139,8 @@ export class ExecutionMemoryFixture {
     if (workId.includes(':interpretation:')) return modelResponse({ type: 'interpretation', spec: {
       action: 'request', objective: '逐篇提取并保留出处', constraints: [], expectedOutputs: ['摘要和出处'],
       acceptanceCriteria: ['各篇齐备'], confidence: 1, clarification: null, references: [],
-      decomposition: { kind: 'mapReduce', synthesis: '保持全部文档来源', partitions: this.urls.map((url, index) => ({
+      decomposition: { kind: 'mapReduce', synthesis: '保持全部文档来源',
+        ...(this.sharedInputs ? { sharedInputs: this.sharedInputs } : {}), partitions: this.urls.map((url, index) => ({
         id: 'doc-' + (index + 1), objective: this.structuredSources ? '逐篇提取第 ' + (index + 1) + ' 份' : '提取 ' + url,
         expectedOutput: this.output, ...(this.structuredSources ? { sourceIndices: [index + 1] } : {}),
       })) },
