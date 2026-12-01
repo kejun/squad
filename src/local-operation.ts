@@ -1,7 +1,7 @@
 import { maximumTimeoutMs } from './budget-defaults.js';
 import { artifactForWork } from './task/delivery.js';
 import { hostSessionMatches } from './host-session.js';
-import { evidencePageFeedback, evidenceSource, type EvidenceStream } from './task/evidence.js';
+import { evidencePageFeedback, evidenceSource, selectEvidenceReadPosition, type EvidenceStream } from './task/evidence.js';
 import { verificationActionProblem } from './task/verification.js';
 import { readFinalizationReason } from './task/read-progress.js';
 import { repeatedCliFailures } from './cli-failure.js';
@@ -13,8 +13,9 @@ export { localEnabled } from './types.js';
 export type LocalAction =
   | { type: 'verifyWorkspace'; expectedRevision: string }
   | { type: 'readArtifact'; artifactId: string; cursor?: string }
-  | { type: 'readEvidence'; sourceOperationId: string; stream: EvidenceStream; cursor?: string | null }
+  | { type: 'readEvidence'; sourceOperationId: string; stream: EvidenceStream; cursor?: string | null; position?: 'next' }
   | { type: 'readWorkspaceText'; path: string; start?: number; end?: number }
+  | { type: 'saveEvidenceArtifact'; sourceEvidenceId: string; expectedContentHash: string; name: string }
   | { type: 'discoverHost'; commands?: string[]; query?: string; terms?: string[]; cursor?: string }
   | { type: 'listSkills'; query?: string; cursor?: string }
   | { type: 'loadSkill'; skillId: string }
@@ -24,6 +25,7 @@ export interface LocalMessage { role: 'user' | 'assistant'; content: string }
 export interface LocalToolResult { ok: boolean; code: string; data: Record<string, unknown> }
 export interface CapturedCliArtifact { path: string; content: string; sha256: string }
 export const cliArtifactMaxBytes = 1024 * 1024;
+export const evidenceArtifactSaveReady = 'EVIDENCE_ARTIFACT_SAVE_READY';
 type CliArtifactResult = { artifact?: CapturedCliArtifact };
 export interface LocalCheckpoint { messages: LocalMessage[]; nextOperation: number; pendingOperationId?: string }
 export interface SkillBinding { skillId: string; skillVersion: string }
@@ -81,8 +83,9 @@ export type LocalEvent =
 
 export const localActionFields = {
   discoverHost: ['commands', 'query', 'terms', 'cursor'], verifyWorkspace: ['expectedRevision'], listSkills: ['query', 'cursor'],
-  loadSkill: ['skillId'], readSkillResource: ['skillId', 'path', 'offset'], readEvidence: ['sourceOperationId', 'stream', 'cursor'],
+  loadSkill: ['skillId'], readSkillResource: ['skillId', 'path', 'offset'], readEvidence: ['sourceOperationId', 'stream', 'cursor', 'position'],
   readWorkspaceText: ['path', 'start', 'end'],
+  saveEvidenceArtifact: ['sourceEvidenceId', 'expectedContentHash', 'name'],
   readArtifact: ['artifactId', 'cursor'], runCli: ['executable', 'args', 'cwd', 'timeoutMs', 'skillId', 'execution', 'reason', 'stdin', 'artifactPath'],
 } as const satisfies Record<LocalAction['type'], readonly string[]>;
 
@@ -98,6 +101,7 @@ export const localActionConstraints = {
   argMaxLength: 8192,
   hostReasonMaxLength: 1000,
   pathMaxLength: 4096,
+  evidenceArtifactNameMaxLength: 128,
 } as const;
 
 export function validLocalAction(value: unknown): value is LocalAction {
@@ -131,10 +135,15 @@ export function localActionProblems(value: unknown): string[] {
     case 'readArtifact': invalid = invalidFields({ artifactId: text(a.artifactId, limits.receiptIdMaxLength),
       cursor: a.cursor === undefined || typeof a.cursor === 'string' && limits.artifactCursor.test(a.cursor) }); break;
     case 'readEvidence': invalid = invalidFields({ sourceOperationId: text(a.sourceOperationId, limits.receiptIdMaxLength), stream: a.stream === 'stdout' || a.stream === 'stderr',
-      cursor: a.cursor === undefined || a.cursor === null || typeof a.cursor === 'string' && limits.evidenceCursor.test(a.cursor) }); break;
+      cursor: a.cursor === undefined || a.cursor === null || typeof a.cursor === 'string' && limits.evidenceCursor.test(a.cursor),
+      position: a.position === undefined || a.position === 'next' && a.cursor === undefined }); break;
     case 'readWorkspaceText': invalid = invalidFields({ path: validCliArtifactPath(a.path),
       start: a.start === undefined || Number.isSafeInteger(a.start) && Number(a.start) >= 0,
       end: a.end === undefined || Number.isSafeInteger(a.end) && Number(a.end) >= Number(a.start ?? 0) }); break;
+    case 'saveEvidenceArtifact': invalid = invalidFields({ sourceEvidenceId: text(a.sourceEvidenceId, limits.receiptIdMaxLength),
+      expectedContentHash: typeof a.expectedContentHash === 'string' && /^[a-f0-9]{64}$/.test(a.expectedContentHash),
+      name: typeof a.name === 'string' && text(a.name, limits.evidenceArtifactNameMaxLength) && a.name === a.name.trim()
+        && a.name !== '.' && a.name !== '..' && !/[\\/:\x00-\x1f\x7f]/.test(a.name) }); break;
     case 'readSkillResource': invalid = invalidFields({ skillId: text(a.skillId), path: text(a.path),
       offset: a.offset === undefined || Number.isSafeInteger(a.offset) && Number(a.offset) >= 0 }); break;
     case 'runCli': invalid = invalidFields({ executable: text(a.executable),
@@ -312,6 +321,8 @@ export function localEventProblem(c: TaskContext, e: TaskEvent, budget: (work: I
         || c.legacyCatalogPins?.some(pin => pin.skillId === event.gatewayBinding!.skillId && pin.skillVersion !== event.gatewayBinding!.skillVersion))) return 'SKILL_BINDING_MISMATCH';
       if (op) return op.requestHash === event.requestHash ? 'LOCAL_ALREADY_REQUESTED' : 'LOCAL_REQUEST_CONFLICT';
       if (event.action.type === 'runCli' && event.action.artifactPath && (work.kind !== 'owner' || work.target !== c.owner)) return 'CLI_ARTIFACT_NOT_ALLOWED';
+      if (event.action.type === 'saveEvidenceArtifact' && (work.kind !== 'owner' || work.target !== c.owner || event.workspaceId !== undefined))
+        return 'EVIDENCE_ARTIFACT_NOT_ALLOWED';
       if (work.payload.resultAggregation === 'group' && event.action.type !== 'readArtifact') return 'AGGREGATION_READ_ONLY';
       if (localUnsettled(work)) return 'LOCAL_OPERATION_PENDING';
       if (event.action.type === 'runCli' && repeatedCliFailures(work, event.action) >= 2) return 'CLI_REPEAT_FAILURE_LIMIT';
@@ -387,6 +398,7 @@ export function localEventProblem(c: TaskContext, e: TaskEvent, budget: (work: I
     }
     case 'LOCAL_STARTED': {
       if (!op || op.sessionId !== event.sessionId || !['claimed', 'cancelling'].includes(op.status)) return 'LOCAL_SESSION_MISMATCH';
+      if (op.action.type === 'saveEvidenceArtifact') return 'EVIDENCE_ARTIFACT_NO_PROCESS';
       if (op.resourceLeases?.some(lease => lease.phase === 'prepare') && op.preparedAt === undefined) return 'LOCAL_PREPARATION_REQUIRED';
       const host = op.action.type === 'runCli' && op.action.execution === 'host';
       if (event.hostRead !== undefined && !validHostReadAuthorization(c, work, op, event)) return 'INVALID_HOST_READ_AUTHORIZATION';
@@ -402,9 +414,12 @@ export function localEventProblem(c: TaskContext, e: TaskEvent, budget: (work: I
     case 'LOCAL_RESULT':
       if (!op || op.sessionId !== event.sessionId || !['claimed', 'running', 'cancelling', 'uncertain'].includes(op.status)) return 'LOCAL_SESSION_MISMATCH';
       if (!event.result || typeof event.result.ok !== 'boolean' || typeof event.result.code !== 'string' || !event.result.data || JSON.stringify(event.result).length > 96_000 && !(event.result.ok && event.result.code === op.action.type && ['discoverHost', 'listSkills'].includes(op.action.type))) return 'INVALID_LOCAL_RESULT';
+      if (op.action.type === 'saveEvidenceArtifact' && (event.artifact || !event.settled || !event.effectsKnown || Object.keys(event.result.data).length
+        || event.result.ok && event.result.code !== evidenceArtifactSaveReady)) return 'INVALID_EVIDENCE_ARTIFACT_RESULT';
       return cliArtifactResultProblem(op, event);
     case 'LOCAL_RECONCILE':
       if (!op || op.status !== 'uncertain' || op.sessionId !== event.sessionId || !event.detail.trim()) return 'LOCAL_NOT_UNCERTAIN';
+      if (op.action.type === 'saveEvidenceArtifact' && event.resolution === 'receipt') return 'INVALID_EVIDENCE_ARTIFACT_RESULT';
       if (event.resolution === 'receipt' && (!event.result || typeof event.result.ok !== 'boolean' || JSON.stringify(event.result).length > 96_000 && !(event.result.ok && event.result.code === op.action.type && ['discoverHost', 'listSkills'].includes(op.action.type)))) return 'INVALID_LOCAL_RESULT';
       return ['receipt', 'notStarted'].includes(event.resolution) ? cliArtifactResultProblem(op, event) : 'INVALID_LOCAL_RESOLUTION';
   }
@@ -441,7 +456,9 @@ export function applyLocalEvent(c: TaskContext, e: TaskEvent & LocalEvent): void
   switch (e.type) {
     case 'LOCAL_REQUEST':
       work.localSkills = [...(work.localSkills ?? []).filter(s => !c.localSkillVersions?.some(p => p.skillId === s.skillId)), ...(c.localSkillVersions ?? [])];
-      op = { id: e.operationId, namespace: e.namespace, requestHash: e.requestHash, action: e.action, status: 'queued', parentAttempt: work.attempt, attempt: 0, createdAt: e.at,
+      op = { id: e.operationId, namespace: e.namespace, requestHash: e.requestHash,
+        action: e.action.type === 'readEvidence' ? selectEvidenceReadPosition(c, work, e.action) : e.action,
+        status: 'queued', parentAttempt: work.attempt, attempt: 0, createdAt: e.at,
         ...(e.gatewayBinding ? { skillBindings: [{ skillId: e.gatewayBinding.skillId, skillVersion: e.gatewayBinding.skillVersion }] } : {}),
         ...(e.workspaceId ? { workspaceId: e.workspaceId } : {}), ...(e.conflictKey ? { conflictKey: e.conflictKey } : {}),
         ...(e.resourceLeases ? { resourceLeases: structuredClone(e.resourceLeases) } : {}) };

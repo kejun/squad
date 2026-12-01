@@ -12,9 +12,9 @@ const faults=[
  [
   'drop-web-result',
   'SessionEvidence',
-  `messages.push({ role: 'assistant', content: content },
-            { role: 'user', content: JSON.stringify({ type: \`\${toolType}_result\`, untrusted: true, text,
-              ...(hostEvidence ? { hostEvidence } : {}) }) });`,
+  `messages.push({ role: 'assistant', content: content }, { role: 'user', content: JSON.stringify({
+            type: \`\${toolType}_result\`, untrusted: true, ...result, ...(hostEvidence ? { hostEvidence } : {}),
+          }) });`,
   "messages.push({ role: 'assistant', content });",
  ],
  [

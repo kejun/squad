@@ -2,14 +2,14 @@ import type { z } from 'zod';
 import { maximumTimeoutMs } from './budget-defaults.js';
 import { checkSourceConstraints } from './check-model-input.js';
 import { localActionConstraints } from './local-operation.js';
-import type { localGatewayActions } from './model-tool-inventory.js';
+import type { localGatewayActions, ownerLocalGatewayActions } from './model-tool-inventory.js';
 import { webToolConstraints } from './web-tools.js';
 
 export type JsonSchemaObject = z.core.JSONSchema.JSONSchema;
 
 export const describeToolName = 'system.describeTool';
 export const toolNameMaxLength = 128;
-export const evidenceCursorInstructions = 'Omit cursor for the first read or copy an exact saved nextCursor. When nextCursor is null, stop reading that stream. Send cursor:null only to query saved progress without reading another page.';
+export const evidenceCursorInstructions = 'Prefer position: next and omit cursor. The host picks the first unread page for the selected source and stream. For a legacy cursor, copy an exact saved nextCursor from the latest page or the current nextUnreadCursor. Send cursor: null only to query progress.';
 export const cliStdinInstructions = 'Omit stdin or provide an object with only path, the relative path of an existing file in the task workspace. Absolute paths, backslashes and parent components are invalid.';
 const savedCursorInstructions = 'Omit cursor on the first read. Copy a non-null nextCursor exactly, and stop when it is null.';
 
@@ -36,7 +36,7 @@ const stdinPathPattern = /^(?!\/)(?!\.\.(?:\/|$))(?![\s\S]*\/\.\.(?:\/|$))(?=[\s
 const artifactSegment = /(?!\.{1,2}(?:\/|$))(?=[^/]*[^\s/])[^/\\:\u0000-\u001f\u007f]+/.source;
 const limits = localActionConstraints;
 
-type ModelTool = typeof localGatewayActions[number]
+type ModelTool = typeof localGatewayActions[number] | typeof ownerLocalGatewayActions[number]
   | 'web_search' | 'web_fetch' | 'findSkills' | 'readCheckSource' | 'describeTool' | 'invokeSkill';
 const inputsByAction = {
   discoverHost: object({
@@ -52,16 +52,23 @@ const inputsByAction = {
     artifactId: localText(limits.receiptIdMaxLength),
     cursor: savedCursor(limits.artifactCursor),
   }, ['artifactId']),
-  readEvidence: object({
+  readEvidence: { ...object({
     sourceOperationId: localText(limits.receiptIdMaxLength),
     stream: { enum: ['stdout', 'stderr'] },
     cursor: { type: ['string', 'null'], pattern: limits.evidenceCursor.source, description: evidenceCursorInstructions },
-  }, ['sourceOperationId', 'stream']),
+    position: { const: 'next', description: 'Read the first unread page. Omit cursor when using position.' },
+  }, ['sourceOperationId', 'stream']), not: { required: ['cursor', 'position'] } },
   readWorkspaceText: object({
     path: { type: 'string', maxLength: limits.pathMaxLength, pattern: '^' + artifactSegment + '(?:/' + artifactSegment + ')*$' },
     start: { ...offset, description: 'Optional inclusive starting Unicode code point, default 0.' },
     end: { ...offset, description: 'Optional exclusive ending Unicode code point, at least start. Defaults to the observed file end.' },
   }, ['path']),
+  saveEvidenceArtifact: object({
+    sourceEvidenceId: localText(limits.receiptIdMaxLength),
+    expectedContentHash: { type: 'string', pattern: '^[a-f0-9]{64}$', description: 'Copy the complete verified acquisition content hash.' },
+    name: { type: 'string', maxLength: limits.evidenceArtifactNameMaxLength,
+      pattern: /^(?!\.{1,2}$)(?!\s)(?![\s\S]*\s$)[^/\\:\u0000-\u001f\u007f]+$/.source, description: 'Display filename only.' },
+  }, ['sourceEvidenceId', 'expectedContentHash', 'name']),
   runCli: {
     ...object({
       executable: localText(),

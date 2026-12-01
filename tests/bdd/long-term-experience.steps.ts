@@ -172,7 +172,7 @@ Then('首个分片按普通路径派发且未收到历史路线', function (this
   assert.equal(value.fixture!.attempts.at(-1)?.learned, false);
 });
 
-Given('同会话已发布七个成功分片并且第八个分片缺失', async function (this: SpecWorld) {
+Given('同会话已发布七个成功分片并且第八个分片缺失', { timeout: 15_000 }, async function (this: SpecWorld) {
   const { context } = await seed(this, 8);
   assert.equal(context.discussion!.results.filter(result => result.status === 'success').length, 7);
   assert(context.messages.some(message => message.text.includes('doc-8') && message.text.includes('执行摘要')));

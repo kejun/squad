@@ -2,7 +2,7 @@ import { resolveSkillInvocation, withLegacyCatalogPins, type ResidentCatalog, ty
 import { createHash, randomUUID } from 'node:crypto';
 import { deliveryObservations, initialModelRequestId, publishObservation, type ExecutionObservation, type MeasurementSink, type ModelObservation } from './measurement.js';
 import { readSavedArtifact, readSavedEvidence } from './evidence-reader.js';
-import { deliveryCheckEvidence, deliveryEvidence, evidenceIndex } from './task/evidence.js';
+import { deliveryCheckEvidence, deliveryEvidence, evidenceIndex, selectEvidenceReadPosition, unreadEvidenceAlternative } from './task/evidence.js';
 import { readFinalizationReason, readStallMs, type ReadFinalization } from './task/read-progress.js';
 import { nextToolCallId } from './task/tool-loop.js';
 import { recoverableWebFailure } from './task/tool-recovery.js';
@@ -17,11 +17,12 @@ import type { PlanningDiscovery } from './planning-tool-discovery.js';
 import type { ToolInventoryView } from './cli-readiness.js';
 import { projectModelToolInventory } from './tool-inventory-projection.js';
 import type { CliDescription } from './cli-discovery-usage.js';
-import { hostEvidenceReference, observeResourceAcquisition, requiredResources, resourceIdentity, sameResourceIdentity, savedAcquisitions, yuqueLoginRedirect, type HostAcquisition } from './resource-acquisition.js';
+import { hostEvidenceReference, observeResourceAcquisition, requiredResources, requiredSourceCoverage, resourceIdentity, sameResourceIdentity, savedAcquisitions,
+  unavailableWebEvidenceIds, verifiedResourceAcquisition, yuqueLoginRedirect, type HostAcquisition } from './resource-acquisition.js';
 import { deliveryCheckMaterials } from './delivery-check-delta.js';
 import { acceptanceCriteria, checkCitationSources, judgmentsDiagnostic, validCriterionJudgments, type CheckDiagnostic, type CheckMaterials, type CriterionJudgment } from './delivery-acceptance.js';
 import { deliveryValidationOperation, deliveryVerificationEvidence, deliveryVerificationProblem, type DeliveryVerificationPlan } from './task/verification.js';
-import { hostRetrySourceAllowed, isSavedRead, localParentProblem, localAwaitingApproval, localEnabled, localPhysicalPending, type GatewayBinding, type LocalAction, type LocalCheckpoint, type LocalMessage, type LocalOperation, type LocalToolResult } from './local-operation.js';
+import { evidenceArtifactSaveReady, hostRetrySourceAllowed, isSavedRead, localParentProblem, localAwaitingApproval, localEnabled, localPhysicalPending, type GatewayBinding, type LocalAction, type LocalCheckpoint, type LocalMessage, type LocalOperation, type LocalToolResult } from './local-operation.js';
 import type { LocalRuntime } from './local-runtime.js';
 import type { CoordinationView } from './coordination-view.js';
 import { LocalToolError, type SkillPage } from './local-skills.js';
@@ -76,6 +77,7 @@ export interface WorkScope {
   readFinalization?(): ReadFinalization | undefined;
   beginReadFinalization?(): ReadFinalization | undefined;
   readProgressDeadline?(): number | undefined;
+  unreadEvidenceAlternative?(excludedSourceId: string): Extract<LocalAction, { type: 'readEvidence' }> | undefined;
   /** Authorize and persist a format repair before another request; absent hosts fail closed. */
   regenerateModelOutput?(issue: ModelOutputIssue): void;
   /** Persist a known settled Web failure before the adapter asks for an alternative decision. */
@@ -86,7 +88,9 @@ export interface WorkScope {
   webSearch: WebTools['search'];
   webFetch: WebTools['fetch'];
   /** Settled receipts for request projection. Absent scopes keep the original tool text. */
-  receiptSources?(): { operations: readonly LocalOperation[]; acquisitions: readonly HostAcquisition[] };
+  receiptSources?(options?: { includeCoverage: boolean }): { operations: readonly LocalOperation[]; acquisitions: readonly HostAcquisition[];
+    unavailableEvidenceIds?: readonly string[];
+    coverage?: ReturnType<typeof requiredSourceCoverage> };
   /** Frozen inputs and eligible receipts produced by this check. */
   readCheckEvidence?(): CheckMaterials['evidence'] | undefined;
 }
@@ -97,7 +101,9 @@ export class WorkFailure extends Error {
 }
 export function evidenceCloseoutOutput(work: Intent, scope: Pick<WorkScope, 'receiptSources' | 'readFinalization'>): WorkOutput {
   const sources = scope.receiptSources?.();
+  const unavailable = new Set(sources?.unavailableEvidenceIds);
   const receipts = (sources?.operations ?? []).filter(op => op.status === 'succeeded' && op.result?.ok
+    && (op.action.type !== 'readEvidence' || !unavailable.has(op.action.sourceOperationId))
     && (op.result.code === 'WORKSPACE_TEXT_END' || typeof op.result.data.stdout === 'string' && !!op.result.data.stdout
       || typeof op.result.data.text === 'string' && !!op.result.data.text));
   const measured: string[] = [], opaque: string[] = [];
@@ -112,8 +118,8 @@ export function evidenceCloseoutOutput(work: Intent, scope: Pick<WorkScope, 'rec
       : data.atSavedBoundary === true ? '，已到保存末尾，原文边界待核验' : '';
     measured.push(`${op.id}（已核对码点 [${coverage.start}, ${coverage.end})${boundary}）`);
   }
-  const acquisitions = (sources?.acquisitions ?? []).filter(item => item.status === 'acquired').map(item => item.id);
-  const refs = [...new Set([...measured.reverse(), ...acquisitions.reverse(), ...(work.evidenceRefs ?? []), ...opaque.reverse()])].slice(0, 3);
+  const acquisitions = (sources?.acquisitions ?? []).filter(verifiedResourceAcquisition).map(item => item.id);
+  const refs = [...new Set([...measured.reverse(), ...acquisitions.reverse(), ...(work.evidenceRefs ?? []).filter(id => !unavailable.has(id)), ...opaque.reverse()])].slice(0, 3);
   const cause = scope.readFinalization?.()?.reason;
   const stopped = cause === 'toolCallRepeated' ? '工具调用反复使用同一操作，已停止。'
     : cause === 'toolCallOscillation' ? '工具调用反复在相同路线间切换，已停止。'
@@ -506,7 +512,12 @@ export class WorkRunner {
           result.hostEvidence = hostEvidenceReference(receipt);
         }
         return result;
-      }, combined, result => ({ value: result.output, options: { kind: 'webFetch', context: requestedResource } }));
+      }, combined, result => {
+        const status = result.hostEvidence?.status;
+        const options = { kind: 'webFetch' as const, context: requestedResource };
+        if (status === 'acquired' || status === 'incomplete') return { value: result.output, options };
+        return { value: { status: status ?? 'unknown' }, options: { ...options, useful: false } };
+      });
     } };
     if (observeCoordination) Object.defineProperty(scope, 'coordinationView', { get: observeCoordination });
     if (work.kind === 'check') scope.readCheckEvidence = () => {
@@ -514,10 +525,22 @@ export class WorkRunner {
       const context = this.engine.view(roomId, taskId)!.context;
       return deliveryCheckEvidence(context, currentWork(context));
     };
-    scope.receiptSources = () => {
+    scope.unreadEvidenceAlternative = excluded => {
+      this.assertAttached();
       const context = this.engine.view(roomId, taskId)!.context;
       const current = currentWork(context);
-      return { operations: current.localOperations ?? [], acquisitions: savedAcquisitions(context, current.id) };
+      if (localEnabled(this.engine.config, current.target)) return unreadEvidenceAlternative(context, current, excluded);
+    };
+    scope.receiptSources = options => {
+      const context = this.engine.view(roomId, taskId)!.context;
+      const current = currentWork(context);
+      const operations = current.localOperations ?? [];
+      const referenced = new Set(current.evidenceRefs);
+      for (const { action } of operations) if (action.type === 'readEvidence') referenced.add(action.sourceOperationId);
+      const unavailableEvidenceIds = unavailableWebEvidenceIds(context, referenced);
+      return { operations, acquisitions: savedAcquisitions(context, current.id),
+        ...(unavailableEvidenceIds.length ? { unavailableEvidenceIds } : {}),
+        ...(options?.includeCoverage && current.kind === 'owner' ? { coverage: requiredSourceCoverage(context) } : {}) };
     };
     const toolKnowledge = () => {
       this.assertAttached();
@@ -637,7 +660,8 @@ export class WorkRunner {
         let op: LocalOperation | undefined;
         while (true) {
           controller.signal.throwIfAborted();
-          const member = currentWork();
+          const savedContext = this.engine.view(roomId, taskId)!.context;
+          const member = currentWork(savedContext);
           op = member.localOperations?.find(o => o.id === operationId);
           if (!op) throw new WorkFailure('LOCAL_OPERATION_MISSING');
           if (op.status === 'queued' && readFinalizationReason(member, this.clock())) {
@@ -649,6 +673,8 @@ export class WorkRunner {
           }
           externalSignal.throwIfAborted();
           if (['succeeded', 'failed', 'cancelled'].includes(op.status) && op.result) {
+            if (op.action.type === 'readEvidence' && op.result.ok && unavailableWebEvidenceIds(savedContext,
+              new Set([op.action.sourceOperationId])).length) return { ok: false, code: 'EVIDENCE_UNAVAILABLE', data: {} };
             if (completeCliReceipt(op)) persistCliAcquisitions(op);
             report({ phase: 'local.receiptRead', ...localCorrelation(op), readKind: 'receiptReplay',
               ...(op.action.type === 'readEvidence' ? evidenceCorrelation(op.result) : {}) });
@@ -698,7 +724,9 @@ export class WorkRunner {
           const context = this.engine.view(roomId, taskId)!.context;
           if (context.stopped || context.epoch !== work.epoch || context.goalVersion !== work.goalVersion || !localEnabled(this.engine.config, work.target)
             || !hostRetrySourceAllowed(context, operation, this.engine.config)) throw new WorkFailure('LOCAL_EXECUTION_REVOKED');
-          if (isSavedRead(operation.action)) {
+          if (operation.action.type === 'saveEvidenceArtifact') {
+            execution = { result: { ok: true, code: evidenceArtifactSaveReady, data: {} }, settled: true, effectsKnown: true };
+          } else if (isSavedRead(operation.action)) {
             const result = operation.action.type === 'readEvidence'
               ? readSavedEvidence(context, currentWork(), operation.action)
               : readSavedArtifact(context, currentWork(), operation.action);
@@ -753,7 +781,9 @@ export class WorkRunner {
         const response = send({ type: 'LOCAL_RESULT', id: `local-result:${op.sessionId}`, at: this.clock(),
           intentId: work.id, operationId: op.id, sessionId: op.sessionId!, ...execution });
         let result = execution.result;
-        if (response.ok && execution.settled && execution.effectsKnown && op.action.type === 'runCli') {
+        if (response.ok && op.action.type === 'saveEvidenceArtifact') {
+          result = currentWork().localOperations!.find(item => item.id === op!.id)!.result!;
+        } else if (response.ok && execution.settled && execution.effectsKnown && op.action.type === 'runCli') {
           const current = currentWork(), finalized = current.localOperations?.find(item => item.id === op!.id);
           if (finalized) {
             persistCliAcquisitions(finalized);
@@ -766,7 +796,7 @@ export class WorkRunner {
             : { phase: 'local.receiptRead', ...local, readKind: 'artifactPage' });
         }
         report({ phase: 'local.result', ...local, committed: response.ok, settled: execution.settled,
-          effectsKnown: execution.effectsKnown, code: response.ok ? 'LOCAL_RESULT_RECORDED' : response.code, ok: execution.result.ok });
+          effectsKnown: execution.effectsKnown, code: response.ok ? 'LOCAL_RESULT_RECORDED' : response.code, ok: result.ok });
         if (response.ok && execution.settled && execution.effectsKnown) notifyResources(op);
         if (!response.ok || !execution.settled || !execution.effectsKnown) throw new WorkFailure(response.ok ? 'LOCAL_OPERATION_UNCERTAIN' : response.code, false, true);
         if (op.hostRetryRequestId) {
@@ -857,7 +887,10 @@ export class WorkRunner {
           };
           // A waiter sharing the same verified capture resumes its saved pages under the original read authority.
           if (!modelSelected || joinedDocumentCall && action.type === 'readEvidence') return execute();
-          return runToolCall(action.type, toolCallArguments(action, binding, skillInputs), action.type !== 'runCli', execute, combined, (value, work) => {
+          const readOnly = action.type !== 'runCli' && action.type !== 'saveEvidenceArtifact';
+          const planned = action.type === 'readEvidence' ? selectEvidenceReadPosition(current, member, action) : action;
+          return runToolCall(action.type, toolCallArguments(planned, binding, skillInputs), readOnly, execute, combined, (value, work) => {
+            if (action.type === 'saveEvidenceArtifact') return { value, options: { kind: 'local', progress: value.ok && value.data.reused === false } };
             if (action.type !== 'runCli') return { value, options: { kind: 'local' } };
             if (!operationId && !value.ok && value.code === 'CLI_REPEAT_FAILURE_LIMIT')
               return { value, options: { kind: 'local' }, managedFailure: true };

@@ -26,6 +26,7 @@ interface UsageRow {
 }
 interface Scenario {
   fixture: ClidexDiscoveryFixture; row?: UsageRow; fingerprint?: string; output?: string;
+  originalPath?: { value: string | undefined };
 }
 
 const fixtures = new WeakMap<SpecWorld, Scenario>();
@@ -74,7 +75,15 @@ function assertNoPrivateText(request: SchemaRequest) {
   }
 }
 
-After(async function (this: SpecWorld) { await fixtures.get(this)?.fixture.close(); });
+After(async function (this: SpecWorld) {
+  const current = fixtures.get(this);
+  if (current?.originalPath) {
+    const { value } = current.originalPath;
+    if (value === undefined) delete process.env.PATH;
+    else process.env.PATH = value;
+  }
+  await current?.fixture.close();
+});
 
 Given('指定环境已安装有本机用途说明且无公共或私有用法的命令', async function (this: SpecWorld) {
   const { fixture } = await setup(this);
@@ -110,6 +119,55 @@ Then('应返回 CLI_REQUIRES_HOST 和必需的宿主环境且不启动命令或�
   assert.equal(fixture.requests.length, 3);
   assert.deepEqual(assertReceipt(fixture.requests[2]!, 'CLI_REQUIRES_HOST', false), { command, requiredExecution: 'host' });
   await fixture.assertNoExecution();
+});
+
+async function setupExactPath(world: SpecWorld, installed: boolean, configuredSandbox = false) {
+  const current = await setup(world), { fixture } = current;
+  if (installed) await fixture.install('host', command, '@fixture/exact-host-path');
+  current.originalPath = { value: process.env.PATH };
+  process.env.PATH = [fixture.bin('host'), current.originalPath.value].filter(Boolean).join(':');
+  await fixture.start(true, { cliCatalog: configuredSandbox ? [{ command, description: nativePurpose, execution: 'sandbox' }] : [] });
+}
+
+Given('已发布目录缺少「{word}」的命令', async function (this: SpecWorld, installation: string) {
+  await setupExactPath(this, installation === '宿主路径已装');
+  assert.deepEqual(scenario(this).fixture.entries(), []);
+});
+
+Given('已发布目录指定一个实际仅在宿主路径找到的命令在沙箱执行', async function (this: SpecWorld) {
+  await setupExactPath(this, true, true);
+  assert.equal(scenario(this).fixture.entries()[0]?.execution, 'sandbox');
+});
+
+When('获准成员先按名称发现该命令再按沙箱查询用法', async function (this: SpecWorld) {
+  const { fixture } = scenario(this);
+  fixture.replies.push({ type: 'invokeSkill', name: 'system.discoverHost', inputs: { commands: [command] } },
+    { type: 'invokeSkill', name: 'system.describeCli', inputs: { command, execution: 'sandbox' } });
+  await fixture.submit(`核对 ${command} 的发现和本机用法，说明适用环境和用法来源。`);
+});
+
+function assertDiscovery(world: SpecWorld, host: 'found' | 'not_found') {
+  const request = scenario(world).fixture.requests.at(-2);
+  assert(request);
+  const data = assertReceipt(request, 'discoverHost', true);
+  assert.partialDeepStrictEqual(data, { cli: { commands: [{ command, sandbox: 'not_found', host }] } });
+}
+
+Then('发现应显示命令只在宿主可解析', function (this: SpecWorld) { assertDiscovery(this, 'found'); });
+Then('发现应显示命令在两个环境均未找到', function (this: SpecWorld) { assertDiscovery(this, 'not_found'); });
+
+Then('查询应给出宿主环境提示且不启动命令或创建审批', async function (this: SpecWorld) {
+  const { fixture } = scenario(this), request = fixture.requests.at(-1);
+  assert(request);
+  assert.deepEqual(assertReceipt(request, 'CLI_REQUIRES_HOST', false), { command, requiredExecution: 'host' });
+  await fixture.assertNoExecution(['discoverHost']);
+});
+
+Then('查询应返回用法不可用且不启动命令或创建审批', async function (this: SpecWorld) {
+  const { fixture } = scenario(this), request = fixture.requests.at(-1);
+  assert(request);
+  assert.deepEqual(assertReceipt(request, 'CLIDEX_USAGE_UNAVAILABLE', false), {});
+  await fixture.assertNoExecution(['discoverHost']);
 });
 
 Given('已装命令有与路径及内容指纹相符的私有用法', async function (this: SpecWorld) {

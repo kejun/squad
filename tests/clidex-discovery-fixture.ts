@@ -5,6 +5,7 @@ import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { LocalRuntime } from '../src/local-runtime.js';
+import type { CliCatalogEntry } from '../src/cli-catalog.js';
 import { OpenAICompatibleAdapter } from '../src/model-adapter.js';
 import { createWebServer } from '../src/web/http.js';
 import { WebService } from '../src/web/service.js';
@@ -17,7 +18,7 @@ import { modelResponse } from './model-regeneration-fixture.js';
 
 export type CliEnvironment = 'host' | 'sandbox';
 type Example = { description: string; command: string };
-interface FixtureOptions { sandboxAvailable?: boolean; privateCliUsageFile?: string; loopback?: boolean }
+interface FixtureOptions { sandboxAvailable?: boolean; privateCliUsageFile?: string; loopback?: boolean; cliCatalog?: CliCatalogEntry[] }
 
 export const indexOrigin = {
   version: 1, generated: '2026-11-30T18:59:27Z', sourceSha256: 'de55edb4d76979dfb917e6dc8d402546552cf0ba033184a440a3ea3bbeb06e45',
@@ -56,7 +57,7 @@ export class ClidexDiscoveryFixture {
     } catch (error) { await fixture.close(); throw error; }
   }
 
-  private bin(execution: CliEnvironment) { return join(this.root, `${execution}-bin`); }
+  bin(execution: CliEnvironment) { return join(this.root, `${execution}-bin`); }
 
   async install(execution: CliEnvironment, command: string, packageName: string, description?: string) {
     const packageRoot = join(this.root, `${execution}-${command}`);
@@ -76,6 +77,7 @@ export class ClidexDiscoveryFixture {
       cliDiscovery: { hostPaths: [this.bin('host')], sandboxPaths: [this.bin('sandbox')], manRoots: [],
         systemPackageRoot: join(this.root, 'no-system-packages'), clidexIndexFile: this.indexPath },
       catalogRefreshIntervalMs: 0,
+      ...(options.cliCatalog ? { cliCatalog: options.cliCatalog } : {}),
       ...(options.privateCliUsageFile ? { privateCliUsageFile: options.privateCliUsageFile } : {}),
       backend: { available: options.sandboxAvailable ?? true,
         execute: async () => { this.executions++; throw new Error('Metadata must never execute a command'); } } });

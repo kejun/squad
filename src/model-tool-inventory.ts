@@ -2,17 +2,20 @@ import { createHash } from 'node:crypto';
 import { cliEntryVersion, type ToolInventorySnapshot } from './tool-inventory.js';
 import type { ToolInventoryView } from './cli-readiness.js';
 
-interface ToolPermissions { local: boolean; search: boolean; fetch: boolean; findSkills: boolean }
+interface ToolPermissions { local: boolean; search: boolean; fetch: boolean; findSkills: boolean; saveEvidenceArtifact?: boolean }
 export const localGatewayActions = ['cliHelp', 'describeCli', 'discoverHost', 'listSkills', 'loadSkill', 'readSkillResource', 'readEvidence', 'readWorkspaceText', 'readArtifact', 'runCli'] as const;
+export const ownerLocalGatewayActions = ['saveEvidenceArtifact'] as const;
 const webNames = ['web_search', 'web_fetch', 'findSkills'];
 export function builtinGatewayAction(name: string): string | undefined {
   const action = name.startsWith('system.') ? name.slice(7) : '';
-  return localGatewayActions.some(available => available === action) || webNames.includes(action) || action === 'readCheckSource' ? action : undefined;
+  return localGatewayActions.some(available => available === action) || ownerLocalGatewayActions.some(available => available === action)
+    || webNames.includes(action) || action === 'readCheckSource' ? action : undefined;
 }
 
 /** Host observations only. Definitions and registration details stay behind the gateway. */
 export function modelToolInventory(snapshot: ToolInventoryView | undefined, permissions: ToolPermissions) {
   const actions = [...(permissions.local ? localGatewayActions : []),
+    ...(permissions.local && permissions.saveEvidenceArtifact ? ownerLocalGatewayActions : []),
     ...(permissions.search ? ['web_search'] : []), ...(permissions.fetch ? ['web_fetch'] : []),
     ...(permissions.findSkills ? ['findSkills'] : [])];
   if (!snapshot && !actions.length) return undefined;
