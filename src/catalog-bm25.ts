@@ -1,5 +1,5 @@
 import { DatabaseSync, type StatementSync } from 'node:sqlite';
-import type { CliCatalogEntry } from './cli-catalog.js';
+import type { CliCatalogEntry, CliUsageMetadata } from './cli-catalog.js';
 
 export type CatalogMatchChannel = 'name' | 'bm25';
 
@@ -30,10 +30,18 @@ export function isGenericCatalogUsage(entry: CliCatalogEntry): boolean {
   return boilerplate(entry.description);
 }
 
+/** Command-specific local documentation takes precedence over a public catalog summary. */
+export function clidexDescription(usage: CliUsageMetadata): string | undefined {
+  const local = usage.documentation;
+  return local?.state === 'unknown' || local?.scope === 'package' ? usage.clidex?.description : undefined;
+}
+
 function searchableText(entry: CliCatalogEntry): string {
-  if (isGenericCatalogUsage(entry)) return '';
-  return [entry.description, ...(entry.scenarios ?? []).filter(scenario => !boilerplate(scenario)),
-    ...(entry.domains ?? []), ...(entry.requirements ?? [])].join(' ');
+  const description = clidexDescription(entry);
+  const supplements = entry.discovery?.flatMap(variant => variant.usage ? [clidexDescription(variant.usage), variant.usage.clidex?.alias] : []) ?? [];
+  const purpose = isGenericCatalogUsage(entry) && !description ? [] : [description ?? entry.description,
+    ...(entry.scenarios ?? []).filter(scenario => !boilerplate(scenario)), ...(entry.domains ?? []), ...(entry.requirements ?? [])];
+  return [...purpose, ...new Set([entry.clidex?.alias, ...supplements])].join(' ');
 }
 
 function segmentTerms(text: string): string[] {

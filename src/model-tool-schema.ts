@@ -77,6 +77,7 @@ const inputsByAction = {
     then: { required: ['reason'], properties: { reason: { maxLength: limits.hostReasonMaxLength } } },
   },
   cliHelp: object({ command: { type: 'string', description: 'Use the exact registered command name.' } }, ['command']),
+  describeCli: object({ command: { type: 'string', pattern: limits.cliName.source }, execution: { enum: ['host', 'sandbox'] } }, ['command', 'execution']),
   web_search: object({
     query: trimmedText(webToolConstraints.queryMaxLength),
     limit: { type: 'integer', minimum: 1, maximum: Number.MAX_SAFE_INTEGER },
@@ -100,6 +101,14 @@ export function isToolDescriptionInput(value: unknown): value is { name: string 
   if (!value || typeof value !== 'object' || Array.isArray(value) || Object.keys(value).length !== 1 || !Object.hasOwn(value, 'name')) return false;
   const { name } = value as { name: unknown };
   return typeof name === 'string' && name.trim().length > 0 && name.length <= toolNameMaxLength;
+}
+
+export function cliDescriptionInputProblems(value: Record<string, unknown>): Record<string, string> {
+  const fields: Record<string, string> = {};
+  if (typeof value.command !== 'string' || !limits.cliName.test(value.command)) fields.command = 'Use the exact installed command as a bare command name.';
+  if (value.execution !== 'host' && value.execution !== 'sandbox') fields.execution = 'Use host or sandbox for the selected command.';
+  if (Object.keys(value).some(key => key !== 'command' && key !== 'execution')) fields.additionalProperties = 'Use only command and execution.';
+  return fields;
 }
 
 export function toolInputsSchema(action: string): JsonSchemaObject | undefined {

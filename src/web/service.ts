@@ -796,7 +796,7 @@ export class WebService {
             get catalogInventory() { return scope.localTools!.catalogInventory; },
             get toolGuidance() { return scope.localTools!.toolGuidance; },
             invoke: async (action, messages, toolSignal, requested) => {
-              const labels = { invokeSkill: "选择宿主技能", describeTool: "查看选定技能的输入规则", discoverHost: "发现宿主能力", listSkills: "查看本地技能", loadSkill: "激活本地技能", readSkillResource: "读取技能资源", readEvidence: "查读执行证据", readArtifact: "查读历史产物", runCli: "执行本地命令", verifyWorkspace: "核对工程版本" };
+              const labels = { invokeSkill: "选择宿主技能", describeTool: "查看选定技能的输入规则", describeCli: "查看命令用法参考", discoverHost: "发现宿主能力", listSkills: "查看本地技能", loadSkill: "激活本地技能", readSkillResource: "读取技能资源", readEvidence: "查读执行证据", readArtifact: "查读历史产物", runCli: "执行本地命令", verifyWorkspace: "核对工程版本" };
               const actionSummary = action.type === "invokeSkill" ? { type: action.type, name: action.name } : action;
               this.append(roomId, work, "tool-start", labels[action.type], JSON.stringify(this.localRuntime!.clean(actionSummary)));
               let operationId: string | undefined;
@@ -805,9 +805,10 @@ export class WebService {
                 requested?.(id);
               });
               const schema = action.type === "describeTool";
-              const savedRead = action.type !== "invokeSkill" && !schema && isSavedRead(action);
-              const receipt = schema || savedRead || result.code === "SKILL_INPUT_INVALID" ? { ok: result.ok, code: result.code } : result;
-              this.append(roomId, work, "tool-result", action.type === "runCli" ? "本地命令结束" : schema ? "已读取技能输入规则" : savedRead ? "保存内容查读结束" : "本地技能操作完成", JSON.stringify({ operationId, ...receipt }));
+              const description = action.type === "describeCli";
+              const savedRead = action.type !== "invokeSkill" && !schema && !description && isSavedRead(action);
+              const receipt = schema || description || savedRead || result.code === "SKILL_INPUT_INVALID" ? { ok: result.ok, code: result.code } : result;
+              this.append(roomId, work, "tool-result", action.type === "runCli" ? "本地命令结束" : schema ? "已读取技能输入规则" : description ? "命令用法查询结束" : savedRead ? "保存内容查读结束" : "本地技能操作完成", JSON.stringify({ operationId, ...receipt }));
               return result;
             },
             resume: async (operationId, toolSignal) => {

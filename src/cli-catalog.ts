@@ -1,12 +1,15 @@
 import { createHash } from 'node:crypto';
 import { catalogWindow, matchesCatalogQuery, normalizeCatalogQuery } from './catalog-search.js';
 import { recallCatalogEntries, type CatalogBm25Index, type CatalogRecallMatch } from './catalog-bm25.js';
+import { validClidexUsage, type CliClidexUsage } from './clidex-metadata.js';
 import { recommendMetadata } from './tool-recommendation.js';
 
 export interface CliUsageMetadata {
   description: string;
   scenarios?: string[];
   documentation?: { state: 'documented' | 'unknown'; source: 'npm' | 'man' | 'system_package' | 'homebrew' | 'path'; reference: string; scope?: 'command' | 'package' };
+  /** Read-only public reference, attached only after installed package identity is matched. */
+  clidex?: CliClidexUsage;
 }
 export interface CliCatalogEntry extends CliUsageMetadata {
   command: string;
@@ -61,32 +64,36 @@ const documentation = (value: unknown) => {
     && ['npm', 'man', 'system_package', 'homebrew', 'path'].includes(String(item.source)) && text(item.reference)
     && (item.scope === undefined || ['command', 'package'].includes(String(item.scope)));
 };
-const usage = (value: unknown) => {
+const usage = (value: unknown, automatic: boolean) => {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
   const item = value as Record<string, unknown>;
-  return Object.keys(item).every(key => ['description', 'scenarios', 'documentation'].includes(key)) && text(item.description)
+  return Object.keys(item).every(key => ['description', 'scenarios', 'documentation'].includes(key) || automatic && key === 'clidex') && text(item.description)
+    && (item.clidex === undefined || automatic && validClidexUsage(item.clidex))
     && (item.scenarios === undefined || list(item.scenarios)) && (item.documentation === undefined || documentation(item.documentation));
 };
-const discovery = (value: unknown) => Array.isArray(value) && new Set(value.map(item => item?.execution)).size === value.length
+const discovery = (value: unknown, automatic: boolean) => Array.isArray(value) && new Set(value.map(item => item?.execution)).size === value.length
   && value.every(item => item && typeof item === 'object' && !Array.isArray(item)
     && Object.keys(item).every(key => ['execution', 'path', 'usage'].includes(key))
-    && ['host', 'sandbox'].includes(item.execution) && text(item.path) && (item.usage === undefined || usage(item.usage)));
+    && ['host', 'sandbox'].includes(item.execution) && text(item.path) && (item.usage === undefined || usage(item.usage, automatic)));
 
 /** Called only on trusted host configuration, never on model or skill output. Reject unknown fields to keep secrets out. */
-export function parseCliCatalog(value: unknown): CliCatalogEntry[] {
+export function parseCliCatalog(value: unknown, source?: 'automatic' | 'configured'): CliCatalogEntry[] {
   if (!Array.isArray(value)) throw new CliCatalogError('CLI_CATALOG_INVALID');
   const commands = new Set<string>();
+  const automatic = source === 'automatic';
   for (const entry of value as unknown[]) {
     if (!entry || typeof entry !== 'object' || Array.isArray(entry)) throw new CliCatalogError('CLI_CATALOG_INVALID');
     const item = entry as Record<string, unknown>;
-    if (Object.keys(item).some(key => !keys.has(key)) || typeof item.command !== 'string' || !/^[A-Za-z0-9][A-Za-z0-9._+-]{0,63}$/.test(item.command)
+    if (Object.keys(item).some(key => !keys.has(key) && !(automatic && key === 'clidex'))
+      || item.clidex !== undefined && !(automatic && validClidexUsage(item.clidex))
+      || typeof item.command !== 'string' || !/^[A-Za-z0-9][A-Za-z0-9._+-]{0,63}$/.test(item.command)
       || commands.has(item.command) || !text(item.description)
       || item.domains !== undefined && (!list(item.domains) || !(item.domains as string[]).every(domain => /^(?:[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.)+[a-z]{2,}$/i.test(domain)))
       || item.helpArgs !== undefined && !args(item.helpArgs)
       || item.requirements !== undefined && !list(item.requirements)
       || item.scenarios !== undefined && !list(item.scenarios)
       || item.documentation !== undefined && !documentation(item.documentation)
-      || item.discovery !== undefined && !discovery(item.discovery)
+      || item.discovery !== undefined && !discovery(item.discovery, automatic)
       || item.execution !== undefined && item.execution !== 'sandbox' && item.execution !== 'host'
       || item.examples !== undefined && (!Array.isArray(item.examples) || !item.examples.every(example => example && typeof example === 'object'
         && !Array.isArray(example) && Object.keys(example).every(key => ['description', 'args'].includes(key)) && text(example.description) && args(example.args)))) {
@@ -102,7 +109,7 @@ export class CliCatalog {
   readonly configuration: CliCatalogConfiguration;
   private readonly entries: CliCatalogEntry[];
   constructor(value?: unknown, source?: 'automatic' | 'configured') {
-    this.entries = parseCliCatalog(value === undefined ? [] : value);
+    this.entries = parseCliCatalog(value === undefined ? [] : value, source);
     this.configuration = { state: value === undefined ? 'unconfigured' : this.entries.length ? 'configured' : 'empty', entryCount: this.entries.length,
       ...(source ? { source } : {}) };
     this.catalogVersion = createHash('sha256').update(JSON.stringify(this.entries)).digest('hex');

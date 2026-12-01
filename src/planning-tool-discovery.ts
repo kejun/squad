@@ -1,6 +1,7 @@
 import { Worker } from 'node:worker_threads';
 import { clearTimeout, setTimeout } from 'node:timers';
-import { isGenericCatalogUsage, type CatalogRecallMatch, type CatalogRecallQuery } from './catalog-bm25.js';
+import { clidexDescription, isGenericCatalogUsage, type CatalogRecallMatch, type CatalogRecallQuery } from './catalog-bm25.js';
+import { cliUsageSummary } from './cli-discovery-usage.js';
 import { requiredHostCliReason, type CliCatalogEntry } from './cli-catalog.js';
 import type { ResidentCatalog } from './skill-gateway.js';
 import { metadataTerms } from './tool-recommendation.js';
@@ -14,7 +15,7 @@ const asciiName = /[A-Za-z0-9][A-Za-z0-9._+-]*/g;
 const compare = (a: string, b: string): number => a < b ? -1 : a > b ? 1 : 0;
 
 interface Lane<T> { status: 'ready' | 'unavailable'; candidates: T[] }
-interface CliCandidate { command: string; description: string; installation: 'found' | 'unknown' }
+interface CliCandidate { command: string; description: string; installation: 'found' | 'unknown'; descriptionSource?: 'clidex' }
 interface SkillCandidate { name: string }
 type CatalogVariant = CliCatalogEntry & { installation: CliCandidate['installation'] };
 export interface PlanningDiscovery {
@@ -100,8 +101,9 @@ function cliVariant(entry: CliCatalogEntry, execution: 'host' | 'sandbox'): Cata
   const observed = variants.find(variant => variant.execution === execution);
   const assigned = rule ? 'host' : entry.execution ?? 'sandbox';
   if (!observed && (assigned !== execution || variants.length && !entry.execution && !rule)) return;
-  const usage = observed?.usage ?? entry;
+  const usage = cliUsageSummary(observed?.usage ?? entry);
   return { command: entry.command, description: usage.description, installation: observed ? 'found' : 'unknown',
+    ...(usage.documentation ? { documentation: usage.documentation } : {}), ...(usage.clidex ? { clidex: usage.clidex } : {}),
     ...(usage.scenarios ? { scenarios: usage.scenarios } : {}), ...(entry.domains ? { domains: entry.domains } : {}),
     ...(entry.requirements ? { requirements: entry.requirements } : {}) };
 }
@@ -111,8 +113,11 @@ function words(text: string): Set<string> {
   return new Set(names);
 }
 
-function describe({ command, description, installation }: CatalogVariant): CliCandidate {
-  return { command, description: Array.from(description.replace(/\s+/gu, ' ').trim()).slice(0, 128).join(''), installation };
+function describe(entry: CatalogVariant): CliCandidate {
+  const { command, description, installation } = entry;
+  const supplemental = clidexDescription(entry);
+  return { command, description: Array.from((supplemental ?? description).replace(/\s+/gu, ' ').trim()).slice(0, 128).join(''), installation,
+    ...(supplemental ? { descriptionSource: 'clidex' as const } : {}) };
 }
 
 function lexicalMatches<T>(entries: readonly T[], exact: ReadonlySet<string>, terms: readonly string[],
@@ -208,7 +213,11 @@ export class PlanningToolDiscovery {
       signal.addEventListener('abort', abort, { once: true });
     });
     const sandbox = async (): Promise<Lane<CliCandidate>> => this.sandboxAvailable ? ready(lexicalMatches(this.sandbox, names, terms, entry => entry.command,
-      entry => isGenericCatalogUsage(entry) ? '' : [entry.description, ...(entry.domains ?? [])].join(' ')).map(describe)) : unavailable();
+      entry => {
+        const supplemental = clidexDescription(entry);
+        const local = supplemental || !isGenericCatalogUsage(entry) ? [supplemental ?? entry.description, ...(entry.domains ?? [])] : [];
+        return [...local, entry.clidex?.alias].join(' ');
+      }).map(describe)) : unavailable();
     const skills = async () => ready(lexicalMatches((await skillCatalog()).entries, names, terms, entry => entry.name,
       entry => entry.description).map(({ name }) => ({ name })));
     const complete = Promise.allSettled([

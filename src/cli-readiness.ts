@@ -18,11 +18,11 @@ export interface CliReadiness {
 type Recommendations = ReturnType<LocalRuntime['recommendTools']>;
 const record = (value: unknown): Record<string, unknown> => value && typeof value === 'object' && !Array.isArray(value)
   ? value as Record<string, unknown> : {};
-function savedEntryVersions(entries: unknown): Map<string, string> {
+function savedEntryVersions(entries: unknown, automatic: boolean): Map<string, string> {
   const result = new Map<string, string>();
   if (!Array.isArray(entries)) return result;
   for (const entry of entries) {
-    try { const parsed = parseCliCatalog([entry])[0]!; result.set(parsed.command, cliEntryVersion(parsed)); }
+    try { const parsed = parseCliCatalog([entry], automatic ? 'automatic' : undefined)[0]!; result.set(parsed.command, cliEntryVersion(parsed)); }
     catch { /* Invalid historical metadata cannot establish a current entry's identity. */ }
   }
   return result;
@@ -37,7 +37,8 @@ function readinessSources(c: TaskContext) {
       if (operation.action.type !== 'discoverHost' || !operation.result?.ok || operation.status !== 'succeeded') return { ...source, discovery: undefined };
       const cli = record(operation.result.data.cli), catalog = record(cli.catalog);
       const commands = Array.isArray(cli.commands) ? cli.commands.map(record) : [];
-      return { ...source, discovery: { catalogVersion: catalog.catalogVersion, entryVersions: savedEntryVersions(catalog.entries),
+      return { ...source, discovery: { catalogVersion: catalog.catalogVersion,
+        entryVersions: savedEntryVersions(catalog.entries, record(catalog.configuration).source === 'automatic'),
         commands: new Map(commands.map(command => [command.command, command])) } };
     });
 }

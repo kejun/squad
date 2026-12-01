@@ -1,10 +1,12 @@
 import assert from 'node:assert/strict';
 import type { CliCatalogEntry } from '../src/cli-catalog.js';
 import { LocalRuntime } from '../src/local-runtime.js';
+import { ClidexDiscoveryFixture, cliIndexEntry } from './clidex-discovery-fixture.js';
 import { LocalFixture } from './local-tools-fixture.js';
 import { inventoryObservation } from './tool-inventory-observation.js';
 
 const boilerplateScenario = '当任务的输入和目标符合用途说明时，选择本命令；按所引资料核对参数和前提，以取得说明中的结果。';
+const tesseractExample = 'tesseract clidex-reference-only.png out';
 const ocrCatalog: CliCatalogEntry[] = [
   { command: 'tesseract', description: 'Open source OCR engine that reads text from images', scenarios: [boilerplateScenario] },
   { command: 'ocrmypdf', description: '为扫描 PDF 增加可搜索文字层', scenarios: ['扫描 PDF OCR'] },
@@ -45,22 +47,25 @@ export async function progressiveInventoryAcceptance() {
 }
 
 export async function mergedRecallAcceptance() {
-  const fixture = await LocalFixture.create('方案师', true);
+  const fixture = await ClidexDiscoveryFixture.create();
   try {
-    await fixture.runtime.close();
-    fixture.runtime = await createRuntime(fixture, largeCatalog);
-    submit(fixture, '识别图片文字并为后续执行选择命令');
-    fixture.replies.push({ type: 'discoverHost', query: '识别图片文字', terms: ['ocr', '光学识别'],
-      commands: ['tesseract', 'paddleocr', 'git'] },
-      { type: 'answer', text: '已合并用途 BM25 与名称假设。' });
-    await fixture.runner().runOne(fixture.h.room, fixture.h.task);
-    const result = fixture.h.context().intents[0]!.localOperations![0]!.result!;
+    await Promise.all([...ocrCatalog, { command: 'filler-69', description: 'Unrelated utility 69' }].map(entry =>
+      fixture.install('host', entry.command, `@fixture/${entry.command}`, entry.documentation?.state === 'unknown' ? undefined : entry.description)));
+    await fixture.writeIndex([cliIndexEntry('tesseract', '@fixture/tesseract', 'Read text from an image', 'tesseract',
+      [{ description: 'Read sample OCR text', command: tesseractExample }])]);
+    await fixture.start();
+    await fixture.submit('识别图片文字并为后续执行选择命令', { type: 'discoverHost', query: '识别图片文字', terms: ['ocr', '光学识别'],
+      commands: ['tesseract', 'paddleocr', 'git'] });
+    const result = fixture.context().intents[0]!.localOperations![0]!.result!;
     const recalled = (result.data.cli as { catalog?: { entries: CliCatalogEntry[]; recall?: { unregisteredNames: string[]; matches?: { command: string; channels: string[] }[] } } }).catalog!;
     const commands = recalled.entries.map(entry => entry.command);
     assert(commands.includes('tesseract'));
+    assert.equal(recalled.entries.find(entry => entry.command === 'tesseract')?.clidex?.description, 'Read text from an image');
+    assert.equal(recalled.entries.find(entry => entry.command === 'tesseract')?.clidex?.examples, undefined);
+    assert(fixture.requests[1]!.messages.every(message => !message.content.includes(tesseractExample)));
     assert(commands.includes('git'));
     assert.deepEqual(recalled.recall?.unregisteredNames, ['paddleocr']);
-    assert.equal(fixture.backend.calls.length, 0);
+    assert.equal(fixture.executions, 0);
     const followUp = inventoryObservation(fixture.requests[1]!);
     assert(followUp.cli.entries.some(entry => entry.command === 'tesseract'));
     return { recalled, followUp };

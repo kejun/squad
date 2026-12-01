@@ -2080,6 +2080,23 @@ flowchart LR
   request --> validate[按当前角色校验回复]
 ```
 
+BT_Y232–235 在 `ToolInventoryStore` 发布目录前补充已装 CLI 的用途资料。下图为目录构建及模型投影流程。启动与刷新读取随应用发布的离线快照，分别使用宿主和沙箱的实际安装归属完成匹配。可用的本机命令级说明优先展示，补充用途参与召回。别名只指向同一环境已装的实际命令。首轮回复只含每路最多 3 项的候选，沿用 2 KiB 消息限制和 75 ms 等待预算。
+
+```mermaid
+flowchart LR
+  scan[启动或刷新 / 读取各环境已装 CLI 与本机说明] --> match{离线索引与安装归属相符}
+  snapshot[随应用发布的固定版本快照] --> match
+  match -->|相符| enrich[补充用途和来源 / 保留原本机说明]
+  match -->|索引不可用或归属不符| scanned[使用原目录]
+  enrich --> published[发布同代快照与索引]
+  scanned --> published
+  published --> shortlist[首轮三路召回 / 受原数量、容量和时间限制]
+  published --> explain[受信工作查询实际命令与环境 / 返回一项的有限示例及来源]
+  explain --> next[沿用原模型请求计量]
+```
+
+适配器使用 gateway 的 `system.describeCli` 核对工作权限与所选环境后投影一项用法。索引和示例属于元数据，目录读取不消费工具执行额度。真实调用继续从 `LOCAL_REQUEST` 进入领取、授权和结算，执行指纹依据原命令计划。该流程复用现有 XState 领取、活性和权限守卫，无需新增状态转移。[Clidex 目录验收](requirements/clidex-cli-catalog.md)
+
 对应 BT_Y121–BT_Y130、BT_Y173–Y175、修订后的 BT_L117/BT_L118/BT_L124。第一张图是**宿主内存快照生命周期与模型上下文读取流程**，不是任务 XState；源码所有者为 `LocalRuntime` 的目录刷新与 `WorkRunner`、模型适配器的只读投影。宿主内存保留完整代次快照；模型只读投影为渐进式上下文（可用动作名称、规模和 CLI 就绪观测），完整 CLI 注册信息保存在宿主。模型按需从 `discoverHost` 获得匹配命令的用途和环境。自动目录附带的「按所引资料核对参数」或「当前只有包级说明」场景套话不参与评分，也不把带有真实用途说明的条目排除出 BM25 索引；只有「用途资料未知」这类通用说明不进入索引正文。该分类属于 `src/catalog-bm25.ts` 的只读召回，不新增任务状态。运行器另保留 `catalogInventory` 供元数据变更核对。帮助全文、技能正文、密钥及执行批准不作为目录内容。
 
 ```mermaid
