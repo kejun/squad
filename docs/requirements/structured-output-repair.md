@@ -20,3 +20,9 @@
 核查结论。现有 `BT_M50`、`BT_M51` 已定义资料保留和无效正文隔离。CI 的 `source anchor drift: drop-web-result` 属于测试脚本与源码的偏差。网页结果使用了新的正文变量，修正反馈改由 `latestRewrite` 发送，两处旧语句均已消失。修复限于 `tests/model-session-composition-controls.mjs` 中的故障注入，复用现有场景和证据读回。[CI 失败日志](https://github.com/kejun/squad/actions/runs/46410678978/job/141820469743)
 
 验证结果。本地直接执行 `features/38_adapter_composition.feature`，10 个场景均通过。组合验证中的两个故障副本分别被对应断言检出，两个原版复验均通过。独立读回确认 49 条会话序列、4 条故障注入及复验记录、31 个业务步骤。macOS 本地执行时，临时目录使用经过 `realpath` 解析的路径，使准备夹具与运行时比较同一目录前缀。[组合验证命令](../formal-verification.md)
+
+## PR #96 的组合验证
+
+**PR96-CI-01**。网页回执新增按采集状态生成的诊断字段后，`drop-web-result` 仍查找旧正文回执，注入前即因匹配数为零退出。修正后的注入点匹配当前发送网页回执的代码，变体仍只删除网页回执并保留模型发出的调用。验证沿用 `SessionEvidence` 断言、原版复验及独立读回。[CI 失败日志](https://github.com/kejun/squad/actions/runs/46636759465/job/142605171629)
+
+修正后，两种变体均由原属性断言检出，两次原版复验通过。独立读回验证 49 条会话序列和 4 条故障注入与复验记录。适配器组合验收通过 10 个场景、1,001 步。[组合验证命令](../formal-verification.md)
