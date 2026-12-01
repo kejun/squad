@@ -11,6 +11,16 @@
 
 实现连接仍是 TLC 全图与真实 TeamEngine 公开事务的一边一代表前缀对照；冻结原文、版本、授权、停止和未决效果保护分别保留。CHECK_RESULT 中直接修正、结论保存及 finish 是同一事务；工具请求/领取/启动/结果各自是独立事务。验证输出为信息，不能让 failed/unverified 自动变为 verified。
 
+## PR #97 工具回执与有限调整
+
+以 `bd4699e` 为基线审查 `b93160a`。两个覆盖清单的原有指纹均与基线文件逐一核对；15 个已覆盖文件发生变化，另加入 `src/tool-call-purpose.ts` 作为回执及模型协议的传递依赖。[需求、场景和逐文件审查](../../../../docs/requirements/tool-decisions.md#形式化对应审查)
+
+- Budget、CheckBudget、Shards、DiscussionBudget、ReservedRequests 和 ReviewQueue 仍按原事件计费和预留。驱动使用合成模型结果与已领取工作，未通过模型 HTTP 选择工具或读取调用目的。CLI 错误分类和检查点回执元数据更新保留原结算事务。
+- ForwardDelivery 和 InputBoundary 的直接 `DELIVER` 均不带 `incomplete`，因此不会触发新的一次协调分支。现有模型仍分别验证下游缺口与未应用输入保护。新分支保留阶段产物并按 epoch、目标版本及额度判定协调机会，由 `BT_L172` 验证续办、重开和旧尝试隔离。
+- DeferredCoordination 仍由既有失败信号、阻塞及定时器覆盖延期与恢复。新 `DELIVER(incomplete)` 在同一提交中记录协调标记并复用原安全边界；此入口的有限验证由 `BT_L172` 承接。
+- ToolRecovery 仍直接提交已计费的 `web_fetch` 和 `RECORD_TOOL_FAILURE`，验证真实请求身份、两次反馈上限、恢复、停止、到期和额度。搜索探索、结果目的、登录页识别及技能搜索错误由 `BT_L168` 至 `BT_L171`、`BT_L173` 验证。
+- CancelledDiscussion 的独立物理效果保留及已知回执后的退休条件继续用原边和负对照验证。新回执目的不参与进程所有权、租约或续办权限。
+
 ## 历史对应与原始证据
 
 BT_F31冻结原始输入引用的来源链修复见[对应审查](drift-review-raw-input-citation.json)；保留精确ID/逐字引用、原子边界和预算性质。

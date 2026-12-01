@@ -40,4 +40,31 @@ TSX_TSCONFIG_PATH=tests/bdd/tsconfig.json node --import tsx node_modules/@cucumb
 
 在临时副本中恢复四项旧错误，属性和验收分别检出搜索被误计为进展、可以再次协调、旧登录页仍显示已获取、压缩回执丢失目的。现有 [会话组合故障注入](../../tests/model-session-composition-controls.mjs) 已对齐回执代码，省略网页回执和回放损坏模型正文的负对照均被检出，正常实现复验通过。
 
-历史形式化覆盖清单仍绑定主线的源码指纹。上一轮工具实现影响其中 15 个文件，需要经源码与模型的对应审查和形式化复验后同步。这里的结果适用于本地受控测试，真实模型决策质量及生产成本仍待验证。
+这里的结果适用于本地受控测试，真实模型决策质量及生产成本仍待验证。
+
+## 形式化对应审查
+
+**PR97-CI-01**（原请求「解决 CI 的报错问题，直到全绿」）。当 PR #97 的 CI 检查工具决策改动时，受影响的形式化入口应在源码对应审查后，用当前源码完整执行现有性质、双存储回放、真实源码故障对照和独立读回。验收以同一 PR 提交的适用 CI 检查全部通过为准。
+
+**PR97-CI-02**。当技能发现出现暂时故障或服务拒绝授权时，系统应把原失败交给既有工作恢复入口，分别执行有界计费恢复或保留授权边界。技能服务成功返回无效响应时，应给模型带目的的错误回执，由模型选择已有权限的替代工具。核查使用既有 BT_Y65、BT_Y66 和 BT_L173。原 CI 中四种暂时故障绕过了恢复计数，401 和 403 各重复发出了六次请求。恢复现有状态模型的接线能同时满足三个场景。
+
+接线修复前复验 `b93160a` 的真实任务模型。使用 `LocalModel` 逐事件保存和恢复，发送 `CONSUME` 与 `WORK_FAILED`。408、429、503 和连接中断均产生一次恢复计费及待领工作；401、403 均进入 `waitingHuman` 且不消耗重试。`node --import tsx --input-type=module -e 'import { finiteDependencyRecoveryModel } from "./tests/execution-recovery-model-fixture.ts"; console.log(finiteDependencyRecoveryModel());'` 验证两次额度用尽停在明确的人类处理门。`node --import tsx tests/tool-loop-model-fixture.ts` 复验探索、一次综合和不完整协调通过。现有 XState 转移承接这三个场景。
+
+**PR97-CI-03**。当 Gherkin 复验历史兼容轨迹和服务关闭时，夹具应保留原快照及关闭时限断言，并分别核对新增回执用途、协调守卫和固定目录条件。BT_N02、BT_N04 的旧预期遗漏合法用途及新增守卫，修复后文件内全部 62 个场景通过。BT_Y68 的非当前宿主审批场景在受控的 24,000 项目录下稳定复现 5 秒步骤超时，实际关闭耗时 24 毫秒。夹具采用固定目录后，在同一负载下通过，关闭耗时 25 毫秒。BT_Y68、BT_Y69 共 7 个场景通过。工具搜索接线修复后，BT_Y65、BT_Y66 和 BT_L173 的 12 个展开场景全部通过。
+
+本地完整执行 `features/58_execution_recovery.feature` 通过 43 个场景。`features/38_adapter_composition.feature` 的 10 个场景和两项组合证据读回均通过。两种模型会话故障分别被资料保留及无效正文隔离断言检出，恢复原版后通过。
+
+原样运行在 TLC 前因 15 个覆盖源码指纹漂移而停止。以最新已通过 CI 的主线 `bd4699e` 为字节基线，审查产品提交 `b93160a`，包含新增的传递依赖 `src/tool-call-purpose.ts`。保持现有性质、有限域和故障检出要求。此次修复针对验证覆盖记录。[原 CI 运行](https://github.com/kejun/squad/actions/runs/46651668008)
+
+| 变更文件 | 形式化对应及域外验收 |
+| --- | --- |
+| `src/cli-failure.ts`、`src/skills.ts` | 参数诊断和技能查询错误保留稳定结果。既有宿主批准、执行许可和重放身份不由错误文案决定。工具反馈由 BT_L169、BT_L173 核对。 |
+| `src/model-adapter.ts`、`src/model-tool-schema.ts`、`src/receipt-projection.ts`、`src/tool-call-purpose.ts` | 调用目的作为模型输入与回执元数据保留。适配器从动作中移除目的后派发，领取校验和授权参数仍来自原调用。用途及压缩投影由 BT_L168、BT_M69、BT_L173 核对。 |
+| `src/local-operation.ts` | `finishOperation` 在同一次任务提交中追加带目的的回执并消费待处理检查点。`AtomicCheckpoint` 的回放仍逐边核对待处理身份与回执数量，`drop-checkpoint` 负对照保留。宿主续办仍比对原 `op.result`。 |
+| `src/resource-acquisition.ts` | 对历史取得的登录提示页重新投影为待认证。涉及真实网页内容的类别及必需来源覆盖由 BT_L165、BT_L170 核对。 |
+| `src/runner.ts`、`src/task/tool-loop.ts` | 探索标记仅用于 Web 和技能搜索的只读观察。新搜索结果可供核查，达到无可信进展的边界后仅综合一次。既有指纹、领取身份和付费路径仍用于派发。BT_L171 与真实工具循环模型验证此域。 |
+| `src/task/delivery.ts`、`src/task/guards.ts`、`src/task/lifecycle.ts`、`src/task/policy.ts`、`src/task/reducer.ts`、`src/types.ts` | 带 `incomplete` 的有效负责人交付进入同任务版本一次协调或不完整结算。完整候选、下游检查和已发布来源仍走原交付入口。保留现有限定图内的交付、调度、交接与授权断言，由 BT_L172 和真实状态机回放单独验证新增的收尾路径。 |
+
+技能搜索接线提交 `0bb7977` 只改动上述对应范围中的 `src/model-adapter.ts`。其失败分流直接复用已验证的 `WORK_FAILED`，并保留响应体无效的工具回执。本地用固定 TLC 1.7.4 对这份源码完整复跑九个形式化入口，包含双存储回放、可达见证、真实源码负对照、原版复验及独立读回。证据保存在 `reports/pr97-final/`，运行命令与 CI 中的形式化入口相同，显式指定 `--jar` 和独立 `--evidence` 目录。九份清单的源码身份与该提交逐字节相符。
+
+**PR97-TD-01**（TD-05、BT_L172，待裁决）。用 `tests/local-model-fixture.ts` 的真实 XState 逐步持久化回放，先领取负责人，再发起对 B 的后台讨论。在讨论 `planning` 时让原负责人提交 `DELIVER { incomplete: 'failed' }`。结果被接受、负责人已结算，但失败说明未存入任务。`src/task/reducer.ts` 先释放工作，随后 `settleIncompleteDelivery` 遇到讨论未交接而提前返回。现有 BT_L172 及这些有限图未覆盖该交错。此项属于实现与交付契约的偏差，保留待确认，后续修复需验证讨论交接后仍可看到失败说明。
