@@ -136,6 +136,8 @@ npm start
 
 离线 Clidex 快照补充两种环境中已核对安装归属的 CLI 用途。模型可用 `system.describeCli` 按实际命令和环境读取有限用法示例与来源。见[离线 CLI 资料](docs/requirements/clidex-cli-catalog.md)（BT_Y232–BT_Y235）。
 
+管理员可通过 `SQUAD_PRIVATE_CLI_USAGE_FILE` 补充当前安装的私有 CLI 用法。查询按指定环境采用公共、私有或本机资料，宿主专属命令会提示应使用宿主环境。见[私有 CLI 用法与查询路由](docs/requirements/private-cli-usage.md)（BT_Y236–BT_Y241）。
+
 完整工具目录与已结算 CLI 诊断的原权限和持久限次边界见[工具推荐与失败纠正](docs/state-diagrams.md#工具推荐与失败纠正kej-112)。上下文读取不产生 I/O；相同 CLI 两次可诊断失败后由本地请求守卫拒绝第三次，恢复沿用持久化操作记录。
 
 下游一次接收完整报告和冻结来源，在当前工作直接补救；原增量重审已移除，见[单向交付](docs/state-diagrams.md#上下游最新结论)。
@@ -270,6 +272,9 @@ stateDiagram-v2
 | 文档工作项的原始来源与状态预检 | [文档工作项来源预检](docs/state-diagrams.md#文档工作项来源预检kej-110)，BT_F71–BT_F76、BT_F82 |
 | 意图领取、工具、结构化回包、格式修正和宿主操作 | [执行与适配器](docs/state-diagrams.md#执行与适配器边界)、[模型请求的结构契约](docs/state-diagrams.md#模型请求的结构契约)和[字段诊断](docs/state-diagrams.md#模型输出格式修正)（BT_M、BT_W、BT_L、BT_I30） |
 | 任务内证据查读、刷新与历史观测 | [任务级证据读取](docs/state-diagrams.md#任务级证据读取)：BT_L38–BT_L43 |
+| 只读取证进度、范围和一次收尾 | [执行证据分页与收尾](docs/state-diagrams.md#只读取证进度与一次收尾)（BT_L134–BT_L140） |
+| 通用工具循环、真正进展和单次收尾 | [通用工具循环与单次收尾](docs/state-diagrams.md#通用工具循环与单次收尾)（BT_L141–BT_L147） |
+| 私有 CLI 用法发布和环境查询 | [私有 CLI 用法与查询路由](docs/state-diagrams.md#私有-cli-用法与查询路由)（BT_Y236–BT_Y241） |
 | 核验只读宿主 CLI、按次和会话审批、拒绝与恢复 | [宿主命令授权](docs/state-diagrams.md#宿主命令按次授权)（BT_L23–BT_L30、BT_L35–BT_L37、BT_L132–BT_L133） |
 | 沙箱失败后的主动申请、用户续办和遗留批次恢复 | [失败命令的宿主续办](docs/state-diagrams.md#失败命令的宿主续办)（BT_L31–BT_L34、BT_L45–BT_L55） |
 | 成功交付后收起输入区的失败提示 | [沙箱失败提示](docs/state-diagrams.md#沙箱失败提示)（BT_L59） |

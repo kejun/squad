@@ -3,6 +3,10 @@ import { createHash, randomUUID } from 'node:crypto';
 import { deliveryObservations, initialModelRequestId, publishObservation, type ExecutionObservation, type MeasurementSink, type ModelObservation } from './measurement.js';
 import { readSavedArtifact, readSavedEvidence } from './evidence-reader.js';
 import { deliveryCheckEvidence, deliveryEvidence, evidenceIndex } from './task/evidence.js';
+import { readFinalizationReason, readStallMs, type ReadFinalization } from './task/read-progress.js';
+import { nextToolCallId } from './task/tool-loop.js';
+import { recoverableWebFailure } from './task/tool-recovery.js';
+import { toolLoopInputKey, toolLoopOutput } from './tool-loop-fingerprint.js';
 import { sharedToolKnowledge } from './task/tool-knowledge.js';
 import { windowExpired } from './task/resilience.js';
 import { resourceInReadingScope } from './task/execution-memory.js';
@@ -39,6 +43,7 @@ export type WorkOutput =
   | { type: 'askUser'; question: string }
   | { type: 'settled' };
 export interface WorkAdapter {
+  readonly supportsReadFinalization?: true;
   /** Must honor the idempotency identity and AbortSignal; external writes need reconciliation. */
   execute(intent: Intent, signal: AbortSignal, scope: WorkScope): Promise<WorkOutput>;
   cancel?(intent: Intent): Promise<void>;
@@ -65,7 +70,12 @@ export interface WorkScope {
   /** Stable conversation identity for provider routing; defaults to the persisted task ID. */
   readonly sessionId?: string;
   /** Call before additional model/tool requests. The runner authorizes the single check request itself. */
-  authorizeAdditionalRequest(requestId: string): void;
+  authorizeAdditionalRequest(requestId: string, purpose?: 'readFinalization'): void;
+  /** Persist admission and settlement for a model-selected tool handled inside the adapter. */
+  runToolCall?<T>(tool: string, args: unknown, readOnly: boolean, run: () => Promise<T> | T, signal?: AbortSignal): Promise<T>;
+  readFinalization?(): ReadFinalization | undefined;
+  beginReadFinalization?(): ReadFinalization | undefined;
+  readProgressDeadline?(): number | undefined;
   /** Authorize and persist a format repair before another request; absent hosts fail closed. */
   regenerateModelOutput?(issue: ModelOutputIssue): void;
   /** Persist a known settled Web failure before the adapter asks for an alternative decision. */
@@ -84,6 +94,68 @@ export interface WorkScope {
 export class WorkFailure extends Error {
   constructor(message: string, readonly transient = false, readonly resultUncertain = false, readonly checkDiagnostic?: CheckDiagnostic,
     readonly code?: string) { super(message); }
+}
+export function evidenceCloseoutOutput(work: Intent, scope: Pick<WorkScope, 'receiptSources' | 'readFinalization'>): WorkOutput {
+  const sources = scope.receiptSources?.();
+  const receipts = (sources?.operations ?? []).filter(op => op.status === 'succeeded' && op.result?.ok
+    && (op.result.code === 'WORKSPACE_TEXT_END' || typeof op.result.data.stdout === 'string' && !!op.result.data.stdout
+      || typeof op.result.data.text === 'string' && !!op.result.data.text));
+  const measured: string[] = [], opaque: string[] = [];
+  for (const op of receipts) {
+    const data = op.result!.data;
+    const coverage = data.coverage as { start?: number; end?: number; totalCodePoints?: number } | undefined;
+    if (typeof coverage?.start !== 'number' || typeof coverage.end !== 'number') {
+      opaque.push(`${op.id}（已保存输出，原文范围待核验）`);
+      continue;
+    }
+    const boundary = data.atSourceEnd === true ? `，该来源末尾为 ${coverage.totalCodePoints ?? coverage.end} 码点`
+      : data.atSavedBoundary === true ? '，已到保存末尾，原文边界待核验' : '';
+    measured.push(`${op.id}（已核对码点 [${coverage.start}, ${coverage.end})${boundary}）`);
+  }
+  const acquisitions = (sources?.acquisitions ?? []).filter(item => item.status === 'acquired').map(item => item.id);
+  const refs = [...new Set([...measured.reverse(), ...acquisitions.reverse(), ...(work.evidenceRefs ?? []), ...opaque.reverse()])].slice(0, 3);
+  const cause = scope.readFinalization?.()?.reason;
+  const stopped = cause === 'toolCallRepeated' ? '工具调用反复使用同一操作，已停止。'
+    : cause === 'toolCallOscillation' ? '工具调用反复在相同路线间切换，已停止。'
+    : cause === 'toolCallStalled' ? '连续工具调用没有取得新进展，已停止。' : '证据读取已停止。';
+  const reason = stopped + '未覆盖或无法核实的范围仍待核验。'
+    + (refs.length ? `可用回执：${refs.join('、')}。` : '目前没有可用的正文回执。');
+  if (work.kind === 'assistance') return { type: 'answer', text: reason, status: refs.length ? 'partial' : 'failed' };
+  if (work.kind === 'owner') return { type: 'blocked', reason };
+  if (work.kind === 'facilitator') return { type: 'decision', decision: { action: 'continue', reason } };
+  if (work.kind === 'check') {
+    const materials = work.payload.checkMaterials as CheckMaterials | undefined;
+    if (materials) return { type: 'check', criteriaResults: materials.requirements.map(item => ({ criterionId: item.id, status: 'unverified', reason })) };
+  }
+  throw new WorkFailure(reason);
+}
+
+type ToolLoopProjection = { value: unknown; options?: Parameters<typeof toolLoopOutput>[1]; managedFailure?: true };
+
+function cliEffectIdentities(operation: LocalOperation): string[] {
+  if (operation.action.type !== 'runCli' || !['succeeded', 'failed', 'cancelled'].includes(operation.status)) return [];
+  const data = operation.result?.data;
+  const files: unknown[] = Array.isArray(data?.outputFiles) ? data.outputFiles : [];
+  const identities = files.flatMap(item => {
+    const file = item as { path?: unknown; hash?: unknown } | null;
+    return typeof file?.path === 'string' && typeof file.hash === 'string' && /^[a-f0-9]{64}$/.test(file.hash)
+      ? [JSON.stringify([file.path, file.hash])] : [];
+  });
+  const artifact = data?.artifact as { name?: unknown; sha256?: unknown } | undefined;
+  if (typeof artifact?.name === 'string' && typeof artifact.sha256 === 'string' && /^[a-f0-9]{64}$/.test(artifact.sha256))
+    identities.push(JSON.stringify([operation.action.artifactPath ?? artifact.name, artifact.sha256]));
+  return identities;
+}
+
+function toolCallArguments(action: LocalAction, binding?: GatewayBinding, skillInputs?: Record<string, unknown>): unknown {
+  if (action.type === 'runCli') {
+    const { type, reason, timeoutMs, ...command } = action;
+    return { ...command, ...(binding && skillInputs ? { args: [action.args[0], skillInputs] } : {}), cwd: action.cwd ?? '.',
+      execution: action.execution ?? 'sandbox', ...(binding ? { binding } : {}) };
+  }
+  if (action.type === 'readWorkspaceText') return { ...action, start: action.start ?? 0 };
+  if (action.type === 'readSkillResource') return { ...action, offset: action.offset ?? 0 };
+  return action;
 }
 class ApprovalSuspended extends Error {}
 class ExecutionDetached extends Error {}
@@ -137,7 +209,7 @@ function fixedCheckMaterials(c: TaskContext, work: Intent): CheckMaterials {
   return materials;
 }
 
-async function prepareCheckVerification(work: () => Intent, tools: LocalWorkTools | undefined, signal: AbortSignal) {
+async function prepareCheckVerification(work: () => Intent, tools: Pick<LocalWorkTools, 'invoke' | 'resume'> | undefined, signal: AbortSignal) {
   const current = work();
   const plan = current.payload.verification as DeliveryVerificationPlan | undefined;
   if (!plan) return;
@@ -148,7 +220,7 @@ async function prepareCheckVerification(work: () => Intent, tools: LocalWorkTool
   // The downstream worker receives the failed test and can fix it within this work.
 }
 
-async function finishCheckVerification(work: () => Intent, tools: LocalWorkTools | undefined, signal: AbortSignal) {
+async function finishCheckVerification(work: () => Intent, tools: Pick<LocalWorkTools, 'invoke' | 'resume'> | undefined, signal: AbortSignal) {
   const current = work();
   if (deliveryVerificationProblem(current, false)) return;
   const validation = deliveryValidationOperation(current);
@@ -267,6 +339,58 @@ export class WorkRunner {
     };
     const controller = new AbortController();
     this.controllers.set(executionKey, { roomId, taskId, intentId: work.id, controller });
+    const currentWork = (context?: TaskContext) => { this.assertAttached(); return (context ?? this.engine.view(roomId, taskId)!.context).intents.find(i => i.id === work.id)!; };
+    const beginReadCloseout = (protocolFailure?: 'evidenceProtocol'): ReadFinalization | undefined => {
+      controller.signal.throwIfAborted();
+      const context = this.engine.view(roomId, taskId)!.context, member = currentWork(context);
+      if (context.stopped || context.outcome !== null || member.status !== 'inflight' || member.attempt !== work.attempt
+        || member.epoch !== context.epoch || member.goalVersion !== context.goalVersion) return;
+      if (member.readProgress?.finalization) return member.readProgress.finalization;
+      if (!protocolFailure && !readFinalizationReason(member, this.clock())) return;
+      const started = this.engine.beginReadFinalization(roomId, taskId, work, protocolFailure);
+      if (started.ok) return currentWork().readProgress?.finalization;
+    };
+    const runToolCall = async <T>(tool: string, args: unknown, readOnly: boolean, run: () => Promise<T> | T, signal?: AbortSignal,
+      project?: (result: T, work: Intent) => ToolLoopProjection): Promise<T> => {
+      controller.signal.throwIfAborted();
+      signal?.throwIfAborted();
+      const before = currentWork();
+      const fingerprint = toolLoopInputKey(tool, args);
+      if (!fingerprint) {
+        beginReadCloseout('evidenceProtocol');
+        throw new WorkFailure('TOOL_CALL_FINGERPRINT_UNAVAILABLE', false, false, undefined, 'TOOL_CALL_FINGERPRINT_UNAVAILABLE');
+      }
+      const callId = nextToolCallId(before);
+      const admitted = this.engine.admitToolCall(roomId, taskId, work, callId, { fingerprint, readOnly });
+      if (!admitted.ok || admitted.duplicate) {
+        const code = admitted.duplicate ? 'TOOL_CALL_ALREADY_ADMITTED' : admitted.code;
+        throw new WorkFailure(code, false, false, undefined, code);
+      }
+      const settle = (after: Intent, { value, options, managedFailure }: ToolLoopProjection) => {
+        const progress = !managedFailure && (options?.progress === true || (after.readProgress?.advances ?? 0) > (before.readProgress?.advances ?? 0));
+        const observation = toolLoopOutput(value, { ...options, ...(managedFailure ? { useful: false } : {}), progress })
+          ?? { digest: createHash('sha256').update(`unavailable-tool-output:${callId}`).digest('hex'), useful: false, progress };
+        return this.engine.observeToolCall(roomId, taskId, work, callId, managedFailure ? { ...observation, managedFailure } : observation);
+      };
+      let result: T;
+      try { result = await run(); }
+      catch (error) {
+        if (!this.detached && !controller.signal.aborted && work.replay !== 'unsafe' && !(error instanceof WorkFailure && error.resultUncertain)) {
+          const after = currentWork();
+          const webFailure = this.adapter.supportsReadFinalization && (tool === 'web_fetch' || tool === 'web_search')
+            && lastWebRequest?.tool === tool && error instanceof WorkFailure ? recoverableWebFailure(tool, error.message) : undefined;
+          if (!localPhysicalPending(after)) settle(after, { value: { failed: true, code: webFailure ?? (error instanceof WorkFailure ? error.code : undefined) ?? 'TOOL_CALL_FAILED' },
+            options: { useful: false }, ...(webFailure ? { managedFailure: true } : {}) });
+        }
+        throw error;
+      }
+      if (controller.signal.aborted) controller.signal.throwIfAborted();
+      const after = currentWork();
+      const settled = settle(after, project?.(result, after) ?? { value: result,
+        options: { kind: tool === 'readCheckSource' ? 'checkSource' : 'local' } });
+      if (!settled.ok) throw new WorkFailure(settled.code, false, false, undefined, settled.code);
+      return result;
+    };
     let output: WorkOutput;
     let skillSearchSequence = 0;
     let webSequence = 0;
@@ -279,18 +403,27 @@ export class WorkRunner {
       const response = send({ type: 'CONSUME', capability, intentId: work.id,
         id: `request:${work.id}:${work.attempt}:${requestId}`, at: this.clock(),
         fence: { epoch: work.epoch, goalVersion: work.goalVersion } });
-      if (!response.ok) throw new WorkFailure(response.code);
+      if (!response.ok || response.duplicate) throw new WorkFailure(response.duplicate ? 'REQUEST_ALREADY_AUTHORIZED' : response.code);
       lastWebRequest = { id: `request:${work.id}:${work.attempt}:${requestId}`, tool: capability };
       report({ phase: 'budget.authorized', requestId, category: capability });
       return lastWebRequest;
     };
     const observeCoordination = this.observeCoordination;
-    const scope: WorkScope = { sessionId: taskId, observeModel: observation => {
+    const scope: WorkScope = { sessionId: taskId, runToolCall, observeModel: observation => {
       if (observation.phase === 'model.protocol' && observation.valid && observation.terminal) modelRequestId = observation.requestId;
       report(observation);
-    }, authorizeAdditionalRequest: requestId => {
-      const response = send({ type: 'CONSUME', intentId: work.id, id: `request:${work.id}:${work.attempt}:${requestId}`, at: this.clock(), fence: { epoch: work.epoch, goalVersion: work.goalVersion } });
-      if (!response.ok) throw new WorkFailure(response.code);
+    }, readFinalization: () => beginReadCloseout(), beginReadFinalization: () => beginReadCloseout('evidenceProtocol'),
+    readProgressDeadline: () => {
+      const progress = currentWork().readProgress;
+      return progress?.lastAdvancedAt === undefined || progress.finalization ? undefined : progress.lastAdvancedAt + readStallMs;
+    }, authorizeAdditionalRequest: (requestId, purpose) => {
+      controller.signal.throwIfAborted();
+      const response = send({ type: 'CONSUME', intentId: work.id, id: `request:${work.id}:${work.attempt}:${requestId}`, at: this.clock(),
+        ...(purpose === 'readFinalization' ? { readFinalization: true as const } : {}), fence: { epoch: work.epoch, goalVersion: work.goalVersion } });
+      if (!response.ok || response.duplicate) {
+        const code = response.duplicate ? 'REQUEST_ALREADY_AUTHORIZED' : response.code;
+        throw new WorkFailure(code, false, false, undefined, code);
+      }
       const category = work.kind === 'tool' ? 'externalTool' : requestId.startsWith('findSkills:') ? 'findSkills' : 'model';
       report({ phase: 'budget.authorized', requestId, category });
     }, regenerateModelOutput: issue => {
@@ -317,58 +450,65 @@ export class WorkRunner {
       if (this.engine.config.skillSearch?.enabled === false || current.config.skillSearch?.enabled === false) throw new WorkFailure('SKILL_SEARCH_DISABLED');
       if (!['owner', 'assistance', 'facilitator'].includes(work.kind)) throw new WorkFailure('SKILL_SEARCH_NOT_ALLOWED');
       if (typeof query !== 'string' || !query.trim()) throw new WorkFailure('INVALID_SKILL_QUERY');
-      signal?.throwIfAborted();
-      scope.authorizeAdditionalRequest(`findSkills:${++skillSearchSequence}`);
-      try { return await findSkills(query, signal ? AbortSignal.any([controller.signal, signal]) : controller.signal, this.skillSearchTransport); }
-      catch (error) {
-        if (error instanceof SkillSearchFailure) throw new WorkFailure(error.code, error.transient);
-        throw error;
-      }
+      const combined = signal ? AbortSignal.any([controller.signal, signal]) : controller.signal;
+      return runToolCall('findSkills', { query: query.trim() }, true, async () => {
+        scope.authorizeAdditionalRequest(`findSkills:${++skillSearchSequence}`);
+        try { return await findSkills(query, combined, this.skillSearchTransport); }
+        catch (error) {
+          if (error instanceof SkillSearchFailure) throw new WorkFailure(error.code, error.transient);
+          throw error;
+        }
+      }, combined, result => ({ value: result, options: { kind: 'skillSearch' } }));
     }, webSearch: async (input, signal) => {
       if (!validWebSearchInput(input)) throw new WorkFailure('invalid_web_search_input');
       const combined = AbortSignal.any([controller.signal, signal]);
-      authorizeWeb('web_search', combined);
-      const result = await this.webTools.search(input, combined);
-      combined.throwIfAborted();
-      return result;
+      if (this.engine.config.webTools?.enabled === false) throw new WorkFailure('WEB_TOOLS_DISABLED');
+      return runToolCall('web_search', { query: input.query.trim(), limit: Math.min(input.limit ?? 5, 5) }, true, async () => {
+        authorizeWeb('web_search', combined);
+        const result = await this.webTools.search(input, combined);
+        combined.throwIfAborted();
+        return result;
+      }, combined, result => ({ value: result.output, options: { kind: 'webSearch' } }));
     }, webFetch: async (input, signal) => {
       if (!validWebFetchInput(input)) throw new WorkFailure('invalid_web_fetch_input');
       const combined = AbortSignal.any([controller.signal, signal]);
-      const request = authorizeWeb('web_fetch', combined);
-      const result = { ...await this.webTools.fetch(input, combined) };
-      // Reserved provenance comes only from the receipt committed below.
-      delete result.hostEvidence;
-      combined.throwIfAborted();
-      this.assertAttached();
+      if (this.engine.config.webTools?.enabled === false) throw new WorkFailure('WEB_TOOLS_DISABLED');
       const requestedResource = resourceIdentity({ kind: 'url', url: input.url });
-      if (requestedResource) {
-        const page = result.output, capture = result.hostCapture;
-        const content = capture?.content ?? page.content;
-        const sourceSnapshot = JSON.stringify({ input, output: page, ...(capture ? { hostCapture: capture } : {}) });
-        const finalResource = resourceIdentity({ kind: 'url', url: capture?.finalUrl ?? page.finalUrl });
-        const protectedPrefix = this.localRuntime?.protectedReadingPrefixes()
-          .filter(prefix => resourceInReadingScope(requestedResource, prefix)).sort((a, b) => b.length - a.length)[0];
-        const authentication = yuqueLoginRedirect(requestedResource, finalResource, capture?.redirects ?? []) ? 'required' : 'unknown';
-        const observation = { id: `${request.id}:acquisition`, operationId: request.id,
-          taskId, workId: work.id, attempt: work.attempt, epoch: work.epoch, goalVersion: work.goalVersion,
-          requestHash: createHash('sha256').update(sourceSnapshot).digest('hex'), source: 'webFetch' as const, requestedResource,
-          ...(finalResource ? { resource: finalResource } : {}), ...(protectedPrefix ? { protectedPrefix } : {}),
-          content: typeof content === 'string' ? content : '',
-          contentHash: typeof content === 'string' ? createHash('sha256').update(content).digest('hex') : null,
-          complete: capture ? capture.url === input.url.trim() && capture.totalChars === capture.content.length
-            : page.offset === 0 && page.nextOffset === null,
-          verifier: { id: 'squad-web-fetch', version: '1' },
-          executionSucceeded: (capture?.status ?? page.status) >= 200 && (capture?.status ?? page.status) < 300, at: this.clock(), sourceSnapshot,
-          configuration: { id: 'task-protocol', version: JSON.stringify([this.engine.config.version, this.engine.config.toolVersion]), authentication } } satisfies Parameters<typeof observeResourceAcquisition>[0];
-        const receipt = observeResourceAcquisition(observation);
-        const saved = this.engine.recordAcquisition(roomId, taskId, receipt);
-        if (!saved.ok) throw new WorkFailure(saved.code);
-        result.hostEvidence = hostEvidenceReference(receipt);
-      }
-      return result;
+      return runToolCall('web_fetch', { url: input.url.trim(), offset: input.offset ?? 0, format: input.format ?? 'auto' }, true, async () => {
+        const request = authorizeWeb('web_fetch', combined);
+        const result = { ...await this.webTools.fetch(input, combined) };
+        // Reserved provenance comes only from the receipt committed below.
+        delete result.hostEvidence;
+        combined.throwIfAborted();
+        this.assertAttached();
+        if (requestedResource) {
+          const page = result.output, capture = result.hostCapture;
+          const content = capture?.content ?? page.content;
+          const sourceSnapshot = JSON.stringify({ input, output: page, ...(capture ? { hostCapture: capture } : {}) });
+          const finalResource = resourceIdentity({ kind: 'url', url: capture?.finalUrl ?? page.finalUrl });
+          const protectedPrefix = this.localRuntime?.protectedReadingPrefixes()
+            .filter(prefix => resourceInReadingScope(requestedResource, prefix)).sort((a, b) => b.length - a.length)[0];
+          const authentication = yuqueLoginRedirect(requestedResource, finalResource, capture?.redirects ?? []) ? 'required' : 'unknown';
+          const observation = { id: `${request.id}:acquisition`, operationId: request.id,
+            taskId, workId: work.id, attempt: work.attempt, epoch: work.epoch, goalVersion: work.goalVersion,
+            requestHash: createHash('sha256').update(sourceSnapshot).digest('hex'), source: 'webFetch' as const, requestedResource,
+            ...(finalResource ? { resource: finalResource } : {}), ...(protectedPrefix ? { protectedPrefix } : {}),
+            content: typeof content === 'string' ? content : '',
+            contentHash: typeof content === 'string' ? createHash('sha256').update(content).digest('hex') : null,
+            complete: capture ? capture.url === input.url.trim() && capture.totalChars === capture.content.length
+              : page.offset === 0 && page.nextOffset === null,
+            verifier: { id: 'squad-web-fetch', version: '1' },
+            executionSucceeded: (capture?.status ?? page.status) >= 200 && (capture?.status ?? page.status) < 300, at: this.clock(), sourceSnapshot,
+            configuration: { id: 'task-protocol', version: JSON.stringify([this.engine.config.version, this.engine.config.toolVersion]), authentication } } satisfies Parameters<typeof observeResourceAcquisition>[0];
+          const receipt = observeResourceAcquisition(observation);
+          const saved = this.engine.recordAcquisition(roomId, taskId, receipt);
+          if (!saved.ok) throw new WorkFailure(saved.code);
+          result.hostEvidence = hostEvidenceReference(receipt);
+        }
+        return result;
+      }, combined, result => ({ value: result.output, options: { kind: 'webFetch', context: requestedResource } }));
     } };
     if (observeCoordination) Object.defineProperty(scope, 'coordinationView', { get: observeCoordination });
-    const currentWork = (context?: TaskContext) => { this.assertAttached(); return (context ?? this.engine.view(roomId, taskId)!.context).intents.find(i => i.id === work.id)!; };
     if (work.kind === 'check') scope.readCheckEvidence = () => {
       this.assertAttached();
       const context = this.engine.view(roomId, taskId)!.context;
@@ -407,8 +547,10 @@ export class WorkRunner {
       return {};
     };
     let backfillAcquisitions = () => {};
+    let checkTools: Pick<LocalWorkTools, 'invoke' | 'resume'> | undefined;
     if (this.localRuntime) {
       const runtime = this.localRuntime;
+      const activeDocumentCalls = new Set<string>();
       let catalog: Promise<ResidentCatalog> | undefined, directory: string | undefined;
       let directoryUnavailable = false;
       const taskCatalog = () => catalog ??= runtime.skillCatalog(initial.skillCatalogId!)
@@ -483,6 +625,10 @@ export class WorkRunner {
         const remaining = Math.min(work.deadline ?? Infinity, retryDeadline ?? Infinity) - this.clock();
         const maxWait = Number.isFinite(remaining) ? remaining : this.engine.config.limits.workTimeoutMs;
         const signal = AbortSignal.any([controller.signal, externalSignal, AbortSignal.timeout(Math.max(1, Math.min(maxWait, 2_147_483_647)))]);
+        const withProgressDeadline = () => {
+          const due = scope.readProgressDeadline?.();
+          return due === undefined ? signal : AbortSignal.any([signal, AbortSignal.timeout(Math.max(0, Math.min(due - this.clock(), 2_147_483_647)))]);
+        };
         const expireRetry = () => {
           const response = send({ type: 'LOCAL_RETRY_EXPIRED', id: `host-retry-expiry:${operationId}`, at: this.clock(), intentId: work.id, operationId });
           if (!response.ok) throw new WorkFailure(response.code);
@@ -490,9 +636,18 @@ export class WorkRunner {
         };
         let op: LocalOperation | undefined;
         while (true) {
-          controller.signal.throwIfAborted(); externalSignal.throwIfAborted();
-          op = currentWork().localOperations?.find(o => o.id === operationId);
+          controller.signal.throwIfAborted();
+          const member = currentWork();
+          op = member.localOperations?.find(o => o.id === operationId);
           if (!op) throw new WorkFailure('LOCAL_OPERATION_MISSING');
+          if (op.status === 'queued' && readFinalizationReason(member, this.clock())) {
+            const result = { ok: false, code: 'READ_FINALIZATION_REQUIRED', data: {} };
+            const rejected = send({ type: 'LOCAL_REJECTED', id: `read-cutoff:${op.id}:${work.attempt}`, at: this.clock(), intentId: work.id,
+              operationId: op.id, parentAttempt: op.parentAttempt, result });
+            if (!rejected.ok) throw new WorkFailure(rejected.code);
+            return result;
+          }
+          externalSignal.throwIfAborted();
           if (['succeeded', 'failed', 'cancelled'].includes(op.status) && op.result) {
             if (completeCliReceipt(op)) persistCliAcquisitions(op);
             report({ phase: 'local.receiptRead', ...localCorrelation(op), readKind: 'receiptReplay',
@@ -525,9 +680,10 @@ export class WorkRunner {
             if (rejected.ok && (op.hostRetryRequestId || isSavedRead(op.action) && ['EVIDENCE_UNAVAILABLE', 'ARTIFACT_UNAVAILABLE'].includes(result.code))) return result;
             throw new WorkFailure(claim.response.code);
           }
-          try { await runtime.waitForWorkspace(waitKey!, generation, signal); }
+          try { await runtime.waitForWorkspace(waitKey!, generation, withProgressDeadline()); }
           catch (error) {
             if (retryDeadline !== undefined && this.clock() >= retryDeadline && !controller.signal.aborted && !externalSignal.aborted) continue;
+            if (!controller.signal.aborted && readFinalizationReason(currentWork(), this.clock())) continue;
             throw error;
           }
         }
@@ -549,7 +705,7 @@ export class WorkRunner {
             execution = { result, settled: true, effectsKnown: true };
           } else {
             enteredRuntime = true;
-            execution = await runtime.execute(currentWork(), operation, signal, metadata => {
+            execution = await runtime.execute(currentWork(), operation, withProgressDeadline(), metadata => {
               if (!localEnabled(this.engine.config, work.target) || !hostRetrySourceAllowed(context, operation, this.engine.config))
                 throw new LocalToolError('LOCAL_TOOLS_DISABLED');
               if (metadata.hostRead && (metadata.hostRead.configVersion !== this.engine.config.version
@@ -621,70 +777,72 @@ export class WorkRunner {
         else signal.throwIfAborted();
         return result;
       };
-      Object.defineProperty(scope, 'localTools', { value: {
-        get catalog() { return runtime.catalog(); }, get checkpoint() { return currentWork().localCheckpoint; },
-        get toolInventory() { return toolInventory(); },
-        get catalogInventory() { return catalogInventory(); },
-        get sharedToolKnowledge() { return toolKnowledge(); },
-        get toolExperiences() { return toolExperiences(); },
-        get toolGuidance() { return toolGuidance(); },
-        invoke: async (input: LocalAction | SkillInvocation | SkillDescription | CliDescription, messages: LocalMessage[], signal: AbortSignal, requested?: (operationId: string) => void) => {
-          const combined = AbortSignal.any([controller.signal, signal]);
-          combined.throwIfAborted();
-          const current = this.engine.view(roomId, taskId)!.context, member = currentWork(current);
-          if (!localEnabled(this.engine.config, work.target)) throw new WorkFailure('LOCAL_TOOLS_DISABLED');
-          const denied = localParentProblem(current, member, this.clock(), work.attempt);
-          if (denied) throw new WorkFailure(denied);
-          if (input.type === 'describeCli') {
-            if (!canObserveSkillCatalog(current, member, this.clock(), this.engine.config)) throw new WorkFailure('LOCAL_TOOLS_NOT_ALLOWED');
-            return runtime.clean(runtime.describeCli(input));
-          }
-          let binding: GatewayBinding | undefined;
-          if (input.type === 'invokeSkill' || input.type === 'describeTool') {
-            if (!canObserveSkillCatalog(current, member, this.clock(), this.engine.config)) throw new WorkFailure('LOCAL_TOOLS_NOT_ALLOWED');
-            const plan = await resolveSkillInvocation(runtime.registry, await taskCatalog(), input);
-            if ('result' in plan) {
-              this.assertAttached(); combined.throwIfAborted();
-              const fresh = this.engine.view(roomId, taskId)!.context, active = currentWork(fresh);
-              const denied = localParentProblem(fresh, active, this.clock(), work.attempt);
-              if (denied) throw new WorkFailure(denied);
-              if (!canObserveSkillCatalog(fresh, active, this.clock(), this.engine.config)) throw new WorkFailure('LOCAL_TOOLS_NOT_ALLOWED');
-              const { inputs, ...rest } = plan.result.data;
-              const cleaned = runtime.clean(rest);
-              if (!inputs) return { ...plan.result, data: cleaned };
-              const fields = Object.keys(inputs);
-              if (cleaned.name !== rest.name || runtime.clean(fields).some((field, index) => field !== fields[index]))
-                return plan.result.ok ? { ok: false, code: 'SKILL_SCHEMA_UNAVAILABLE', data: {} } : { ...plan.result, data: cleaned };
-              return { ...plan.result, data: { ...cleaned, inputs } };
-            }
-            if (input.type === 'describeTool') throw new WorkFailure('LOCAL_TOOLS_NOT_ALLOWED');
-            input = plan.action; binding = plan.binding;
-          } else if (input.type === 'loadSkill') {
-            // Legacy explicit loads select from the same frozen directory, without running a registered script.
-            const selected = input.skillId, generation = await taskCatalog();
-            const matches = generation.entries.filter(entry => entry.skillId === selected || entry.name === selected);
-            const pinned = member.localSkills?.find(pin => pin.skillId === selected || matches.length === 1 && pin.skillId === matches[0]!.skillId);
-            if (!pinned && matches.length !== 1) return { ok: false, code: matches.length ? 'SKILL_AMBIGUOUS' : 'SKILL_NOT_FOUND', data: {} };
-            const { skillId, skillVersion } = pinned ?? matches[0]!;
-            binding = { skillId, skillVersion, catalogId: generation.id }; input = { type: 'loadSkill', skillId };
-          }
-          const routed = runtime.routeCli(input), namespace = this.engine.localNamespace(roomId, taskId);
-          const invoke = async () => {
+      const invokeLocal = async (modelSelected: boolean, input: LocalAction | SkillInvocation | SkillDescription | CliDescription, messages: LocalMessage[],
+        signal: AbortSignal, requested?: (operationId: string) => void): Promise<LocalToolResult> => {
+        const combined = AbortSignal.any([controller.signal, signal]);
+        combined.throwIfAborted();
+        const current = this.engine.view(roomId, taskId)!.context, member = currentWork(current);
+        if (!localEnabled(this.engine.config, work.target)) throw new WorkFailure('LOCAL_TOOLS_DISABLED');
+        const denied = localParentProblem(current, member, this.clock(), work.attempt);
+        if (denied) throw new WorkFailure(denied);
+        if (readFinalizationReason(member, this.clock())) throw new WorkFailure('READ_FINALIZATION_REQUIRED', false, false, undefined, 'READ_FINALIZATION_REQUIRED');
+        if (input.type === 'describeCli') {
+          if (!canObserveSkillCatalog(current, member, this.clock(), this.engine.config)) throw new WorkFailure('LOCAL_TOOLS_NOT_ALLOWED');
+          const description = input;
+          return runToolCall(description.type, description, true, () => runtime.describeCli(description), combined);
+        }
+        let binding: GatewayBinding | undefined;
+        let skillInputs: Record<string, unknown> | undefined;
+        if (input.type === 'invokeSkill' || input.type === 'describeTool') {
+          if (!canObserveSkillCatalog(current, member, this.clock(), this.engine.config)) throw new WorkFailure('LOCAL_TOOLS_NOT_ALLOWED');
+          const plan = await resolveSkillInvocation(runtime.registry, await taskCatalog(), input);
+          if ('result' in plan) return runToolCall(input.type, input, input.type === 'describeTool', () => {
             this.assertAttached(); combined.throwIfAborted();
-            if (!localEnabled(this.engine.config, work.target)) throw new WorkFailure('LOCAL_TOOLS_DISABLED');
-            let action = routed;
-            if (action.type === 'runCli' && !hostRetry && work.kind !== 'check') {
-              const context = this.engine.view(roomId, taskId)!.context, member = context.intents.find(w => w.id === work.id);
-              const denied = localParentProblem(context, member, this.clock(), work.attempt);
-              if (denied) throw new WorkFailure(denied);
-              const selected = runtime.documentAction(context, member!, action, namespace);
-              if (selected === 'exhausted') return { ok: false, code: 'EVIDENCE_ACQUISITION_STALLED', data: { acquired: false } };
-              action = selected;
-            }
+            const fresh = this.engine.view(roomId, taskId)!.context, active = currentWork(fresh);
+            const denied = localParentProblem(fresh, active, this.clock(), work.attempt);
+            if (denied) throw new WorkFailure(denied);
+            if (!canObserveSkillCatalog(fresh, active, this.clock(), this.engine.config)) throw new WorkFailure('LOCAL_TOOLS_NOT_ALLOWED');
+            const { inputs, ...rest } = plan.result.data;
+            const cleaned = runtime.clean(rest);
+            if (!inputs) return { ...plan.result, data: cleaned };
+            const fields = Object.keys(inputs);
+            if (cleaned.name !== rest.name || runtime.clean(fields).some((field, index) => field !== fields[index]))
+              return plan.result.ok ? { ok: false, code: 'SKILL_SCHEMA_UNAVAILABLE', data: {} } : { ...plan.result, data: cleaned };
+            return { ...plan.result, data: { ...cleaned, inputs } };
+          }, combined);
+          if (input.type === 'describeTool') throw new WorkFailure('LOCAL_TOOLS_NOT_ALLOWED');
+          skillInputs = input.inputs;
+          input = plan.action; binding = plan.binding;
+        } else if (input.type === 'loadSkill') {
+          // Legacy explicit loads select from the same frozen directory, without running a registered script.
+          const selected = input.skillId, generation = await taskCatalog();
+          const matches = generation.entries.filter(entry => entry.skillId === selected || entry.name === selected);
+          const pinned = member.localSkills?.find(pin => pin.skillId === selected || matches.length === 1 && pin.skillId === matches[0]!.skillId);
+          if (!pinned && matches.length !== 1) return runToolCall(input.type, input, true,
+            () => ({ ok: false, code: matches.length ? 'SKILL_AMBIGUOUS' : 'SKILL_NOT_FOUND', data: {} }), combined);
+          const { skillId, skillVersion } = pinned ?? matches[0]!;
+          binding = { skillId, skillVersion, catalogId: generation.id }; input = { type: 'loadSkill', skillId };
+        }
+        const routed = runtime.routeCli(input), namespace = this.engine.localNamespace(roomId, taskId);
+        const invoke = async (joinedDocumentCall = false) => {
+          this.assertAttached(); combined.throwIfAborted();
+          if (!localEnabled(this.engine.config, work.target)) throw new WorkFailure('LOCAL_TOOLS_DISABLED');
+          let action = routed;
+          if (action.type === 'runCli' && !hostRetry && work.kind !== 'check') {
+            const context = this.engine.view(roomId, taskId)!.context, member = context.intents.find(w => w.id === work.id);
+            const denied = localParentProblem(context, member, this.clock(), work.attempt);
+            if (denied) throw new WorkFailure(denied);
+            const selected = runtime.documentAction(context, member!, action, namespace);
+            if (selected === 'exhausted') return runToolCall(action.type, toolCallArguments(action, binding, skillInputs), false,
+              () => ({ ok: false, code: 'EVIDENCE_ACQUISITION_STALLED', data: { acquired: false } }), combined);
+            action = selected;
+          }
+          let operationId: string | undefined;
+          const execute = async (): Promise<LocalToolResult> => {
             let op: LocalOperation;
             try {
               op = this.engine.requestLocal(roomId, taskId, work.id, work.attempt, action, messages,
-                ['runCli', 'verifyWorkspace'].includes(action.type) ? runtime.workspaceId(work, namespace) : undefined,
+                ['runCli', 'verifyWorkspace', 'readWorkspaceText'].includes(action.type) ? runtime.workspaceId(work, namespace) : undefined,
                 runtime.resourcePolicy(currentWork(), action, namespace), binding);
             } catch (error) {
               // The model may choose a different evidenced action, but cannot execute the rejected one.
@@ -692,16 +850,58 @@ export class WorkRunner {
                 return { ok: false, code: 'CLI_REPEAT_FAILURE_LIMIT', data: { acquired: false } };
               throw error;
             }
+            operationId = op.id;
             report({ phase: 'local.saved', operationId: op.id, action: action.type });
             publishObservation(requested, op.id);
             return executeLocal(op.id, signal);
           };
-          return routed.type === 'runCli' && !hostRetry && work.kind !== 'check'
-            ? runtime.withDocumentRead(routed, work, namespace, initial.goal, combined, invoke) : invoke();
-        },
+          // A waiter sharing the same verified capture resumes its saved pages under the original read authority.
+          if (!modelSelected || joinedDocumentCall && action.type === 'readEvidence') return execute();
+          return runToolCall(action.type, toolCallArguments(action, binding, skillInputs), action.type !== 'runCli', execute, combined, (value, work) => {
+            if (action.type !== 'runCli') return { value, options: { kind: 'local' } };
+            if (!operationId && !value.ok && value.code === 'CLI_REPEAT_FAILURE_LIMIT')
+              return { value, options: { kind: 'local' }, managedFailure: true };
+            const ops = work.localOperations ?? [];
+            const operation = ops.find(op => op.id === operationId);
+            const effects = operation ? cliEffectIdentities(operation) : [];
+            const prior = effects.length ? new Set(ops.filter(op => op.id !== operationId).flatMap(cliEffectIdentities)) : undefined;
+            return { value, options: { kind: 'local', progress: effects.some(effect => !prior?.has(effect)) } };
+          });
+        };
+        if (routed.type !== 'runCli' || hostRetry || work.kind === 'check') return invoke();
+        const key = toolLoopInputKey(routed.type, toolCallArguments(routed, binding, skillInputs));
+        const joined = !!key && activeDocumentCalls.has(key);
+        if (key && !joined) activeDocumentCalls.add(key);
+        try { return await runtime.withDocumentRead(routed, work, namespace, initial.goal, combined, () => invoke(joined)); }
+        finally { if (key && !joined) activeDocumentCalls.delete(key); }
+      };
+      checkTools = { invoke: (...args) => invokeLocal(false, ...args), resume: executeLocal };
+      Object.defineProperty(scope, 'localTools', { value: {
+        get catalog() { return runtime.catalog(); }, get checkpoint() { return currentWork().localCheckpoint; },
+        get toolInventory() { return toolInventory(); },
+        get catalogInventory() { return catalogInventory(); },
+        get sharedToolKnowledge() { return toolKnowledge(); },
+        get toolExperiences() { return toolExperiences(); },
+        get toolGuidance() { return toolGuidance(); },
+        invoke: (...args) => invokeLocal(true, ...args),
         resume: executeLocal,
       } satisfies LocalWorkTools, enumerable: true });
     }
+    const executeAdapter = async (): Promise<WorkOutput> => {
+      const finalization = scope.readFinalization?.();
+      if (finalization) {
+        if (work.kind === 'tool') throw new WorkFailure('TOOL_LOOP_FINALIZATION_REQUIRED');
+        if (!this.adapter.supportsReadFinalization || finalization.requestUsed || finalization.deadline <= this.clock())
+          return evidenceCloseoutOutput(work, scope);
+      } else scope.authorizeAdditionalRequest(initialModelRequestId);
+      const response = work.kind === 'tool'
+        ? await runToolCall('externalTool', work.payload, false, () => this.adapter.execute(work, controller.signal, scope), controller.signal,
+          value => ({ value, options: { useful: false } }))
+        : await this.adapter.execute(work, controller.signal, scope);
+      if (!controller.signal.aborted && scope.readFinalization?.() && (!validWorkOutput(response) || response.type === 'help'
+        || response.type === 'decision' && response.decision.action !== 'continue')) return evidenceCloseoutOutput(work, scope);
+      return response;
+    };
     try {
       backfillAcquisitions();
       if (hostRetry) {
@@ -731,43 +931,47 @@ export class WorkRunner {
         work.payload.acceptanceCriteria = acceptanceCriteria(context);
       }
       if (work.kind === 'check') {
-        await prepareCheckVerification(currentWork, scope.localTools, controller.signal);
+        if (!scope.readFinalization?.()) await prepareCheckVerification(currentWork, checkTools, controller.signal);
         const current = this.engine.view(roomId, taskId)!.context;
         if (!localEnabled(this.engine.config, work.target) && current.deliveryCycle?.evidence?.length
           && current.deliveryCycle.evidence.some(ref => evidenceIndex(current, currentWork()).find(source => source.evidenceId === ref.id)?.command.type !== 'webFetch'))
           throw new WorkFailure('CHECK_EVIDENCE_REVOKED', false, false, undefined, 'CHECK_EVIDENCE_REVOKED');
         const materials = fixedCheckMaterials(current, currentWork());
         work.payload.checkMaterials = materials;
-        scope.authorizeAdditionalRequest(initialModelRequestId);
-        output = await this.adapter.execute(work, controller.signal, scope);
+        output = await executeAdapter();
         const sources = checkCitationSources({ ...materials, evidence: scope.readCheckEvidence?.() ?? materials.evidence });
         const diagnostic = validWorkOutput(output) && output.type === 'check'
           ? judgmentsDiagnostic(materials.requirements, output.criteriaResults, sources) : { code: 'CHECK_INVALID_CRITERIA_RESULTS' };
         if (diagnostic) throw new WorkFailure(diagnostic.code, true, false, diagnostic);
-        if (output.type === 'check' && output.criteriaResults.every(item => item.status === 'passed'))
-          await finishCheckVerification(currentWork, scope.localTools, controller.signal);
+        if (output.type === 'check' && output.criteriaResults.every(item => item.status === 'passed') && !scope.readFinalization?.())
+          await finishCheckVerification(currentWork, checkTools, controller.signal);
       } else {
-        scope.authorizeAdditionalRequest(initialModelRequestId);
-        output = await this.adapter.execute(work, controller.signal, scope);
+        output = await executeAdapter();
       }
     }
     catch (error) {
       if (this.detached || error instanceof ExecutionDetached) { this.controllers.delete(executionKey); return true; }
       if (controller.signal.reason instanceof ApprovalSuspended) { this.controllers.delete(executionKey); return true; }
-      if (controller.signal.aborted && !this.engine.view(roomId, taskId)!.context.intents.some(i => i.id === work.id && localPhysicalPending(i))) {
-        submitResult({ id: `${work.id}:cancelled:${work.attempt}`, at: this.clock(), type: 'SETTLE', intentId: work.id });
+      const domainFailure = error instanceof WorkFailure && (error.code === 'TOOL_RECOVERY_EXHAUSTED' || !this.adapter.supportsReadFinalization && error.transient);
+      if (work.kind !== 'tool' && !domainFailure && !controller.signal.aborted && !(error instanceof WorkFailure && error.resultUncertain) && !localPhysicalPending(currentWork())
+        && scope.readFinalization?.()) {
+        output = evidenceCloseoutOutput(work, scope);
       } else {
-        const failedAt = this.clock();
-        const current = this.engine.view(roomId, taskId)!.context;
-        const expired = !current.stopped && current.outcome === null && windowExpired(current, failedAt);
-        const code = expired ? 'WINDOW_EXPIRED' : error instanceof WorkFailure ? error.code : undefined;
-        submitResult({ id: `${work.id}:failed:${work.attempt}`, at: failedAt, type: 'WORK_FAILED', intentId: work.id,
-          reason: String(error), ...(code ? { code } : {}), transient: code !== 'WINDOW_EXPIRED' && error instanceof WorkFailure && error.transient,
-          ...(error instanceof WorkFailure && error.checkDiagnostic ? { checkDiagnostic: error.checkDiagnostic } : {}),
-          resultUncertain: work.replay === 'unsafe' || (error instanceof WorkFailure && error.resultUncertain), fence: { epoch: work.epoch, goalVersion: work.goalVersion } });
+        if (controller.signal.aborted && !localPhysicalPending(currentWork())) {
+          submitResult({ id: `${work.id}:cancelled:${work.attempt}`, at: this.clock(), type: 'SETTLE', intentId: work.id });
+        } else {
+          const failedAt = this.clock();
+          const current = this.engine.view(roomId, taskId)!.context;
+          const expired = !current.stopped && current.outcome === null && windowExpired(current, failedAt);
+          const code = expired ? 'WINDOW_EXPIRED' : error instanceof WorkFailure ? error.code : undefined;
+          submitResult({ id: `${work.id}:failed:${work.attempt}`, at: failedAt, type: 'WORK_FAILED', intentId: work.id,
+            reason: String(error), ...(code ? { code } : {}), transient: code !== 'WINDOW_EXPIRED' && error instanceof WorkFailure && error.transient,
+            ...(error instanceof WorkFailure && error.checkDiagnostic ? { checkDiagnostic: error.checkDiagnostic } : {}),
+            resultUncertain: work.replay === 'unsafe' || (error instanceof WorkFailure && error.resultUncertain), fence: { epoch: work.epoch, goalVersion: work.goalVersion } });
+        }
+        this.controllers.delete(executionKey);
+        return true;
       }
-      this.controllers.delete(executionKey);
-      return true;
     }
     if (this.detached) { this.controllers.delete(executionKey); return true; }
     const base = { id: `result:${work.id}:${work.attempt}`, at: this.clock(), workId: work.id, fence: { epoch: work.epoch, goalVersion: work.goalVersion } };

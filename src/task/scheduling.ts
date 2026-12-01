@@ -1,13 +1,23 @@
 import type { TaskView } from '../engine.js';
-import { localAwaitingApproval, localPhysicalPending } from '../local-operation.js';
+import { localAwaitingApproval, localPhysicalPending, localUnsettled } from '../local-operation.js';
 import { hostRetryBatchRetirable } from '../host-retry.js';
 import type { Intent, TaskContext, TeamConfig } from '../types.js';
 import { reviewWasReplaced } from './assistance.js';
 import { workLaneAvailable } from './facts.js';
 import { taskProtocolChanged } from './protocol.js';
-import { processingWindow, progressCoordinationAllowed, taskHumanGate } from './resilience.js';
+import { processingWindow, progressCoordinationAllowed, taskHumanGate, windowExpired } from './resilience.js';
+import { readProgressWake } from './read-progress.js';
 
 export const windowExpiryUnobserved = (c: TaskContext) => c.outcome === null && !processingWindow(c).failure;
+
+export function readFinalizationWake(c: TaskContext, work: Intent, at: number): number | undefined {
+  const wake = readProgressWake(work, at);
+  if (wake === undefined) return;
+  if (c.stopped || c.outcome !== null || taskHumanGate(c) || localUnsettled(work)
+    || work.epoch !== c.epoch || work.goalVersion !== c.goalVersion || windowExpired(c, at)
+    || work.deadline !== null && at >= work.deadline) return;
+  return wake;
+}
 
 /** An unrelated inflight member still owns the handoff boundary. A late result may need retirement. */
 export function handoffReady(c: TaskContext, config: TeamConfig): boolean {
@@ -46,6 +56,10 @@ export function nextTaskWake(view: TaskView, config: TeamConfig, at: number): nu
   if (view.phase === 'waitingHuman' && !discussing) return earliest(retryDeadlines);
   if (handoffReady(view.context, config)) return at;
   const work = view.context.intents.filter(i => i.kind !== 'cancel' && !localPhysicalPending(i) && ['pending', 'inflight'].includes(i.status) && i.deadline !== null).map(i => i.deadline!);
+  for (const intent of view.context.intents) {
+    const readWake = readFinalizationWake(view.context, intent, at);
+    if (readWake !== undefined) work.push(readWake);
+  }
   work.push(...retryDeadlines);
   for (const intent of view.context.intents) for (const op of intent.localOperations ?? []) {
     if ((op.status === 'awaitingApproval' || op.status === 'queued' && op.approval?.status === 'approved') && op.approval) work.push(op.approval.expiresAt);

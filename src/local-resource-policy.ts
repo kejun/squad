@@ -8,7 +8,7 @@ export interface LocalResourcePolicyInput {
   isolatedWork: boolean;
   execution: 'sandbox' | 'host';
   sandboxConfinesWorkspace: boolean;
-  action: 'runCli' | 'verifyWorkspace';
+  action: 'runCli' | 'verifyWorkspace' | 'readWorkspaceText';
   sharedResources?: { key: string; mode: 'read' | 'write' }[];
 }
 export interface LocalResourcePolicy {
@@ -38,7 +38,7 @@ export function resolveLocalResourcePolicy(input: LocalResourcePolicyInput): Loc
   const actualCopy = input.execution === 'sandbox' && input.sandboxConfinesWorkspace && input.isolatedWork
     && !!input.copyId && input.copyId !== input.workspaceId;
   let leases: ResourceLease[];
-  if (input.action === 'verifyWorkspace') {
+  if (input.action === 'verifyWorkspace' || input.action === 'readWorkspaceText') {
     leases = [{ key: unconfinedEffectsKey, mode: 'read', phase: 'execute' },
       { key: input.workspaceId, mode: 'read', phase: 'execute' },
       ...(input.copyId ? [{ key: input.copyId, mode: 'read' as const, phase: 'execute' as const }] : [])];

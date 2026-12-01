@@ -58,6 +58,9 @@ const decision: Schema = {
 };
 const criteriaResults = embedded(z.toJSONSchema(judgmentsSchema));
 const manualCheckOutput = response('check', { criteriaResults }, ['criteriaResults']);
+const evidenceCloseoutDecision = response('decision', {
+  decision: closedObject({ action: { const: 'continue' }, reason: nonempty }, ['action', 'reason']),
+}, ['decision']);
 const schemas: Record<WorkOutput['type'], Schema> = {
   interpretation: response('interpretation', { spec: {
     ...embedded(inputIntentJsonSchema),
@@ -75,9 +78,10 @@ const schemas: Record<WorkOutput['type'], Schema> = {
 };
 
 /** Schema for final model results. The host still checks identifiers against the current work. */
-export function workOutputSchema(allowed: readonly WorkOutput['type'][], options: { manualCheck?: boolean; aggregationGroup?: boolean } = {}): Schema {
+export function workOutputSchema(allowed: readonly WorkOutput['type'][], options: { manualCheck?: boolean; aggregationGroup?: boolean; evidenceCloseout?: boolean } = {}): Schema {
   const variants = allowed.map(type => type === 'check' && options.manualCheck ? manualCheckOutput
-    : type === 'answer' && options.aggregationGroup ? groupAnswer : schemas[type]);
+    : type === 'answer' && options.aggregationGroup ? groupAnswer
+    : type === 'decision' && options.evidenceCloseout ? evidenceCloseoutDecision : schemas[type]);
   const schema = variants.length === 1 ? variants[0]! : { oneOf: variants };
   return allowed.some(type => type === 'deliver' || type === 'answer' && !options.aggregationGroup || type === 'check' && !options.manualCheck)
     ? { ...schema, $defs: { artifactDraft } } : schema;

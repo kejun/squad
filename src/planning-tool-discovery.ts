@@ -1,6 +1,6 @@
 import { Worker } from 'node:worker_threads';
 import { clearTimeout, setTimeout } from 'node:timers';
-import { clidexDescription, isGenericCatalogUsage, type CatalogRecallMatch, type CatalogRecallQuery } from './catalog-bm25.js';
+import { cliUsageSupplement, isGenericCatalogUsage, privateCliSearchTerms, type CatalogRecallMatch, type CatalogRecallQuery } from './catalog-bm25.js';
 import { cliUsageSummary } from './cli-discovery-usage.js';
 import { requiredHostCliReason, type CliCatalogEntry } from './cli-catalog.js';
 import type { ResidentCatalog } from './skill-gateway.js';
@@ -15,7 +15,7 @@ const asciiName = /[A-Za-z0-9][A-Za-z0-9._+-]*/g;
 const compare = (a: string, b: string): number => a < b ? -1 : a > b ? 1 : 0;
 
 interface Lane<T> { status: 'ready' | 'unavailable'; candidates: T[] }
-interface CliCandidate { command: string; description: string; installation: 'found' | 'unknown'; descriptionSource?: 'clidex' }
+interface CliCandidate { command: string; description: string; installation: 'found' | 'unknown'; descriptionSource?: 'clidex' | 'private' }
 interface SkillCandidate { name: string }
 type CatalogVariant = CliCatalogEntry & { installation: CliCandidate['installation'] };
 export interface PlanningDiscovery {
@@ -104,6 +104,7 @@ function cliVariant(entry: CliCatalogEntry, execution: 'host' | 'sandbox'): Cata
   const usage = cliUsageSummary(observed?.usage ?? entry);
   return { command: entry.command, description: usage.description, installation: observed ? 'found' : 'unknown',
     ...(usage.documentation ? { documentation: usage.documentation } : {}), ...(usage.clidex ? { clidex: usage.clidex } : {}),
+    ...(usage.privateUsage ? { privateUsage: usage.privateUsage } : {}),
     ...(usage.scenarios ? { scenarios: usage.scenarios } : {}), ...(entry.domains ? { domains: entry.domains } : {}),
     ...(entry.requirements ? { requirements: entry.requirements } : {}) };
 }
@@ -115,20 +116,21 @@ function words(text: string): Set<string> {
 
 function describe(entry: CatalogVariant): CliCandidate {
   const { command, description, installation } = entry;
-  const supplemental = clidexDescription(entry);
-  return { command, description: Array.from((supplemental ?? description).replace(/\s+/gu, ' ').trim()).slice(0, 128).join(''), installation,
-    ...(supplemental ? { descriptionSource: 'clidex' as const } : {}) };
+  const supplemental = cliUsageSupplement(entry);
+  return { command, description: Array.from((supplemental?.description ?? description).replace(/\s+/gu, ' ').trim()).slice(0, 128).join(''), installation,
+    ...(supplemental ? { descriptionSource: supplemental.source } : {}) };
 }
 
 function lexicalMatches<T>(entries: readonly T[], exact: ReadonlySet<string>, terms: readonly string[],
-  name: (entry: T) => string, purpose: (entry: T) => string): T[] {
+  name: (entry: T) => string, purpose: (entry: T) => string, aliases?: (entry: T) => string[] | undefined): T[] {
   const ranked = entries.map(entry => {
     const label = name(entry);
     const metadata = `${label} ${purpose(entry)}`.toLowerCase();
     const score = terms.reduce((total, term) => total + Number(metadata.includes(term)), 0);
-    return { entry, label, exact: exact.has(label), score };
+    const nameMatch = exact.has(label) ? 2 : aliases?.(entry)?.some(alias => exact.has(alias)) ? 1 : 0;
+    return { entry, label, exact: nameMatch, score };
   }).filter(match => match.exact || match.score)
-    .sort((a, b) => Number(b.exact) - Number(a.exact) || b.score - a.score || compare(a.label, b.label));
+    .sort((a, b) => b.exact - a.exact || b.score - a.score || compare(a.label, b.label));
   const candidates = new Map<string, T>();
   for (const { entry, label } of ranked) {
     if (!candidates.has(label)) candidates.set(label, entry);
@@ -146,6 +148,7 @@ function sourceDomains(text: string): Set<string> {
 export class PlanningToolDiscovery {
   private readonly sandbox: CatalogVariant[] = [];
   private readonly hostNames = new Set<string>();
+  private readonly hostAliases = new Map<string, string[]>();
   private readonly hostDomains = new Map<string, string[]>();
   private readonly hostIndex?: HostCliIndex;
   private readonly searches = new Set<Promise<PlanningDiscovery>>();
@@ -157,6 +160,11 @@ export class PlanningToolDiscovery {
       if (host) {
         hostEntries.push(host);
         this.hostNames.add(host.command);
+        for (const alias of host.privateUsage?.aliases ?? []) {
+          const commands = this.hostAliases.get(alias) ?? [];
+          commands.push(host.command);
+          this.hostAliases.set(alias, commands);
+        }
         for (const domain of host.domains ?? []) {
           const name = domain.toLowerCase();
           const commands = this.hostDomains.get(name) ?? [];
@@ -183,9 +191,10 @@ export class PlanningToolDiscovery {
     if (!this.hostIndex) return this.hostNames.size ? unavailable() : ready([]);
     const names = [...commandNames];
     const exact = names.filter(name => this.hostNames.has(name));
+    const byAlias = names.flatMap(name => (this.hostAliases.get(name) ?? []).slice(0, candidateLimit));
     const domains = new Set([...sourceDomains(text), ...names.map(name => name.toLowerCase())]);
     const byDomain = [...domains].flatMap(domain => (this.hostDomains.get(domain) ?? []).slice(0, candidateLimit));
-    const commands = [...new Set([...exact, ...byDomain])].slice(0, candidateLimit);
+    const commands = [...new Set([...exact, ...byAlias, ...byDomain])].slice(0, candidateLimit);
     const matches = await this.hostIndex.recall({ terms, commands });
     return matches ? ready(matches.map(({ entry }) => describe(entry as CatalogVariant))) : unavailable();
   }
@@ -214,10 +223,10 @@ export class PlanningToolDiscovery {
     });
     const sandbox = async (): Promise<Lane<CliCandidate>> => this.sandboxAvailable ? ready(lexicalMatches(this.sandbox, names, terms, entry => entry.command,
       entry => {
-        const supplemental = clidexDescription(entry);
+        const supplemental = cliUsageSupplement(entry)?.description;
         const local = supplemental || !isGenericCatalogUsage(entry) ? [supplemental ?? entry.description, ...(entry.domains ?? [])] : [];
-        return [...local, entry.clidex?.alias].join(' ');
-      }).map(describe)) : unavailable();
+        return [...local, entry.clidex?.alias, ...privateCliSearchTerms(entry)].join(' ');
+      }, entry => entry.privateUsage?.aliases).map(describe)) : unavailable();
     const skills = async () => ready(lexicalMatches((await skillCatalog()).entries, names, terms, entry => entry.name,
       entry => entry.description).map(({ name }) => ({ name })));
     const complete = Promise.allSettled([

@@ -1,9 +1,12 @@
 import assert from 'node:assert/strict';
-import { mkdir, mkdtemp, readFile, symlink, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, realpath, symlink, writeFile } from 'node:fs/promises';
+import type { Server } from 'node:http';
+import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { LocalRuntime } from '../src/local-runtime.js';
 import { OpenAICompatibleAdapter } from '../src/model-adapter.js';
+import { createWebServer } from '../src/web/http.js';
 import { WebService } from '../src/web/service.js';
 import { fixtureCheck, fixtureWorkInput } from './delivery-protocol-fixture.js';
 import { hostUntil } from './host-approval-fixture.js';
@@ -14,6 +17,7 @@ import { modelResponse } from './model-regeneration-fixture.js';
 
 export type CliEnvironment = 'host' | 'sandbox';
 type Example = { description: string; command: string };
+interface FixtureOptions { sandboxAvailable?: boolean; privateCliUsageFile?: string; loopback?: boolean }
 
 export const indexOrigin = {
   version: 1, generated: '2026-11-30T18:59:27Z', sourceSha256: 'de55edb4d76979dfb917e6dc8d402546552cf0ba033184a440a3ea3bbeb06e45',
@@ -34,6 +38,9 @@ export class ClidexDiscoveryFixture {
   room = '';
   task = '';
   executions = 0;
+  private server?: Server;
+  private origin?: string;
+  private readonly completed: { task: string; requests: number }[] = [];
 
   private constructor(readonly root: string) {
     this.indexPath = join(root, 'clidex.json');
@@ -59,16 +66,19 @@ export class ClidexDiscoveryFixture {
       bin: { [command]: './main.cjs' }, ...(description ? { description } : {}) }));
     await writeFile(executable, `#!/usr/bin/env node\nrequire('node:fs').appendFileSync(${JSON.stringify(this.marker)}, 'ran');\n`, { mode: 0o755 });
     await symlink(executable, join(this.bin(execution), command));
+    return realpath(executable);
   }
 
   writeIndex(tools: ReturnType<typeof cliIndexEntry>[]) { return writeFile(this.indexPath, JSON.stringify({ ...indexOrigin, tools })); }
 
-  async start(localTools = true) {
+  async start(localTools = true, options: FixtureOptions = {}) {
     this.runtime = await LocalRuntime.create({ dataRoot: join(this.root, 'runtime'), skillRoots: [join(this.root, 'skills')],
       cliDiscovery: { hostPaths: [this.bin('host')], sandboxPaths: [this.bin('sandbox')], manRoots: [],
         systemPackageRoot: join(this.root, 'no-system-packages'), clidexIndexFile: this.indexPath },
       catalogRefreshIntervalMs: 0,
-      backend: { available: true, execute: async () => { this.executions++; throw new Error('Metadata must never execute a command'); } } });
+      ...(options.privateCliUsageFile ? { privateCliUsageFile: options.privateCliUsageFile } : {}),
+      backend: { available: options.sandboxAvailable ?? true,
+        execute: async () => { this.executions++; throw new Error('Metadata must never execute a command'); } } });
     const config = localConfig();
     config.inputAnalysis = { enabled: true };
     config.localTools = { enabled: localTools };
@@ -87,6 +97,15 @@ export class ClidexDiscoveryFixture {
     }, undefined, false, this.runtime);
     await this.service.ready();
     this.room = this.service.createRoom().id;
+    if (options.loopback) {
+      const server = createWebServer(this.service);
+      this.server = server;
+      await new Promise<void>((resolve, reject) => {
+        server.once('error', reject);
+        server.listen(0, '127.0.0.1', () => { server.off('error', reject); resolve(); });
+      });
+      this.origin = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+    }
   }
 
   describe(text: string, inputs: { command: string; execution: CliEnvironment }) {
@@ -96,12 +115,21 @@ export class ClidexDiscoveryFixture {
   async submit(text: string, firstOwnerOutput?: Record<string, unknown>) {
     assert(this.service);
     if (firstOwnerOutput) this.replies.push(firstOwnerOutput);
-    const submitted = this.service.submit(this.room, { id: 'clidex-input', text,
+    const input = { id: `clidex-input-${this.completed.length + 1}`, text };
+    const requestStart = this.requests.length;
+    let submitted: ReturnType<WebService['submit']>;
+    if (this.origin) {
+      const response = await fetch(`${this.origin}/api/rooms/${this.room}/messages`, { method: 'POST',
+        headers: { 'content-type': 'application/json', origin: this.origin }, body: JSON.stringify(input) });
+      assert.equal(response.status, 200);
+      submitted = await response.json() as typeof submitted;
+    } else submitted = this.service.submit(this.room, { ...input,
       ...(firstOwnerOutput ? { goal: { text, constraints: [], criteria: [], requiredArtifacts: 0 } } : {}) });
     assert(submitted.ok && submitted.taskId);
     this.task = submitted.taskId;
     await hostUntil(() => this.service!.engine.view(this.room, this.task), view => !!view &&
       (view.context.outcome !== null || view.phase === 'waitingHuman'));
+    this.completed.push({ task: this.task, requests: this.requests.length - requestStart });
   }
 
   entries() { assert(this.runtime); return this.runtime.toolInventory().cli.entries; }
@@ -112,19 +140,25 @@ export class ClidexDiscoveryFixture {
     return current.context;
   }
 
-  async assertNoExecution() {
+  async assertNoExecution(metadataActions: string[] = []) {
     assert.equal(this.executions, 0);
     await assert.rejects(readFile(this.marker), { code: 'ENOENT' });
-    if (!this.task) return;
-    const context = this.context();
-    assert.deepEqual(context.intents.flatMap(work => work.localOperations ?? []), []);
-    assert(!context.trace.some(event => event.event === 'LOCAL_REQUEST'));
-    assert.equal(this.service?.snapshot(this.room).hostApprovals?.length ?? 0, 0);
-    assert.equal(context.usage.ordinary, this.requests.length);
+    for (const { task, requests } of this.completed) {
+      const context = this.service?.engine.view(this.room, task)?.context;
+      assert(context);
+      const expected = task === this.task ? metadataActions : [];
+      assert.deepEqual(context.intents.flatMap(work => work.localOperations?.map(operation => operation.action.type) ?? []), expected);
+      if (!expected.length) assert(!context.trace.some(event => event.event === 'LOCAL_REQUEST'));
+      assert.equal(context.usage.ordinary, requests);
+    }
+    if (this.task) assert.equal(this.service?.snapshot(this.room).hostApprovals?.length ?? 0, 0);
   }
 
   async close() {
-    try { await this.service?.close(); } finally {
+    try {
+      if (this.server?.listening) await new Promise<void>(resolve => this.server!.close(() => resolve()));
+      await this.service?.close();
+    } finally {
       try { await this.runtime?.close(); } finally { await removeFixture(this.root); }
     }
   }

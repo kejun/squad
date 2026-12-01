@@ -18,15 +18,16 @@ import type { HostAcquisition } from './resource-acquisition.js';
 import { collectExecutionMemory, rememberFinishedExecution, taskExecutionMemory } from './execution-memory.js';
 import type { ToolInventorySnapshot } from './tool-inventory.js';
 import { processingWindow, progressCoordinationAllowed, resiliencePolicy, taskHumanGate } from './task/resilience.js';
-import { handoffReady, nextTaskWake, pendingWork, windowExpiryUnobserved } from './task/scheduling.js';
+import { handoffReady, nextTaskWake, pendingWork, readFinalizationWake, windowExpiryUnobserved } from './task/scheduling.js';
 import { permissionProblem } from './task/policy.js';
+import type { ToolLoopCall, ToolLoopObservation } from './task/tool-loop.js';
 import type { DeletionIntent, SavedRoomDeletion } from './room-deletion.machine.js';
 import { runtimeCleanupPlan } from './runtime-ownership.js';
 import { unconfinedEffectsKey, type LocalResourcePolicy } from './local-resource-policy.js';
 
 interface StoredTask { version: 1 | 2 | 3; snapshot: unknown }
 const protocolBoundEvents = new Set<TaskEvent['type']>([
-  'CLAIM', 'CONSUME', 'REGENERATE_MODEL_OUTPUT', 'LOCAL_REQUEST', 'LOCAL_CLAIM', 'LOCAL_STARTED',
+  'CLAIM', 'CONSUME', 'REGENERATE_MODEL_OUTPUT', 'BEGIN_READ_FINALIZATION', 'ADMIT_TOOL_CALL', 'OBSERVE_TOOL_CALL', 'LOCAL_REQUEST', 'LOCAL_CLAIM', 'LOCAL_STARTED',
   'LOCAL_APPROVAL_REQUIRED', 'LOCAL_APPROVAL_DECISION', 'LOCAL_PREPARED', 'DELIVER', 'CHECK_RESULT', 'HELP_RESULT', 'WORK_FAILED',
 ]);
 export interface CommandResult extends Reply { taskId?: string; duplicate?: boolean; sourceCandidates?: ArtifactSourceMetadata[]; roomId?: string; deletionVersion?: number }
@@ -354,7 +355,8 @@ export class TeamEngine {
     }));
   }
   send(roomId: string, taskId: string, event: TaskEvent): CommandResult {
-    if (event.type.startsWith('EXECUTION_') || event.type === 'RECORD_ACQUISITION' || event.type === 'START_QUEUED')
+    if (event.type.startsWith('EXECUTION_') || event.type === 'RECORD_ACQUISITION' || event.type === 'START_QUEUED'
+      || event.type === 'BEGIN_READ_FINALIZATION' || event.type === 'ADMIT_TOOL_CALL' || event.type === 'OBSERVE_TOOL_CALL')
       return { ok: false, code: 'HOST_ONLY_EVENT', detail: 'This event requires the trusted engine' };
     return this.dispatch(roomId, taskId, event);
   }
@@ -372,6 +374,22 @@ export class TeamEngine {
   recordAcquisition(roomId: string, taskId: string, receipt: HostAcquisition): CommandResult {
     return this.dispatch(roomId, taskId, { type: 'RECORD_ACQUISITION', id: `acquisition:${receipt.id}`, at: this.clock(),
       intentId: receipt.workId, attempt: receipt.attempt, fence: { epoch: receipt.epoch, goalVersion: receipt.goalVersion }, receipt });
+  }
+  beginReadFinalization(roomId: string, taskId: string, work: Pick<Intent, 'id' | 'attempt' | 'epoch' | 'goalVersion'>,
+    reason?: 'evidenceProtocol'): CommandResult {
+    return this.dispatch(roomId, taskId, { type: 'BEGIN_READ_FINALIZATION', id: `read-finalization:${work.id}:${work.attempt}:${reason ?? 'due'}`,
+      at: this.clock(), intentId: work.id, attempt: work.attempt, fence: { epoch: work.epoch, goalVersion: work.goalVersion },
+      ...(reason ? { reason } : {}) });
+  }
+  admitToolCall(roomId: string, taskId: string, work: Pick<Intent, 'id' | 'attempt' | 'epoch' | 'goalVersion'>,
+    callId: string, call: ToolLoopCall): CommandResult {
+    return this.dispatch(roomId, taskId, { type: 'ADMIT_TOOL_CALL', id: `admit:${callId}`, at: this.clock(),
+      intentId: work.id, attempt: work.attempt, fence: { epoch: work.epoch, goalVersion: work.goalVersion }, callId, call });
+  }
+  observeToolCall(roomId: string, taskId: string, work: Pick<Intent, 'id' | 'attempt' | 'epoch' | 'goalVersion'>,
+    callId: string, observation: ToolLoopObservation): CommandResult {
+    return this.dispatch(roomId, taskId, { type: 'OBSERVE_TOOL_CALL', id: `observe:${callId}`, at: this.clock(),
+      intentId: work.id, attempt: work.attempt, fence: { epoch: work.epoch, goalVersion: work.goalVersion }, callId, observation });
   }
   private dispatch(roomId: string, taskId: string, event: TaskEvent): CommandResult {
     const deletion = this.roomDeletion(roomId);
@@ -460,6 +478,7 @@ export class TeamEngine {
         return reply;
       }, result => {
         if (!result.ok && event.type === 'RECORD_ACQUISITION' && result.code === 'ACQUISITION_WORK_UNAVAILABLE') return false;
+        if (!result.ok && ['BEGIN_READ_FINALIZATION', 'ADMIT_TOOL_CALL', 'OBSERVE_TOOL_CALL'].includes(event.type)) return false;
         return event.type !== 'CLAIM' || result.ok || !['WORK_BUSY', 'WORK_NOT_PENDING', 'HOST_APPROVAL_REQUIRED', 'WAIT_FOR_BOUNDARY'].includes(result.code);
       });
     }, proof);
@@ -670,6 +689,10 @@ export class TeamEngine {
       }
     }
     const latest = this.view(roomId, c.taskId)!;
+    for (const work of latest.context.intents) {
+      const readWake = readFinalizationWake(latest.context, work, at);
+      if (readWake !== undefined && readWake <= at) this.beginReadFinalization(roomId, c.taskId, work);
+    }
     if (latest.phase === 'running' && latest.context.nextCheckAt <= at && progressCoordinationAllowed(latest.context, at))
       this.send(roomId, c.taskId, { type: 'TICK', id: `progress:${c.taskId}:${latest.context.epoch}:${latest.context.nextCheckAt}`, at });
     const supervised = this.view(roomId, c.taskId)!.context;

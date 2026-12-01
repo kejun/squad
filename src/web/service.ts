@@ -4,7 +4,7 @@ import { serviceLifecycleMachine } from './service-lifecycle.js';
 import { currentDeliveryIssues } from '../delivery-acceptance.js';
 import { hostSessionActive } from '../host-session.js';
 import type { LocalRuntime } from "../local-runtime.js";
-import { heldLocalResourceLeases, isSavedRead, localAwaitingApproval, localWorkspaceWaiting, taskResourceWaiting } from '../local-operation.js';
+import { heldLocalResourceLeases, isSavedRead, localAwaitingApproval, localWorkspaceWaiting, taskResourceWaiting, type LocalAction } from '../local-operation.js';
 import { findHostRetry, hostRetryProblem } from '../host-retry.js';
 import { createHash, randomUUID } from "node:crypto";
 import { setTimeout as hostTimeout, clearTimeout as clearHostTimeout } from 'node:timers';
@@ -47,6 +47,14 @@ import type {
 
 function publicIntentSpec({ okr: _internal, ...spec }: InputIntentSpec) {
   return spec;
+}
+
+function traceReadMetadataOnly(action: LocalAction): boolean {
+  return isSavedRead(action) || action.type === 'readWorkspaceText';
+}
+
+function savedReadReceipt(code: string): boolean {
+  return code.startsWith('EVIDENCE_') || code.startsWith('ARTIFACT_') || code.startsWith('WORKSPACE_TEXT_');
 }
 
 export class WebError extends Error {
@@ -216,7 +224,9 @@ export class WebService {
             const { artifact: _artifact, ...receipt } = reconciliation;
             if (reply.ok) {
               reconciled = true;
-              this.append(room.id, work, 'tool-result', '已核对本地操作回执', JSON.stringify({ operationId: op.id, ...receipt }));
+              const visible = traceReadMetadataOnly(op.action) && receipt.result
+                ? { ...receipt, result: { ok: receipt.result.ok, code: receipt.result.code } } : receipt;
+              this.append(room.id, work, 'tool-result', '已核对本地操作回执', JSON.stringify({ operationId: op.id, ...visible }));
             }
           } else this.append(room.id, work, 'error', '本地操作等待核对', JSON.stringify({ operationId: op.id, sessionId: op.sessionId, status: 'uncertain' }));
         }
@@ -226,7 +236,7 @@ export class WebService {
           if (!op.result || !['succeeded', 'failed', 'cancelled'].includes(op.status)) continue;
           const shown = this.db.prepare("SELECT 1 FROM web_events WHERE roomId=? AND workId=? AND kind='tool-result' AND instr(detail,?)>0 LIMIT 1").get(room.id, work.id, op.id);
           if (!shown) {
-            const receipt = isSavedRead(op.action) ? { ok: op.result.ok, code: op.result.code } : op.result;
+            const receipt = traceReadMetadataOnly(op.action) ? { ok: op.result.ok, code: op.result.code } : op.result;
             this.append(room.id, work, 'tool-result', '本地操作持久回执', JSON.stringify({ operationId: op.id, ...receipt }));
           }
         }
@@ -766,6 +776,7 @@ export class WebService {
     let runner = this.runners.get(roomId);
     if (runner) return runner;
     const observed: WorkAdapter = {
+      ...(this.adapter.supportsReadFinalization ? { supportsReadFinalization: this.adapter.supportsReadFinalization } : {}),
       execute: async (work, signal, scope) => {
         this.append(
           roomId,
@@ -785,6 +796,11 @@ export class WebService {
           ...(scope.skillDirectory ? { skillDirectory: scope.skillDirectory } : {}),
           ...(scope.planningDiscovery ? { planningDiscovery: scope.planningDiscovery } : {}),
           ...(scope.receiptSources ? { receiptSources: scope.receiptSources } : {}),
+          ...(scope.readCheckEvidence ? { readCheckEvidence: scope.readCheckEvidence } : {}),
+          ...(scope.readFinalization ? { readFinalization: scope.readFinalization } : {}),
+          ...(scope.readProgressDeadline ? { readProgressDeadline: scope.readProgressDeadline } : {}),
+          ...(scope.beginReadFinalization ? { beginReadFinalization: scope.beginReadFinalization } : {}),
+          ...(scope.runToolCall ? { runToolCall: scope.runToolCall } : {}),
           ...(scope.observeModel ? { observeModel: scope.observeModel } : {}),
           ...(scope.recordToolFailure ? { recordToolFailure: scope.recordToolFailure } : {}),
           ...(scope.localTools ? { localTools: {
@@ -796,7 +812,7 @@ export class WebService {
             get catalogInventory() { return scope.localTools!.catalogInventory; },
             get toolGuidance() { return scope.localTools!.toolGuidance; },
             invoke: async (action, messages, toolSignal, requested) => {
-              const labels = { invokeSkill: "选择宿主技能", describeTool: "查看选定技能的输入规则", describeCli: "查看命令用法参考", discoverHost: "发现宿主能力", listSkills: "查看本地技能", loadSkill: "激活本地技能", readSkillResource: "读取技能资源", readEvidence: "查读执行证据", readArtifact: "查读历史产物", runCli: "执行本地命令", verifyWorkspace: "核对工程版本" };
+              const labels = { invokeSkill: "选择宿主技能", describeTool: "查看选定技能的输入规则", describeCli: "查看命令用法参考", discoverHost: "发现宿主能力", listSkills: "查看本地技能", loadSkill: "激活本地技能", readSkillResource: "读取技能资源", readEvidence: "查读执行证据", readArtifact: "查读历史产物", readWorkspaceText: "读取工作区文本", runCli: "执行本地命令", verifyWorkspace: "核对工程版本" };
               const actionSummary = action.type === "invokeSkill" ? { type: action.type, name: action.name } : action;
               this.append(roomId, work, "tool-start", labels[action.type], JSON.stringify(this.localRuntime!.clean(actionSummary)));
               let operationId: string | undefined;
@@ -806,7 +822,8 @@ export class WebService {
               });
               const schema = action.type === "describeTool";
               const description = action.type === "describeCli";
-              const savedRead = action.type !== "invokeSkill" && !schema && !description && isSavedRead(action);
+              const savedRead = action.type === "invokeSkill" ? savedReadReceipt(result.code)
+                : !schema && !description && traceReadMetadataOnly(action);
               const receipt = schema || description || savedRead || result.code === "SKILL_INPUT_INVALID" ? { ok: result.ok, code: result.code } : result;
               this.append(roomId, work, "tool-result", action.type === "runCli" ? "本地命令结束" : schema ? "已读取技能输入规则" : description ? "命令用法查询结束" : savedRead ? "保存内容查读结束" : "本地技能操作完成", JSON.stringify({ operationId, ...receipt }));
               return result;
@@ -814,7 +831,7 @@ export class WebService {
             resume: async (operationId, toolSignal) => {
               this.append(roomId, work, "tool-start", "续办本地操作", operationId);
               const result = await scope.localTools!.resume(operationId, toolSignal);
-              const receipt = (result.code.startsWith("EVIDENCE_") || result.code.startsWith("ARTIFACT_")) ? { ok: result.ok, code: result.code } : result;
+              const receipt = savedReadReceipt(result.code) ? { ok: result.ok, code: result.code } : result;
               this.append(roomId, work, "tool-result", "已读取本地操作回执", JSON.stringify({ operationId, ...receipt }));
               return result;
             },
@@ -824,8 +841,8 @@ export class WebService {
             scope.regenerateModelOutput(issue);
             this.append(roomId, work, "error", "模型输出格式不合规，重新生成", issue);
           },
-          authorizeAdditionalRequest: (id) => {
-            scope.authorizeAdditionalRequest(id);
+          authorizeAdditionalRequest: (id, purpose) => {
+            scope.authorizeAdditionalRequest(id, purpose);
             this.append(roomId, work, "request", "发起后续请求", id);
           },
           findSkills: async (query, toolSignal) => {

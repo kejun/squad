@@ -338,7 +338,7 @@ export async function namespaceAcceptance() {
   const { ControlledProcessBackend } = await import('./local-tools-fixture.js');
   const root = await mkdtemp(join(tmpdir(), 'squad-namespace-')); const backend = new ControlledProcessBackend();
   const runtime = await LocalRuntime.create({ dataRoot: join(root, 'runtime'), skillRoots: [], backend, clock: () => 0,
-    commandEnv: localFixtureCommandEnv });
+    cliCatalog: [], commandEnv: localFixtureCommandEnv });
   const store = new MemoryStore(), engine = new TeamEngine(store, configuration(), () => 0);
   try {
     for (const room of ['same-id-room-one', 'same-id-room-two']) {

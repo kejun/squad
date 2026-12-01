@@ -57,6 +57,11 @@ const inputsByAction = {
     stream: { enum: ['stdout', 'stderr'] },
     cursor: { type: ['string', 'null'], pattern: limits.evidenceCursor.source, description: evidenceCursorInstructions },
   }, ['sourceOperationId', 'stream']),
+  readWorkspaceText: object({
+    path: { type: 'string', maxLength: limits.pathMaxLength, pattern: '^' + artifactSegment + '(?:/' + artifactSegment + ')*$' },
+    start: { ...offset, description: 'Optional inclusive starting Unicode code point, default 0.' },
+    end: { ...offset, description: 'Optional exclusive ending Unicode code point, at least start. Defaults to the observed file end.' },
+  }, ['path']),
   runCli: {
     ...object({
       executable: localText(),

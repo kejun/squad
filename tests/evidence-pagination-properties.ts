@@ -36,20 +36,27 @@ export function checkPageTrace(seed: number) {
   assert.equal(initial.data.startWithoutCursor, true);
   assert.equal(initial.data.text, undefined);
   assert.equal(m.c.usage.ordinary, charged);
-  const chunks: string[] = [], cursors: Array<string | undefined> = [];
+  const chunks: string[] = [], cursors: Array<string | undefined> = [], pageIds: string[] = [];
   let cursor: string | undefined;
   for (;;) {
     cursors.push(cursor);
     const page = read({ ...first, ...(cursor === undefined ? {} : { cursor }) });
     assert.equal(page.code, 'EVIDENCE_PAGE');
     assert.equal(page.data.offset, chunks.length * 4000);
+    pageIds.push(`page-${seq}`);
     chunks.push(String(page.data.text));
     const next = page.data.nextCursor;
     for (let j = 0, n = pick(4); j < n; j++) {
       const priorIndex = pick(cursors.length), prior = cursors[priorIndex];
       const repeated = read({ ...first, ...(prior === undefined ? {} : { cursor: prior }) });
       assert.equal(repeated.code, 'EVIDENCE_PAGE_ALREADY_READ');
-      assert.equal(repeated.data.text, chunks[priorIndex]);
+      assert.equal(repeated.data.text, undefined);
+      assert.equal(repeated.data.pageOperationId, pageIds[priorIndex]);
+      const stored = m.c.intents.find(work => work.id === m.work.id)?.localOperations?.find(op => op.id === pageIds[priorIndex]);
+      assert(stored?.result?.ok);
+      assert.equal(stored.result.data.text, chunks[priorIndex]);
+      assert.equal(repeated.data.offset, stored.result.data.offset);
+      assert.equal(repeated.data.capturedContentHash, stored.result.data.capturedContentHash);
       assert.equal(repeated.data.nextUnreadCursor, next);
     }
     const invalid = read({ ...first, cursor: pick(2) ? null : 'f'.repeat(64) + ':4000' });

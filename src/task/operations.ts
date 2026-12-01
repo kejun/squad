@@ -12,6 +12,7 @@ import { corpusBodiesExceedPage, hierarchicalSummaryPending, summaryHandoffPaylo
 import { cancelLocalOperations, localEnabled, localPhysicalPending } from '../local-operation.js';
 import { resultAggregationHandoff } from './result-aggregation.js';
 import { resourceAcquisitionProblem } from '../resource-acquisition.js';
+import { inheritClosedReadScope } from './read-progress.js';
 
 export function message(c: TaskContext, e: TaskEvent, author: string, text: string, kind: TaskContext['messages'][number]['kind'], extra: Partial<TaskContext['messages'][number]> = {}, summary?: string) {
   const shown = kind === 'user' ? text : compactMessage(text, summary);
@@ -49,6 +50,7 @@ export function intent(c: TaskContext, at: number, kind: Intent['kind'], target:
     const refs = assignedEvidenceRefs(c, payload.refs);
     if (refs.length) item.evidenceRefs = refs;
   }
+  inheritClosedReadScope(c, item);
   c.intents.push(item);
   return item;
 }

@@ -10,6 +10,7 @@
 | `SQUAD_LOCAL_DATA_DIR` | 数据库旁的 `.squad-local/`；保存私有快照、命令日志、会话回执、默认任务目录和检查副本 |
 | `SQUAD_WORKSPACE_ROOT` | 可选真实工程；不设置时每个群/任务使用独立空目录。必须与服务源码、数据库和运行时目录分开 |
 | `SQUAD_LOCAL_TOOLS_ENABLED` | 默认开启；`false` 关闭启动扫描及 Bot 本地能力 |
+| `SQUAD_PRIVATE_CLI_USAGE_FILE` | 自动 CLI 目录的可选私有用法文件。下节说明如何绑定并发布 |
 
 `~` 属于服务器服务账号；容器需显式只读映射技能来源。顶层安装链接可用，同一真实来源去重；包内链接不得逃逸。单包默认最多1500个文件、32MiB，单文件2MiB；首轮最多检查200个入口，扫描达到边界明确报告不完整。目录缺失为空，单包损坏不阻止服务启动。目录元数据一次返回所有匹配条目，不再固定20条分页；正文最多48000字符，资源每页24000字符。
 
@@ -164,6 +165,39 @@ npm run verify:local-sandbox
 `discoverHost.commands` 接受任意数量的有效裸命令名，查询与目录中的重复命令只检查一次。自动发现的存在性来自对应环境的静态文件观察，认证和网络可用性仍保持未知；目录之外的未查询命令也仍属未知。显式配置条目可能尚未安装，实际执行重新解析。目录不会授予执行、联网、凭据或 MCP 权限。
 
 `discoverHost` 给模型的技能候选只含 `skillId`、`name` 和 `description`。宿主持有完整目录，`loadSkill` 成功时绑定实际版本，旧目录回执在续办时使用同一候选投影。
+
+### 登记私有 CLI 用法
+
+管理员可把已核准的工具说明或事先取得的帮助文本写入 JSON。下例的 `realPath` 应替换为所选执行环境中该命令实际解析到的规范绝对路径。
+
+```json
+{
+  "version": 1,
+  "entries": [
+    {
+      "command": "document-reader",
+      "execution": "host",
+      "realPath": "/opt/team/bin/document-reader",
+      "description": "按文档 ID 读取团队知识库文档",
+      "aliases": ["团队知识库", "knowledge base"],
+      "examples": [{ "description": "按 ID 读取文档", "command": "document-reader get DOC_ID" }],
+      "help": "用法\n  document-reader get DOC_ID"
+    }
+  ]
+}
+```
+
+使用与服务相同的运行账号和搜索路径执行导入。导入器核对所选环境的安装，计算可执行文件的 SHA-256，并以原子替换写入指定文件。输入可预先指定 `sha256`，此时导入器会核对该值。导入和后台刷新仅读取文件，均无需运行工具帮助。
+
+```sh
+node --import tsx scripts/import-private-cli-usage.ts /path/approved.json /path/private-cli-usage.json
+```
+
+将生成文件的路径配置到 `SQUAD_PRIVATE_CLI_USAGE_FILE`。自动目录按命令、环境、规范路径和可执行文件摘要核对每条用途。可执行文件变更后，重新核对资料并导入即可在后续目录刷新中更新。文件损坏、行格式不符或命令及环境组合重复时，服务继续使用已有的公共与本机资料。
+
+文件上限为 256 KiB，每份最多 64 条。每条描述最多 512 字节，可有最多 8 个别名、3 条示例和 4 KiB 帮助文本。帮助文本允许换行和制表符。参与核对的可执行文件大小须在 16 MiB 以内。首轮检索使用描述与别名，详细用法由获准的成员按需查询。填写前将凭据、账号和私有文档正文从资料中移除。用法资料不会授予工具执行权限。
+
+`system.describeCli` 按实际命令和环境查询。它依次选用公共 Clidex 用法、已核验的私有用法或本机说明。安装路径、可执行文件摘要和本机资料路径留在宿主。若沙箱请求指向宿主专属命令，回包提供 `CLI_REQUIRES_HOST` 及 `requiredExecution: "host"`。查询不启动进程，也不创建审批。相同用法的反复查询受通用循环检测约束。[目录与查询流程](state-diagrams.md#私有-cli-用法与查询路由)
 
 ## 中间产物、标准输入与经验
 

@@ -7,6 +7,8 @@ import type { LocalCheckpoint, LocalEvent, LocalOperation, SkillBinding } from '
 import type { SourceItem } from './source-items.js';
 import type { InputIntentSpec, MapReducePlan } from './input-intent.js';
 import type { ResilienceEvent, ResiliencePolicy, TaskResilience } from './task/resilience.js';
+import type { ReadProgress } from './task/read-progress.js';
+import type { ToolLoopEvent, ToolLoopState } from './task/tool-loop.js';
 import type { HostAcquisition, AcquisitionEvent, ResourceRequirement, ResourceIdentity } from './resource-acquisition.js';
 export type { InputIntentSpec, InputReference } from './input-intent.js';
 
@@ -99,6 +101,8 @@ export interface Intent extends Fence {
   replay: 'safe' | 'idempotent' | 'unsafe'; attempt: number; deadline: number | null;
   bucket: 'ordinary' | 'checks' | 'none';
   requestCount: number;
+  readProgress?: ReadProgress;
+  toolLoop?: ToolLoopState;
   model?: ModelBinding;
   /** Independent, read-only discussion lane; never a primary assistance dependency. */
   discussionId?: string;
@@ -239,6 +243,7 @@ export type Decision =
 export type TaskEvent = Envelope & (
   | AcquisitionEvent
   | ResilienceEvent
+  | ToolLoopEvent
   | { type: 'START_QUEUED'; availableMembers: string[] }
   | { type: 'REVOKE_HOST_SESSION'; grantId: string }
   | { type: 'HOST_RETRY_EXPIRE' }
@@ -277,7 +282,8 @@ export type TaskEvent = Envelope & (
   /** Host-only actor protocol; public command and sandbox adapters must not authorize it. */
   | { type: 'EXECUTION_START'; intentId: string; attempt: number }
   | { type: 'EXECUTION_RECONCILE' }
-  | { type: 'CONSUME'; intentId: string; capability?: 'web_search' | 'web_fetch' }
+  | { type: 'CONSUME'; intentId: string; capability?: 'web_search' | 'web_fetch'; readFinalization?: true }
+  | { type: 'BEGIN_READ_FINALIZATION'; intentId: string; attempt: number; reason?: 'evidenceProtocol' }
   | { type: 'WORK_FAILED'; intentId: string; reason: string; transient: boolean; code?: string; resultUncertain?: boolean; checkDiagnostic?: CheckDiagnostic }
   | { type: 'RECOVER'; config: TeamConfig }
   | { type: 'EXHAUSTED'; reason: string }

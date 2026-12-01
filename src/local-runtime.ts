@@ -4,6 +4,7 @@ import { repeatedCliFailures } from './cli-failure.js';
 import { discoverHostCapabilities } from './host-capabilities.js';
 import { CliCatalogError, requiredHostCliReason, type CliCatalogEntry } from './cli-catalog.js';
 import type { CliDescriptionInput } from './cli-discovery-usage.js';
+import type { PrivateCliUsage } from './private-cli-usage.js';
 import { cliEntryVersion, ToolInventoryStore, type ToolInventorySnapshot } from './tool-inventory.js';
 import type { CliDiscoveryOptions } from './automatic-cli-catalog.js';
 import { observeCliAcquisitions, readerForAction, readerTargets, type CliAcquisitionReader } from './acquisition-readers.js';
@@ -23,11 +24,12 @@ import { constants, createReadStream } from 'node:fs';
 import { chmod, copyFile, lstat, mkdir, open, readFile, readdir, realpath, rm, symlink, writeFile } from 'node:fs/promises';
 import { dirname, isAbsolute, join, relative, resolve } from 'node:path';
 import type { Intent, TaskContext, TeamConfig } from './types.js';
-import { attachCapturedEvidence } from './evidence-reader.js';
+import { attachCapturedEvidence, workspaceTextReceipt } from './evidence-reader.js';
 import { cliArtifactMaxBytes, hostReadAuthorization, type CapturedCliArtifact, type HostApproval, type HostCommandPlan, type LocalOperation, type LocalStartedMetadata, type LocalToolResult, type SkillBinding } from './local-operation.js';
 import { digest, LocalToolError, within, type RegistryOptions, type SkillPage } from './local-skills.js';
 import type { ResidentCatalog } from './skill-gateway.js';
 import { CliJournal, cliSearchPath, executableObservation, hostCliEnvironment, hostIdentity, identityAlive, minimalCliEnvironment, processIdentity, resolveExecutable, runProcess, SandboxCliBackend, type CliBackend, type CliCompletion } from './local-cli.js';
+import { freezeWorkspaceText } from './workspace-text.js';
 
 export interface LocalRuntimeOptions {
   dataRoot: string; skillRoots?: string[]; workspaceRoot?: string; commandTimeoutMs?: number;
@@ -36,6 +38,7 @@ export interface LocalRuntimeOptions {
   /** Host-maintained usage metadata only; does not grant execution permission. */
   cliCatalog?: CliCatalogEntry[];
   cliCatalogFile?: string;
+  privateCliUsageFile?: string;
   cliDiscovery?: CliDiscoveryOptions;
   /** Zero disables background file observation and periodic refresh for controlled embeddings. */
   catalogRefreshIntervalMs?: number;
@@ -55,6 +58,29 @@ async function executableDigest(path: string, signal: AbortSignal): Promise<stri
 export interface LocalExecution extends CliCompletion { workspaceRevision?: string; isolated?: boolean; approval?: HostApproval }
 const secretName = (name: string) => name === '.git' || name === '.home' || name === '.tmp' || name === '.squad-local'
   || name === '.env' || name.startsWith('.env.') || /\.sqlite(?:-|$)/.test(name);
+
+function cliReferenceText(text: string, budget: number): string {
+  let end = 0;
+  for (const character of text.slice(0, Math.max(0, budget))) {
+    budget -= Buffer.byteLength(JSON.stringify(character)) - 2;
+    if (budget < 0) break;
+    end += character.length;
+  }
+  return text.slice(0, end);
+}
+
+function privateCliDescription(input: CliDescriptionInput, usage: PrivateCliUsage): LocalToolResult {
+  const examples: NonNullable<PrivateCliUsage['examples']> = [];
+  const summary = { ...input, source: 'private', description: cliReferenceText(usage.description, 512), examples };
+  const available = 2_048 - Buffer.byteLength(JSON.stringify({ ...summary, help: '', helpTruncated: true }));
+  const help = usage.help && cliReferenceText(usage.help, available);
+  const data = help ? { ...summary, help, ...(help !== usage.help ? { helpTruncated: true } : {}) } : summary;
+  for (const example of usage.examples ?? []) {
+    examples.push(example);
+    if (Buffer.byteLength(JSON.stringify(data)) > 2_048) { examples.pop(); break; }
+  }
+  return { ok: true, code: 'CLI_PRIVATE_USAGE', data };
+}
 
 /** Prepared before WebService recovery. No discovery or script installation inside Bot loops. */
 export class LocalRuntime {
@@ -148,19 +174,29 @@ export class LocalRuntime {
   describeCli({ command, execution }: CliDescriptionInput): LocalToolResult {
     const unavailable = { ok: false, code: 'CLIDEX_USAGE_UNAVAILABLE', data: {} };
     const snapshot = this.toolInventory();
-    if (snapshot.refresh.status !== 'current' || execution === 'sandbox' && !snapshot.environment.sandbox.available) return unavailable;
+    if (snapshot.refresh.status !== 'current') return unavailable;
     const entry = snapshot.cli.entries.find(item => item.command === command);
-    const variant = entry?.discovery?.find(item => item.execution === execution);
-    if (!entry || !variant || execution === 'sandbox' && requiredHostCliReason(command, [entry])) return unavailable;
-    const usage = (variant.usage ?? entry).clidex;
-    if (!usage) return unavailable;
+    if (!entry) return unavailable;
+    if (execution === 'sandbox') {
+      if (requiredHostCliReason(command, [entry])) return { ok: false, code: 'CLI_REQUIRES_HOST', data: { command, requiredExecution: 'host' } };
+      if (!snapshot.environment.sandbox.available) return unavailable;
+    }
+    const variant = entry.discovery?.find(item => item.execution === execution);
+    if (!variant) return unavailable;
+    const { clidex: usage, privateUsage, description, documentation } = variant.usage ?? entry;
+    if (!usage) {
+      if (privateUsage) return privateCliDescription({ command, execution }, this.clean(privateUsage));
+      if (documentation?.state !== 'documented') return unavailable;
+      return { ok: true, code: 'CLI_LOCAL_DOCUMENTATION', data: { command, execution, source: documentation.source,
+        description: cliReferenceText(this.clean(description), 512), ...(documentation.scope ? { scope: documentation.scope } : {}) } };
+    }
     const data = { command, execution, source: 'clidex', generated: usage.generated, sourceSha256: usage.sourceSha256,
       description: usage.description, exampleSource: 'tldr-pages', examples: (usage.examples ?? []).slice(0, 3) };
     while (Buffer.byteLength(JSON.stringify(data)) > 2_048) {
       if (!data.examples.length) return unavailable;
       data.examples.pop();
     }
-    return { ok: true, code: 'CLIDEX_USAGE', data };
+    return this.clean({ ok: true, code: 'CLIDEX_USAGE', data });
   }
   /** Synchronous metadata only; no filesystem, executable probes, credential reads or process launches. */
   recommendTools(objective: string) {
@@ -265,11 +301,11 @@ export class LocalRuntime {
     return this.sourceRoot ? `workspace:${this.sourceRoot}` : `workspace:${join(this.options.dataRoot, 'workspaces', taskNamespace)}`;
   }
   resourcePolicy(work: Intent, action: LocalAction, namespace?: string) {
-    if (action.type !== 'runCli' && action.type !== 'verifyWorkspace') return undefined;
+    if (action.type !== 'runCli' && action.type !== 'verifyWorkspace' && action.type !== 'readWorkspaceText') return undefined;
     const taskNamespace = namespace ?? digest(work.id.slice(0, work.id.lastIndexOf(':E')));
     const isolatedWork = work.kind === 'check' || !!work.discussionId;
-    const copyId = `workspace:${this.copyPath(work, { namespace: taskNamespace })}`;
-    return resolveLocalResourcePolicy({ workspaceId: this.workspaceId(work, taskNamespace), copyId, isolatedWork,
+    const copyId = action.type !== 'readWorkspaceText' || isolatedWork ? `workspace:${this.copyPath(work, { namespace: taskNamespace })}` : undefined;
+    return resolveLocalResourcePolicy({ workspaceId: this.workspaceId(work, taskNamespace), ...(copyId ? { copyId } : {}), isolatedWork,
       execution: action.type === 'runCli' && action.execution === 'host' ? 'host' : 'sandbox', action: action.type,
       sandboxConfinesWorkspace: this.backend.available && this.backend.isolation === 'workspace' });
   }
@@ -400,6 +436,17 @@ export class LocalRuntime {
           },
         }, action.commands ?? [], signal);
         else if (action.type === 'listSkills') data = this.registry.list(action);
+        else if (action.type === 'readWorkspaceText') {
+          if (op.workspaceId !== this.workspaceId(work, op.namespace)) throw new LocalToolError('WORKSPACE_IDENTITY_MISMATCH');
+          const policy = this.resourcePolicy(work, action, op.namespace)!;
+          if (!policy.resourceLeases.every(required => op.resourceLeases?.some(lease =>
+            lease.key === required.key && lease.mode === required.mode && lease.phase === required.phase))) {
+            throw new LocalToolError('WORKSPACE_READ_LEASE_REQUIRED');
+          }
+          const root = work.kind === 'check' || work.discussionId ? this.copyPath(work, op) : op.workspaceId.slice('workspace:'.length);
+          const { stdout, workspaceText } = await freezeWorkspaceText(root, op.namespace, action, this.secrets(), signal);
+          return { result: workspaceTextReceipt(op.id, stdout, workspaceText), settled: true, effectsKnown: true };
+        }
         else if (action.type === 'verifyWorkspace') {
           if (op.workspaceId !== this.workspaceId(work, op.namespace)) throw new LocalToolError('WORKSPACE_IDENTITY_MISMATCH');
           const root = op.workspaceId.slice('workspace:'.length);
@@ -419,7 +466,10 @@ export class LocalRuntime {
         signal.throwIfAborted();
         return { result: this.boundedResult({ ok: true, code: action.type, data: data as Record<string, unknown> }), settled: true, effectsKnown: true };
       } catch (error) {
-        signal.throwIfAborted(); return { result: { ok: false, code: error instanceof LocalToolError || error instanceof CliCatalogError ? error.code : 'LOCAL_READ_FAILED', data: {} }, settled: true, effectsKnown: true };
+        signal.throwIfAborted();
+        const code = error instanceof LocalToolError || error instanceof CliCatalogError ? error.code
+          : action.type === 'readWorkspaceText' ? 'WORKSPACE_TEXT_UNAVAILABLE' : 'LOCAL_READ_FAILED';
+        return { result: { ok: false, code, data: {} }, settled: true, effectsKnown: true };
       }
     }
     const sessionId = op.sessionId!;

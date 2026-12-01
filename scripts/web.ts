@@ -33,6 +33,7 @@ const runtime = await LocalRuntime.create({
     : process.env.SQUAD_LOCAL_SKILLS_ROOTS ? { skillRoots: process.env.SQUAD_LOCAL_SKILLS_ROOTS.split(delimiter).filter(Boolean) } : {}),
   ...(process.env.SQUAD_WORKSPACE_ROOT ? { workspaceRoot: process.env.SQUAD_WORKSPACE_ROOT } : {}),
   ...(process.env.SQUAD_CLI_CATALOG_FILE ? { cliCatalogFile: process.env.SQUAD_CLI_CATALOG_FILE } : {}),
+  ...(process.env.SQUAD_PRIVATE_CLI_USAGE_FILE ? { privateCliUsageFile: process.env.SQUAD_PRIVATE_CLI_USAGE_FILE } : {}),
   ...(acquisitionReaders !== undefined ? { acquisitionReaders } : {}),
   redact: Object.values(config.models?.services ?? {}).flatMap(model => model.apiKeyEnv && process.env[model.apiKeyEnv] ? [process.env[model.apiKeyEnv]!] : []),
 });

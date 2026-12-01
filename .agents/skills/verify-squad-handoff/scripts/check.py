@@ -64,9 +64,15 @@ def jar_at(path):
     if not path.exists():
         path.parent.mkdir(parents=True, exist_ok=True)
         part = path.with_name(path.name + f'.{os.getpid()}.part')
+        download = ['curl', '--fail', '--location', '--silent', '--show-error', '--max-time', '45', '--output', str(part)]
         try:
-            subprocess.run(['curl', '--fail', '--location', '--silent', '--show-error', '--max-time', '45',
-                            JAR_URL, '--output', str(part)], check=True, timeout=50)
+            try:
+                subprocess.run([*download, JAR_URL], check=True, timeout=50)
+            except (subprocess.CalledProcessError, subprocess.TimeoutExpired):
+                part.unlink(missing_ok=True)
+                # Refresh the release redirect when its temporary URL fails.
+                fresh_url = f'{JAR_URL}?download={time.time_ns()}'
+                subprocess.run([*download, fresh_url], check=True, timeout=50)
             assert digest(part) == JAR_SHA256, 'TLA+ archive checksum mismatch'
             part.replace(path)
         finally:

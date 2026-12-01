@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto';
 import { catalogWindow, matchesCatalogQuery, normalizeCatalogQuery } from './catalog-search.js';
 import { recallCatalogEntries, type CatalogBm25Index, type CatalogRecallMatch } from './catalog-bm25.js';
 import { validClidexUsage, type CliClidexUsage } from './clidex-metadata.js';
+import { validPrivateCliUsage, type PrivateCliUsage } from './private-cli-usage.js';
 import { recommendMetadata } from './tool-recommendation.js';
 
 export interface CliUsageMetadata {
@@ -10,6 +11,8 @@ export interface CliUsageMetadata {
   documentation?: { state: 'documented' | 'unknown'; source: 'npm' | 'man' | 'system_package' | 'homebrew' | 'path'; reference: string; scope?: 'command' | 'package' };
   /** Read-only public reference, attached only after installed package identity is matched. */
   clidex?: CliClidexUsage;
+  /** Administrator-provided reference bound to this observed installation. */
+  privateUsage?: PrivateCliUsage;
 }
 export interface CliCatalogEntry extends CliUsageMetadata {
   command: string;
@@ -67,8 +70,10 @@ const documentation = (value: unknown) => {
 const usage = (value: unknown, automatic: boolean) => {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
   const item = value as Record<string, unknown>;
-  return Object.keys(item).every(key => ['description', 'scenarios', 'documentation'].includes(key) || automatic && key === 'clidex') && text(item.description)
+  return Object.keys(item).every(key => ['description', 'scenarios', 'documentation'].includes(key)
+    || automatic && (key === 'clidex' || key === 'privateUsage')) && text(item.description)
     && (item.clidex === undefined || automatic && validClidexUsage(item.clidex))
+    && (item.privateUsage === undefined || automatic && validPrivateCliUsage(item.privateUsage))
     && (item.scenarios === undefined || list(item.scenarios)) && (item.documentation === undefined || documentation(item.documentation));
 };
 const discovery = (value: unknown, automatic: boolean) => Array.isArray(value) && new Set(value.map(item => item?.execution)).size === value.length
@@ -84,8 +89,9 @@ export function parseCliCatalog(value: unknown, source?: 'automatic' | 'configur
   for (const entry of value as unknown[]) {
     if (!entry || typeof entry !== 'object' || Array.isArray(entry)) throw new CliCatalogError('CLI_CATALOG_INVALID');
     const item = entry as Record<string, unknown>;
-    if (Object.keys(item).some(key => !keys.has(key) && !(automatic && key === 'clidex'))
+    if (Object.keys(item).some(key => !keys.has(key) && !(automatic && (key === 'clidex' || key === 'privateUsage')))
       || item.clidex !== undefined && !(automatic && validClidexUsage(item.clidex))
+      || item.privateUsage !== undefined && !(automatic && validPrivateCliUsage(item.privateUsage))
       || typeof item.command !== 'string' || !/^[A-Za-z0-9][A-Za-z0-9._+-]{0,63}$/.test(item.command)
       || commands.has(item.command) || !text(item.description)
       || item.domains !== undefined && (!list(item.domains) || !(item.domains as string[]).every(domain => /^(?:[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.)+[a-z]{2,}$/i.test(domain)))
