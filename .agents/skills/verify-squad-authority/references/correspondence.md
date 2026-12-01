@@ -209,3 +209,13 @@ Execution 与 Host 的每条公开前缀均由单房间唯一主任务开始，�
 ## 核验后的宿主文档读取
 
 既有宿主有限域从人工批准到启动，组合域仍校验旧会话和批准标识。经核验直接执行的读取器在同一 `LOCAL_STARTED` 守卫核对领取会话、配置、计划和额度。新分支由真实 XState 和 BT_L132–L133 检查。[范围与源码对应](../../../../docs/requirements/verified-host-reads.md#形式化对应核查)
+
+## PR #97 工具决策对应审查
+
+核对 `bd4699e8db2c77203035894380888f689afe15c9` 至 `b93160a31ed43a7d24a786b694674479a940e7fd`。旧清单的每个文件与基线字节相同。两个原样入口均在源码指纹校验处退出 1，TLC 尚未执行。逐文件差异和验收边界见[工具决策对应审查](../../../../docs/requirements/tool-decisions.md#形式化对应审查)。
+
+- Execution/Host 的 OneStart、NoUnauthorizedStart 和 SessionScope 的 ScopeBound 仍由一次性执行票据及真实 `LOCAL_*` 入口核对。`local-operation.ts` 仅改变结算后的检查点消息及其投影。批准标识、期限、父尝试、会话命名空间、工作区租约和 `LOCAL_STARTED` 校验原样保留。`cli-failure.ts` 新增必填参数诊断只影响已有结算失败的重复请求筛选，单操作起点没有已结算失败前缀。`LocalRuntime` 摘要与启动前探针保持原路径。
+- ApprovalComposition 的 OneHostStart、CurrentAttemptOnly、StartedWithPermit 和 Progress 仍经旧审批、撤销后新审批、父尝试和执行许可证消费对应。适配器剥离 `purpose` 后再校验工具输入；保留在不可信回执中的目的、网页登录分类、技能错误、探索标志及有界工具收尾不会更新批准或启动凭据。新增 `tool-call-purpose.ts` 是执行器的传递依赖，纳入指纹。
+- `runner.ts`、`task/delivery.ts`、`guards.ts`、`lifecycle.ts`、`policy.ts`、`reducer.ts` 和 `types.ts` 的额外协调分支只接收合法负责人的未完成交付。有限前缀在单个已领取工作的许可与宿主事务内，未提交这类交付。追加协调仍使用同一任务事务和现有额度，未引入领取、授权或启动的旁路。BT_L168–BT_L173 承接新业务场景。
+
+两个入口保持旧 TLA/CFG、有限边界、活性、公平条件、真实运行边界探针、双存储逐边回放和真实源码负对照。新工具选择及负责人未完成协调的组合不在该有限域内。

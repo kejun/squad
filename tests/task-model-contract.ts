@@ -58,7 +58,7 @@ const localResumeRules: [string | null, string | null][] = [
 const localEndRules: [string | null, string | null, string?][] = [['valid', null], [null, null, 'reject']];
 const checkSettleRules = rules('checking', 'SETTLE', [['settlingCheckHandoff', 'running'], ['settlingCheck', 'ended'], ['valid', null]]);
 const boundedTransitions = [
-  rules('running', 'DELIVER', [['holdingDelivery', null], ['deliveryReady', 'checking'], ['valid', 'ended']]),
+  rules('running', 'DELIVER', [['holdingDelivery', null], ['deliveryNeedsCoordination', null], ['deliveryReady', 'checking'], ['valid', 'ended']]),
   rules('running', 'BLOCKED', [['canCoordinate', 'coordinating'], ['valid', null]]),
   rules('running', 'WORK_FAILED', [['failedDiscussion', null], ['ownerWebRecoveryBudgetExhausted', 'ended'],
     ['ownerWebRecoveryExhausted', null], ['retryable', null], ['valid', 'waitingHuman']]),
@@ -194,7 +194,7 @@ function assertLegacyEvidence(actualRaw: DebugEvidence, expected: DebugEvidence,
       const order = Number(evaluation.ruleId.split(':').at(-1));
       if (evaluation.event === 'DELIVER') {
         if (order === 0) return [observe(0, evaluation.passed)];
-        return evaluation.passed ? [observe(1, true)] : [observe(1, false), observe(2, false)];
+        return [observe(1, false), observe(2, evaluation.passed), ...(evaluation.passed ? [] : [observe(3, false)])];
       }
       if (evaluation.event === 'CHECK_RESULT') return order === 0 ? [observe(0, false), observe(1, false), observe(2, true)] : [];
       if (evaluation.event === 'LOCAL_RESULT' || evaluation.event === 'LOCAL_RECONCILE') {
@@ -415,6 +415,14 @@ function assertFrame(snapshot: TaskSnapshot, expected: Frame, label: string, own
   // KEJ-99 adds a host planning hint, not a change to these frozen business traces.
   // Validate only that explicit extension; every other payload field remains in the full digest.
   for (const work of context.intents) {
+    // Verify the exact fallback purpose before comparing the original CLI reconciliation receipt.
+    if (label.startsWith('本地操作核对:')) for (const message of work.localCheckpoint?.messages ?? []) {
+      if (message.role !== 'user') continue;
+      const { purpose, ...receipt } = JSON.parse(message.content);
+      assert.equal(receipt.type, 'local_tool_result', label);
+      assert.equal(purpose, 'Use runCli for the assigned work.', label);
+      message.content = JSON.stringify(receipt);
+    }
     // #60 retired the extra assessment declaration. Validate its absence in the
     // current handoff, then restore only that historical field for the frozen digest.
     if (work.kind === 'owner' && work.payload.requestId && work.payload.resultId) {

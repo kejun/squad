@@ -1,6 +1,6 @@
 import type { Intent, TaskContext, TaskEvent } from '../types.js';
 
-export interface ToolLoopCall { fingerprint: string; readOnly: boolean }
+export interface ToolLoopCall { fingerprint: string; readOnly: boolean; exploratory?: true }
 export interface ToolLoopObservation {
   digest: string;
   similarity?: { facts: string; vector: [feature: number, weight: number][] };
@@ -29,8 +29,9 @@ const digest = (value: unknown): value is string => typeof value === 'string' &&
 const record = (value: unknown): value is Record<string, unknown> => !!value && typeof value === 'object' && !Array.isArray(value);
 
 function validCall(value: unknown): value is ToolLoopCall {
-  return record(value) && Object.keys(value).every(key => ['fingerprint', 'readOnly'].includes(key))
-    && digest(value.fingerprint) && typeof value.readOnly === 'boolean';
+  return record(value) && Object.keys(value).every(key => ['fingerprint', 'readOnly', 'exploratory'].includes(key))
+    && digest(value.fingerprint) && typeof value.readOnly === 'boolean'
+    && (value.exploratory === undefined || value.exploratory === true && value.readOnly);
 }
 
 function validSimilarity(value: unknown): value is NonNullable<ToolLoopObservation['similarity']> {
@@ -106,9 +107,14 @@ function recurrence(history: readonly ToolLoopRecord[]): ToolLoopFinalization | 
   if (settled.length >= limit && settled.slice(-limit).every(item => item.call.fingerprint === latest.fingerprint
     && item.call.readOnly === latest.readOnly && !item.observation?.managedFailure)) return 'toolCallRepeated';
   for (let period = 2; period <= 4 && settled.length >= period * 2; period++) {
-    const recent = settled.slice(-period * 2).map(item => item.call.fingerprint);
+    const recent = settled.slice(-period * 2);
     const pattern = recent.slice(0, period);
-    if (new Set(pattern).size > 1 && pattern.every((key, index) => key === recent[index + period])) return 'toolCallOscillation';
+    if (new Set(pattern.map(item => item.call.fingerprint)).size <= 1) continue;
+    if (pattern.every((item, index) => {
+      const next = recent[index + period]!;
+      return item.call.fingerprint === next.call.fingerprint
+        && (!next.call.exploratory || !next.observation!.useful || similarOutput(item.observation!, next.observation!));
+    })) return 'toolCallOscillation';
   }
 }
 
@@ -133,9 +139,12 @@ export function applyToolLoopEvent(work: Intent, e: TaskEvent & ToolLoopEvent): 
     state.history = [item];
     return;
   }
-  const duplicate = state.history.some(prior => prior.observation?.useful && similarOutput(prior.observation, item.observation));
-  state.noProgress = item.observation.useful && !duplicate ? 0 : state.noProgress + 1;
+  const novel = item.observation.useful && !state.history.some(prior =>
+    prior.observation?.useful && similarOutput(prior.observation, item.observation));
+  // Search results help choose a source. A changing result list alone does not verify one.
+  state.noProgress = novel && !item.call.exploratory ? 0 : state.noProgress + 1;
   append(state, item);
+  if (novel && item.call.exploratory) return;
   const progressIndex = state.history.findIndex(prior => prior.observation?.progress === true);
   const pattern = recurrence(state.history.slice(progressIndex + 1));
   if (pattern) state.stopReason = pattern;

@@ -25,7 +25,13 @@ export const webDenialPages = {
   只截取到网页标题: '# Access Denied',
 } as const;
 
-export function oldDenialSnapshot() {
+export const legacyRejectedPages = {
+  独立的访问拒绝提示: webDenialPages.独立的访问拒绝提示,
+  正文只有英文登录提示: '<main>Sign in to view this document.</main>',
+  正文只有中文登录提示: '<main><p>登录后查看该文档。</p></main>',
+} as const;
+
+export function oldDenialSnapshot(content: string = webDenialPages.独立的访问拒绝提示) {
   const model = receiptModel(documentUrl);
   const observed = recordWebObservation(model);
   assert(observed.reply.ok);
@@ -40,7 +46,7 @@ export function oldDenialSnapshot() {
   const snapshot = structuredClone(persistTask(model.snapshot)) as { context: LocalModel['c'] };
   // Preserve the exact pre-change form, including the canonical snapshot string and acquired status.
   const receipt = snapshot.context.intents[0]!.hostAcquisitions![0]!;
-  receipt.content = webDenialPages.独立的访问拒绝提示;
+  receipt.content = content;
   receipt.contentHash = createHash('sha256').update(receipt.content).digest('hex');
   receipt.sourceSnapshot = JSON.stringify({ url: documentUrl, content: receipt.content });
   receipt.snapshot = JSON.stringify({ ...JSON.parse(receipt.snapshot), content: receipt.content, contentHash: receipt.contentHash, sourceSnapshot: receipt.sourceSnapshot });
@@ -53,11 +59,11 @@ export function restoreDenialSnapshot(state: ReturnType<typeof oldDenialSnapshot
   state.model.snapshot = restoreTask(state.snapshot);
 }
 
-export function assertRestoredDenial({ model, receipt }: ReturnType<typeof oldDenialSnapshot>) {
+export function assertRestoredDenial({ model, receipt }: ReturnType<typeof oldDenialSnapshot>, status = 'access_denied') {
   assert.deepEqual(savedAcquisitions(model.c), [receipt]);
   assert.deepEqual(savedResourceAcquisitions(model.c), []);
   assert.equal(missingResourceAcquisitions(model.c).length, 1);
-  assert.equal(hostEvidenceReference(receipt).status, 'access_denied');
+  assert.equal(hostEvidenceReference(receipt).status, status);
   assert.deepEqual(evidenceIndex(model.c, model.work), []);
   const before = model.c.usage.ordinary;
   assert.equal(requestPageOperation(model, { type: 'readEvidence', sourceOperationId: receipt.id, stream: 'stdout', position: 'next' }, 'historical-denial').code,

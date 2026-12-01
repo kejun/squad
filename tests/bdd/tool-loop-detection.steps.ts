@@ -26,8 +26,10 @@ After(async function (this: SpecWorld) { await fixtures.get(this)?.close(); });
 Given('负责人已取得一个只读工具的成功回执', async function (this: SpecWorld) {
   await (await setup(this)).repeatDiscovery();
 });
-When('模型以不同对象键顺序重复请求同一只读动作', async function (this: SpecWorld) { await fixture(this).complete(); });
-Then('同一动作结算两次后应收尾且不再领取该动作', function (this: SpecWorld) { fixture(this).assertRepeatedDiscovery(); });
+When('模型以不同对象键顺序和调用目的重复请求同一只读动作', async function (this: SpecWorld) { await fixture(this).complete(); });
+Then('同一动作结算两次后应收尾且不再领取该动作', function (this: SpecWorld) {
+  fixture(this).assertRepeatedDiscovery(true, ['核对候选工具，理由 1', '核对候选工具，理由 2']);
+});
 
 Given('当前工作反复提出「{word}」且回执没有可信进展', async function (this: SpecWorld, kind: EffectKind) {
   await (await setup(this)).repeatCli(kind);

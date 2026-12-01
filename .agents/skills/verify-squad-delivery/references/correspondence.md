@@ -271,3 +271,14 @@ LB07 第二阶段最终复验：冻结产品 `e1c29edbc080b4638b34b9406e4e81b057
 ## 同一检查的结构化重写
 
 含无效字段的可信检查诊断保留当前候选、检查工作和期限。补试预留仍经检查和重试额度核验。直接提交的无效 `CHECK_RESULT` 沿用旧有限回放路径，多次结构化重写由 BT_M85 和真实 XState 验证。[范围与源码对应](../../../../docs/requirements/verified-host-reads.md#形式化对应核查)
+
+## 工具回执与未完成交付
+
+PR #97 以 `bd4699e` 中与覆盖清单逐项同字节的源码为基线，审查至 `b93160a`。原样检查在 TLC 启动前因 15 个覆盖文件指纹漂移而中止。
+
+- `runner.ts` 将负责人的 `partial`、`failed` 或工具循环收尾后的 `blocked` 转成携带 `incomplete` 的 `DELIVER`。`types.ts` 和 `task/policy.ts` 定义该字段和当前负责人安全工作的权限条件，`task/delivery.ts`、`task/guards.ts`、`task/lifecycle.ts`、`task/reducer.ts` 将其接入一次有限协调或不完整报告。部分结果在当前目标内保留已有候选材料，冻结使用已有 `finishIncompleteDelivery` → `freezeIncomplete` 的同一事务。`resilience.frozen` 和对应的最终消息属于未完成报告。其阶段材料、旧尝试隔离、额度和恢复由 BT_L172 与真实 XState 时序检查直接验证。
+- 四个有限切片的候选输入均为完整 `DELIVER`，发布来自公开 `CHECK_RESULT`。候选绑定、核验判断、直接修订、`publishDelivery` 的事务提交和跨任务冻结源文档入口沿用原动作。新 `DELIVER.incomplete` 只在域外触发；四个图的动作、界限、对应回放与负对照均沿用既有定义。
+- `cli-failure.ts`、`skills.ts` 提供工具失败分类，`task/tool-loop.ts` 和 `runner.ts` 记录搜索探索，`resource-acquisition.ts` 拒绝登录页充当已取得网页正文。图回放提供固定技能回执和受控验证结果，核验技能内容的冻结快照仍按相同输入绑定。真实网页、供应商请求和搜索回执序列用独立验收。
+- `local-operation.ts`、`model-adapter.ts`、`model-tool-schema.ts` 和 `receipt-projection.ts` 保留模型工具调用用途及对应回执，新增的 `tool-call-purpose.ts` 纳入依赖指纹。用途位于检查点消息和模型投影，技能资源回执的快照绑定和运行时授权沿用原路径。[需求与对应审查](../../../../docs/requirements/tool-decisions.md#形式化对应审查)
+
+用固定的 TLC 2.19 执行 `scripts/check.py --evidence reports/pr97-delivery-verified` 并独立读回。Delivery、Verification、Cycles、SourceLineage 分别完整探索 31 状态／79 边、102／202、49／127、71／226，队列均清空。两种存储均完成逐边回放，12 种真实源码故障均命中预期性质，移除变体后的回放通过。独立读回验证 329 件证据，CI 同款两组读回故障注入分别检出 11 项与 6 项。`syncCommit` 在核对覆盖文件与 `b93160a` 同字节后推进，原始证据保留其生产时的同步标识。

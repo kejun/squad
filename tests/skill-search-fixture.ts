@@ -22,7 +22,8 @@ export function skillSearchCase(problem?: string) {
   const adapter = new OpenAICompatibleAdapter(config, { clock: () => 0, env: {}, transport: async (_url, init) => {
     requests.push(JSON.parse(String(init?.body)));
     const output = requests.length === 1 ? { type: 'findSkills', query: 'general purpose assistant skills' }
-      : { type: 'answer', text: '已根据两类技能资料形成建议' };
+      : problem ? { type: 'answer', text: '技能搜索结果无效，未取得可用建议', status: 'failed' }
+        : { type: 'answer', text: '已根据两类技能资料形成建议' };
     return Response.json({ choices: [{ message: { content: JSON.stringify(withFixtureAcceptance(output, requests.at(-1))) }, finish_reason: 'stop' }] });
   } });
   const runner = new WorkRunner(h.engine, adapter, () => 0, async () => {

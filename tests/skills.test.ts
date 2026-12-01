@@ -20,11 +20,12 @@ describe('default find skills capability', () => {
 
   it.each(Object.keys(malformedSkillResults))('[BT_M22] rejects malformed %s without hiding it as empty results', async problem => {
     const test = skillSearchCase(problem); await test.run();
-    expect(test.searches).toBe(1); expect(test.requests).toHaveLength(1);
-    expect(test.h.view().phase).toBe('waitingHuman');
-    expect(test.h.context().reason).toContain('Invalid skill search result');
+    expect(test.searches).toBe(1); expect(test.requests).toHaveLength(2);
+    const receipt = JSON.parse(test.requests[1]!.messages.at(-1)!.content);
+    expect(receipt).toMatchObject({ type: 'skillSearchResults', ok: false, code: 'SKILL_SEARCH_INVALID_RESPONSE' });
+    expect(receipt.results).toBeUndefined();
     expect(test.h.context().candidate).toBeNull();
-    expect(test.h.context().usage.ordinary).toBe(2);
+    expect(test.h.context().usage.ordinary).toBe(3);
   });
 
   it('exposes discovery to owners, helpers and facilitators, including new members', () => {

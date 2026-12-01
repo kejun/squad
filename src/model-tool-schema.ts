@@ -4,6 +4,7 @@ import { checkSourceConstraints } from './check-model-input.js';
 import { localActionConstraints } from './local-operation.js';
 import type { localGatewayActions, ownerLocalGatewayActions } from './model-tool-inventory.js';
 import { webToolConstraints } from './web-tools.js';
+import { toolPurposeMaxLength } from './tool-call-purpose.js';
 
 export type JsonSchemaObject = z.core.JSONSchema.JSONSchema;
 
@@ -131,9 +132,12 @@ export function toolInputsSchema(action: string): JsonSchemaObject | undefined {
 export function toolOutputSchema(action: string): JsonSchemaObject | undefined {
   const inputs = toolInputsSchema(action);
   if (!inputs) return undefined;
-  return { ...inputs, properties: { type: { const: action }, ...inputs.properties }, required: ['type', ...(inputs.required ?? [])] };
+  return { ...inputs, properties: { type: { const: action }, purpose: toolPurpose, ...inputs.properties },
+    required: ['type', ...(inputs.required ?? []), ...(action === 'invokeSkill' ? ['purpose'] : [])] };
 }
 
+const toolPurpose = { ...localText(toolPurposeMaxLength), description: 'State what this individual call should establish for the current goal.' };
+
 export function toolInvocationSchema(name: string, inputs: JsonSchemaObject): JsonSchemaObject {
-  return object({ type: { const: 'invokeSkill' }, name: { const: name }, inputs }, ['type', 'name', 'inputs']);
+  return object({ type: { const: 'invokeSkill' }, name: { const: name }, inputs, purpose: toolPurpose }, ['type', 'name', 'inputs', 'purpose']);
 }

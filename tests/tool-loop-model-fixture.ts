@@ -12,12 +12,12 @@ function toolModel() {
   const workId = model.work.id;
   const current = () => model.c.intents.find(work => work.id === workId)!;
   const event = () => ({ intentId: workId, attempt: current().attempt, fence: current() });
-  const admit = (key: number, readOnly: boolean, callId = nextToolCallId(current())) => ({ callId,
-    result: model.send({ ...event(), type: 'ADMIT_TOOL_CALL', callId, call: { fingerprint: hash(key), readOnly } }) });
+  const admit = (key: number, readOnly: boolean, callId = nextToolCallId(current()), exploratory = false) => ({ callId,
+    result: model.send({ ...event(), type: 'ADMIT_TOOL_CALL', callId, call: { fingerprint: hash(key), readOnly, ...(exploratory ? { exploratory: true } : {}) } }) });
   const observe = (callId: string, observation: ToolLoopObservation, attempt = current().attempt) =>
     model.send({ ...event(), attempt, type: 'OBSERVE_TOOL_CALL', callId, observation });
-  const run = (key: number, readOnly: boolean, observation: ToolLoopObservation = { digest: hash(key), useful: true }) => {
-    const admission = admit(key, readOnly);
+  const run = (key: number, readOnly: boolean, observation: ToolLoopObservation = { digest: hash(key), useful: true }, exploratory = false) => {
+    const admission = admit(key, readOnly, undefined, exploratory);
     assert.equal(admission.result.code, 'OK');
     assert.equal(observe(admission.callId, observation).code, 'OK');
   };
@@ -183,4 +183,51 @@ for (const verifiedBeforeCutoff of [false, true]) {
   assert.equal(work.observe(nextToolCallId(work.current()), { digest: hash(600), useful: true }).code, 'STOPPED');
 }
 
-console.log('Tool loop XState: exact read/write, managed failure precedence, continuous oscillation 2–4, abandoned gaps, eight empty/identical/near results, trusted progress, recovery, STOP, and one final request passed.');
+for (const verifySource of [true, false]) {
+  const work = toolModel();
+  work.run(12, true, { digest: hash(801), useful: true }, true);
+  work.run(12, true, { digest: hash(802), useful: true }, true);
+  assert.equal(work.reason(), undefined, 'same search with new results can still lead to a source');
+  assert.equal(work.current().toolLoop?.noProgress, 2);
+  if (verifySource) {
+    work.run(13, true, { digest: hash(803), useful: true, progress: true });
+    assert.equal(work.current().toolLoop?.noProgress, 0);
+    assert(work.admit(14, true).result.ok);
+  } else {
+    for (let index = 2; index < 8; index++) work.run(20 + index, true, { digest: hash(900 + index), useful: true }, true);
+    assert.equal(work.reason(), 'toolCallStalled');
+    assert.equal(work.admit(14, true).result.code, 'READ_FINALIZATION_REQUIRED');
+    assert(work.close().ok);
+    assert(work.finalRequest().ok);
+    assert.equal(work.finalRequest().code, 'READ_FINALIZATION_UNAVAILABLE');
+  }
+}
+
+for (const [first, available] of [['partial', true], ['failed', true], ['failed', false]] as const) {
+  const model = new LocalModel(input => { if (!available) input.config.limits.ordinary = 1; });
+  const work = model.work;
+  const delivery = (owner: typeof work, incomplete: 'partial' | 'failed') => model.send({
+    type: 'DELIVER', workId: owner.id, fence: owner, attempt: owner.attempt, text: '原文仍缺一份', artifactIds: [], incomplete,
+  });
+  assert(model.send({ type: 'CONSUME', intentId: work.id, fence: work }).ok);
+  assert(delivery(work, first).ok);
+  if (!available) {
+    assert.equal(model.c.outcome, 'failed');
+    assert.equal(model.c.reason, '原文仍缺一份');
+    continue;
+  }
+  assert.equal(model.c.outcome, null);
+  assert.equal(model.c.candidate?.text, first === 'partial' ? '原文仍缺一份' : undefined);
+  const facilitator = model.c.intents.find(intent => intent.kind === 'facilitator' && intent.status === 'pending')!;
+  assert.equal(facilitator.payload.reason, '原文仍缺一份');
+  assert(model.send({ type: 'CLAIM', intentId: facilitator.id }).ok);
+  assert(model.send({ type: 'COORDINATE', workId: facilitator.id, fence: facilitator,
+    decision: { action: 'replan', reason: '网页需要认证', plan: '使用已获授权的读取器' } }).ok);
+  const next = model.c.intents.find(intent => intent.kind === 'owner' && intent.status === 'pending')!;
+  assert(model.send({ type: 'CLAIM', intentId: next.id }).ok);
+  assert(delivery({ ...next, attempt: 1 }, 'partial').ok);
+  assert.equal(model.c.outcome, 'partial');
+  assert.equal(model.c.intents.filter(intent => intent.kind === 'facilitator').length, 1);
+}
+
+console.log('Tool loop and incomplete delivery XState: repetition, exploration, verified progress, recovery, one final request and bounded coordination passed.');

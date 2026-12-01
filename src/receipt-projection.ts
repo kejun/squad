@@ -208,14 +208,16 @@ export function projectModelToolResults<T extends { role: string; content: strin
     const result = parsed[index];
     if (!result || !replayTypes.has(String(result.type))) return [message];
     if (verificationReceiptId && result.type === 'local_tool_result' && result.operationId === verificationReceiptId) return [];
+    const purpose = typeof result.purpose === 'string' ? { purpose: result.purpose } : {};
     if (result.type === 'local_tool_result' && typeof result.operationId === 'string' && unavailablePages?.has(result.operationId)) {
       return [{ ...message, content: JSON.stringify({ type: 'local_tool_result', untrusted: true, bodyIncluded: false,
-        ok: false, code: 'EVIDENCE_UNAVAILABLE', data: {}, operationId: result.operationId }) }];
+        ok: false, code: 'EVIDENCE_UNAVAILABLE', data: {}, operationId: result.operationId, ...purpose }) }];
     }
     const projection = (sources && (index === latest ? currentToolBody(result, sources) : receiptCard(result, sources)))
       ?? discoverHostForModel(result);
     const acquisitions = sources ? acquisitionReferences(result, sources) : [];
-    if (acquisitions.length) return [{ ...message, content: JSON.stringify({ ...(projection ?? result), sourceAcquisitions: acquisitions }) }];
-    return [projection ? { ...message, content: JSON.stringify(projection) } : message];
+    if (!projection && !acquisitions.length) return [message];
+    return [{ ...message, content: JSON.stringify({ ...(projection ?? result), ...purpose,
+      ...(acquisitions.length ? { sourceAcquisitions: acquisitions } : {}) }) }];
   });
 }

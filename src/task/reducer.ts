@@ -13,7 +13,7 @@ import { applyLocalEvent, cancelLocalOperations, cliArtifactIds, localEnabled, l
 import { acceptDiscussion, discussionFailed, planDiscussion, startDiscussion } from './discussion.js';
 import { acceptHelpResult, advanceReview, cancelUnclaimedReplacedReview, helpTools, refreshReviewFailures, requestReview, resetReviewAtBoundary, savedHelpResult, settleReplacedReviewHelp, startHelp } from './assistance.js';
 import { recordInput } from './input.js';
-import { checkDisposition, checkReferenceSources, currentDeliveryCheck, deliveryInterruptionPending, deliverySubmissionProblem, deliveryVersionProblem, hasDeliveryRetryPermit, isBoundedCheck, newDeliveryCycle, normalizeDeliveryArtifacts, recoveryCheckExhausted, retainLegacyPublication, saveCheckDiagnostic, settlingDeliveryCheck } from './delivery.js';
+import { canCoordinateIncompleteDelivery, checkDisposition, checkReferenceSources, currentDeliveryCheck, deliveryInterruptionPending, deliverySubmissionProblem, deliveryVersionProblem, hasDeliveryRetryPermit, isBoundedCheck, newDeliveryCycle, normalizeDeliveryArtifacts, recoveryCheckExhausted, retainLegacyPublication, saveCheckDiagnostic, settlingDeliveryCheck } from './delivery.js';
 import { canRetryDeliveryCheck, canRetryWork, reserveDeliveryRetry } from './budget.js';
 import { checkReviewSources, deliveryJudgments, deliveryPreflight, deliveryGapMessage } from '../delivery-acceptance.js';
 import { adoptLegacyTerminalConfig } from './protocol.js';
@@ -58,6 +58,15 @@ function saveEvidenceArtifact(c: TaskContext, event: TaskEvent & LocalEvent, wor
   return { ...event, result: { ok: true, code: 'EVIDENCE_ARTIFACT_SAVED', data: {
     artifact: { id, name, sha256: source.sourceEvidence.contentHash }, sourceEvidence: source.sourceEvidence, reused: !!source.existing,
   } } };
+}
+
+function settleIncompleteDelivery(c: TaskContext, e: Extract<TaskEvent, { type: 'DELIVER' }>): void {
+  if (deliveryInterruptionPending(c)) return;
+  if (canCoordinateIncompleteDelivery(c, e)) {
+    c.intents.find(work => work.id === e.workId)!.incompleteDeliveryRecovery = true;
+    c.reason = e.text;
+    c.deferredCoordination = true;
+  } else finishIncompleteDelivery(c, e, e.text, 'OWNER_DELIVERY_INCOMPLETE');
 }
 
 /** Upgrade once, using the version and description that the old task actually activated. */
@@ -292,7 +301,16 @@ export function reduce(original: TaskContext, e: TaskEvent): TaskContext {
       owner(c, e, { handoff: true, boardRefs: c.board.map(b => b.id) }); break;
     }
     case 'DELIVER': {
-      const delivery = normalizeDeliveryArtifacts(c, e);
+      if (e.incomplete === 'failed') {
+        settleIncompleteDelivery(c, e);
+        break;
+      }
+      const previousArtifacts = e.incomplete === 'partial' && c.candidate?.goalVersion === c.goalVersion
+        ? c.candidate.artifactIds : [];
+      const delivery = normalizeDeliveryArtifacts(c, previousArtifacts.length ? {
+        ...e,
+        artifactIds: [...new Set([...e.artifactIds, ...previousArtifacts.filter(id => !e.artifacts?.some(draft => draft.replacesArtifactId === id))])],
+      } : e);
       const versionProblem = deliveryVersionProblem(c, delivery);
       if (versionProblem) {
         if (!deliveryInterruptionPending(c)) {
@@ -324,6 +342,10 @@ export function reduce(original: TaskContext, e: TaskEvent): TaskContext {
         ...(e.summary === undefined ? {} : { summary: e.summary }), ...(e.workId ? { workId: e.workId } : {}), acceptance };
       deliveryCandidate(c);
       if (deliveryInterruptionPending(c)) break;
+      if (e.incomplete === 'partial') {
+        settleIncompleteDelivery(c, e);
+        break;
+      }
       if (summaryOnly) {
         const mechanical = completeProblem(c);
         if (mechanical) finishIncompleteDelivery(c, e, mechanical, mechanical);

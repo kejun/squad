@@ -339,3 +339,13 @@ LB07 第二阶段最终复验：冻结产品 `e1c29edbc080b4638b34b9406e4e81b057
 ## 首轮工具候选与有效结果交接
 
 三路候选只进入意图分析及首轮负责人请求，模型按原角色协议提交有效结果。核验的宿主读取在原工作保存回执，非法结构只保存宿主诊断并请求重写。[范围与源码对应](../../../../docs/requirements/verified-host-reads.md#形式化对应核查)
+
+## PR #97 工具决策对应审查
+
+核对 `bd4699e8db2c77203035894380888f689afe15c9` 至 `b93160a31ed43a7d24a786b694674479a940e7fd`。旧清单的每个文件与基线字节相同。两个原样入口均在源码指纹校验处退出 1，TLC 尚未执行。逐文件差异和验收边界见[工具决策对应审查](../../../../docs/requirements/tool-decisions.md#形式化对应审查)。
+
+- AtomicHandoff、AtMostOnce、StopCancelsResume 与 Progress 仍使用原 `RECORD_RESULT`、`HELP_RESULT`、`flushResults`、`STOP`、`CONTINUE` 和 `RECOVER` 边。`runner.ts` 的工具观察与负责人答复映射发生在领取后的运行路径，已保存结果在 `runOne` 开头先经原 flush 事务消费。结果身份、消费写入、后继意图和提交失败回滚边界保持。
+- UniqueRetry、ExclusiveResultChoice、RetryAuthority 与 RetryHandoff 的真实对应仍为已结算安排、保存结果优先、当前调度者和当前工具权限的复核。`task/lifecycle.ts`、`guards.ts`、`policy.ts`、`reducer.ts` 及 `delivery.ts` 的新分支要求负责人明确提交部分完成或失败，或者在工具收尾后提交失败。有限前缀保存、回传或重试协助，未进入该 `DELIVER` 支路。新增的 `deferredCoordination` 写入同一任务事务，未改协助事务。
+- `tool-call-purpose.ts` 与模型 schema、适配器、本地结算及回执投影是回执内容和恢复上下文依赖，因此纳入指纹。目的在工具输入校验和权限判定之前剥离。`cli-failure.ts`、`skills.ts`、`resource-acquisition.ts` 与 `task/tool-loop.ts` 的结算分类、登录页识别及搜索轨迹也不产生协助权或改变保存记录。BT_L168–BT_L173 承接新业务场景。
+
+两个入口保持旧 TLA/CFG、有限边界、活性、公平条件、双存储逐边回放和真实源码负对照。新工具选择及负责人未完成协调的组合不在该有限域内。

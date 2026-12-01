@@ -37,12 +37,14 @@ Then('技能结果应作为资料交给后续模型请求且不安装技能', fu
 Then('本次搜索和后续模型请求仍分别消耗一次普通额度', function (this: SpecWorld) {
   assert.equal(state(this).h.context().usage.ordinary, 3);
 });
-Then('应记录技能搜索格式错误并等待用户且不产生候选结果', function (this: SpecWorld) {
+Then('应向原负责人交回技能搜索格式错误且不提供畸形的技能结果', function (this: SpecWorld) {
   const test = state(this);
-  assert.equal(test.h.view().phase, 'waitingHuman'); assert.equal(test.h.context().candidate, null);
-  assert(test.h.context().reason.includes('Invalid skill search result'));
+  const result = JSON.parse(test.requests[1]!.messages.at(-1)!.content);
+  assert.partialDeepStrictEqual(result, { type: 'skillSearchResults', ok: false, code: 'SKILL_SEARCH_INVALID_RESPONSE' });
+  assert.equal(result.results, undefined);
+  assert.equal(test.h.context().candidate, null);
 });
-Then('失败搜索应消耗一次普通额度且不发起后续模型请求', function (this: SpecWorld) {
+Then('失败搜索和后续判断仍分别消耗一次普通额度', function (this: SpecWorld) {
   const test = state(this);
-  assert.equal(test.searches, 1); assert.equal(test.h.context().usage.ordinary, 2); assert.equal(test.requests.length, 1);
+  assert.equal(test.searches, 1); assert.equal(test.h.context().usage.ordinary, 3); assert.equal(test.requests.length, 2);
 });

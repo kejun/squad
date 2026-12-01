@@ -349,7 +349,8 @@ export async function serviceCloseResponsibilitiesAcceptance(label: string) {
   config.inputAnalysis = { enabled: false }; config.resilience = { cancelGraceMs: 10 };
   const callbacks: (() => void)[] = [];
   let calls = 0;
-  const runtime = label === '非当前任务的宿主授权等待' ? await LocalRuntime.create({ dataRoot: join(root, 'runtime'), skillRoots: [],
+  // Use a fixed catalog so the fixture exercises shutdown and approval recovery.
+  const runtime = label === '非当前任务的宿主授权等待' ? await LocalRuntime.create({ dataRoot: join(root, 'runtime'), skillRoots: [], cliCatalog: [],
     backend: { available: false, execute: async () => { throw new Error('Host approval must not execute CLI'); } } }) : undefined;
   const adapter = { execute: async (_work: unknown, signal: AbortSignal, scope: WorkScope) => {
     calls++;

@@ -83,7 +83,7 @@ export async function olderReceiptsBecomeCards(prepared?: LocalFixture) {
 export async function prepareDirectoryReceiptScenario(): Promise<LocalFixture> {
   const f = await LocalFixture.create('方案师', true);
   f.replies.push(
-    { type: 'discoverHost', query: '验证' },
+    { type: 'discoverHost', query: '验证', purpose: '查找已安装的验证工具' },
     { type: 'runCli', executable: 'node', args: ['-e', 'process.stdout.write("AFTER-CATALOG-STDOUT")'] },
     { type: 'answer', text: '目录之后完成命令' },
   );
@@ -100,9 +100,10 @@ export async function directoryReceiptCollapsesToOperationId(prepared?: LocalFix
     const work = f.h.context().intents.find(item => item.id === pending.id)!;
     const discovered = work.localOperations?.find(item => item.action.type === 'discoverHost');
     assert(discovered?.result?.ok);
-    const stored = work.localCheckpoint?.messages.map(message => JSON.parse(message.content) as { operationId?: string; data?: unknown })
+    const stored = work.localCheckpoint?.messages.map(message => JSON.parse(message.content) as { operationId?: string; data?: unknown; purpose?: string })
       .find(message => message.operationId === discovered.id);
     assert.deepEqual(stored?.data, { persistedMetadataOperationId: discovered.id });
+    assert.equal(stored?.purpose, '查找已安装的验证工具');
     assert.notDeepEqual(discovered.result.data, { persistedMetadataOperationId: discovered.id });
     const shownOnce = toolMessage(f.requests[1]!.messages, discovered.id);
     const full = discovered.result.data as { skills: { skills: Array<{ skillId: string; name: string; description: string }> } };
@@ -111,6 +112,7 @@ export async function directoryReceiptCollapsesToOperationId(prepared?: LocalFix
     const later = toolMessage(f.requests[2]!.messages, discovered.id);
     assert.equal(later.bodyIncluded, false);
     assert.deepEqual(later.data, { persistedMetadataOperationId: discovered.id });
+    assert.equal(later.purpose, stored.purpose);
     assert(f.requests[2]!.messages.some(message => message.content.includes('AFTER-CATALOG-STDOUT')));
     return {
       operationId: discovered.id,
