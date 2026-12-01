@@ -8,6 +8,7 @@ import type { SourceItem } from './source-items.js';
 import type { InputIntentSpec, MapReducePlan } from './input-intent.js';
 import type { ResilienceEvent, ResiliencePolicy, TaskResilience } from './task/resilience.js';
 import type { ReadProgress } from './task/read-progress.js';
+import type { ToolLoopEvent, ToolLoopState } from './task/tool-loop.js';
 import type { HostAcquisition, AcquisitionEvent, ResourceRequirement, ResourceIdentity } from './resource-acquisition.js';
 export type { InputIntentSpec, InputReference } from './input-intent.js';
 
@@ -101,6 +102,7 @@ export interface Intent extends Fence {
   bucket: 'ordinary' | 'checks' | 'none';
   requestCount: number;
   readProgress?: ReadProgress;
+  toolLoop?: ToolLoopState;
   model?: ModelBinding;
   /** Independent, read-only discussion lane; never a primary assistance dependency. */
   discussionId?: string;
@@ -241,6 +243,7 @@ export type Decision =
 export type TaskEvent = Envelope & (
   | AcquisitionEvent
   | ResilienceEvent
+  | ToolLoopEvent
   | { type: 'START_QUEUED'; availableMembers: string[] }
   | { type: 'REVOKE_HOST_SESSION'; grantId: string }
   | { type: 'HOST_RETRY_EXPIRE' }

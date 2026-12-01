@@ -13,6 +13,7 @@ import { legacyTerminalConfig, taskProtocolChanged } from './protocol.js';
 import { toolFailureProblem } from './tool-recovery.js';
 import { mapClaimDeadline } from './map-queue.js';
 import { readFinalizationReason } from './read-progress.js';
+import { toolLoopEventProblem } from './tool-loop.js';
 
 export function permissionProblem(c: TaskContext, e: TaskEvent): string | null {
   if (e.type === 'SUPERVISE') return null;
@@ -160,6 +161,17 @@ export function permissionProblem(c: TaskContext, e: TaskEvent): string | null {
       if (taskHumanGate(c)) return 'HUMAN_GATE_REQUIRED';
       return readFinalizationReason(work, e.at) || e.reason === 'evidenceProtocol' && ['owner', 'assistance', 'facilitator', 'check'].includes(work.kind)
         ? null : 'READ_FINALIZATION_NOT_REQUIRED';
+    }
+    case 'OBSERVE_TOOL_CALL': return toolLoopEventProblem(c, e);
+    case 'ADMIT_TOOL_CALL': {
+      const problem = toolLoopEventProblem(c, e);
+      if (problem) return problem;
+      const work = c.intents.find(item => item.id === e.intentId)!;
+      if (windowExpired(c, e.at)) return 'WINDOW_EXPIRED';
+      if (work.deadline !== null && e.at >= work.deadline) return 'WORK_EXPIRED';
+      if (taskHumanGate(c)) return 'HUMAN_GATE_REQUIRED';
+      if (readFinalizationReason(work, e.at)) return 'READ_FINALIZATION_REQUIRED';
+      return null;
     }
     case 'CONSUME': {
       if (windowExpired(c, e.at)) return 'WINDOW_EXPIRED';

@@ -26,6 +26,7 @@ import { ensureResilience, openHumanGate, decideHumanGate, executionNotStarted, 
   windowExpired, requestNewWindow, archiveFrozen, beginManualContinuation, replaceProcessingWindow, adoptCleanup, settleCleanup, resiliencePolicy, processingWindow, safeFailureRetry, requeueSafeWork, settleRepairCoordination } from './resilience.js';
 import { recordAcquisition, resourceAcquisitionProblem } from '../resource-acquisition.js';
 import { activateReadProgress, beginReadFinalization, observeReadAcquisition, observeSettledRead, reserveReadExploration } from './read-progress.js';
+import { applyToolLoopEvent, retireToolLoopAdmission } from './tool-loop.js';
 
 function saveCliArtifact(c: TaskContext, event: TaskEvent & LocalEvent, work: Intent): TaskEvent & LocalEvent {
   if (event.type !== 'LOCAL_RESULT' && event.type !== 'LOCAL_RECONCILE' || !event.artifact || !event.result) return event;
@@ -105,6 +106,9 @@ export function reduce(original: TaskContext, e: TaskEvent): TaskContext {
       break;
     }
     case 'BEGIN_READ_FINALIZATION': beginReadFinalization(c.intents.find(item => item.id === e.intentId)!, e.at, e.reason); break;
+    case 'ADMIT_TOOL_CALL': case 'OBSERVE_TOOL_CALL':
+      applyToolLoopEvent(c.intents.find(item => item.id === e.intentId)!, e);
+      break;
     case 'REVOKE_HOST_SESSION': revokeHostSession(c, e.id); break;
     case 'REQUEST_HOST_RETRY':
       adoptLegacyTerminalConfig(c, e.currentConfig);
@@ -481,6 +485,7 @@ export function reduce(original: TaskContext, e: TaskEvent): TaskContext {
       work.localSkills = [...(work.localSkills ?? []).filter(s => !c.localSkillVersions?.some(p => p.skillId === s.skillId)), ...(c.localSkillVersions ?? [])];
       const previousRequests = work.requestCount;
       work.status = 'inflight'; work.attempt++;
+      retireToolLoopAdmission(work);
       if (!isBoundedCheck(work)) work.requestCount = 0;
       activateReadProgress(work, e.at);
       if (!claimHostRetryOwner(c, work, previousRequests) && work.bucket !== 'none' && !isBoundedCheck(work) && !work.readProgress?.finalization) c.usage[work.bucket]++;

@@ -1,0 +1,174 @@
+import assert from 'node:assert/strict';
+import { readFinalizationReason } from '../src/task/read-progress.js';
+import { nextToolCallId, type ToolLoopObservation } from '../src/task/tool-loop.js';
+import { LocalModel } from './local-model-fixture.js';
+
+const hash = (key: number) => key.toString(16).padStart(64, '0');
+
+function toolModel() {
+  const model = new LocalModel(input => {
+    Object.assign(input.config.limits, { ordinary: Number.MAX_SAFE_INTEGER, workTimeoutMs: 600_000 });
+  });
+  const workId = model.work.id;
+  const current = () => model.c.intents.find(work => work.id === workId)!;
+  const event = () => ({ intentId: workId, attempt: current().attempt, fence: current() });
+  const admit = (key: number, readOnly: boolean, callId = nextToolCallId(current())) => ({ callId,
+    result: model.send({ ...event(), type: 'ADMIT_TOOL_CALL', callId, call: { fingerprint: hash(key), readOnly } }) });
+  const observe = (callId: string, observation: ToolLoopObservation, attempt = current().attempt) =>
+    model.send({ ...event(), attempt, type: 'OBSERVE_TOOL_CALL', callId, observation });
+  const run = (key: number, readOnly: boolean, observation: ToolLoopObservation = { digest: hash(key), useful: true }) => {
+    const admission = admit(key, readOnly);
+    assert.equal(admission.result.code, 'OK');
+    assert.equal(observe(admission.callId, observation).code, 'OK');
+  };
+  const recover = () => {
+    assert(model.send({ type: 'RECOVER', config: model.c.config }).ok);
+    assert(model.send({ type: 'CLAIM', intentId: workId }).ok);
+  };
+  const close = () => model.send({ ...event(), type: 'BEGIN_READ_FINALIZATION' });
+  const finalRequest = () => model.send({ ...event(), type: 'CONSUME', readFinalization: true });
+  const reason = () => readFinalizationReason(current(), model.at);
+  return { model, current, admit, observe, run, recover, close, finalRequest, reason };
+}
+
+for (const [readOnly, limit] of [[true, 2], [false, 3]] as const) {
+  const work = toolModel();
+  for (let index = 1; index <= limit; index++) {
+    work.run(1, readOnly);
+    assert.equal(work.reason(), index === limit ? 'toolCallRepeated' : undefined);
+  }
+  assert.equal(work.admit(2, readOnly).result.code, 'READ_FINALIZATION_REQUIRED');
+  assert(work.close().ok);
+  assert(work.finalRequest().ok);
+  assert.equal(work.finalRequest().code, 'READ_FINALIZATION_UNAVAILABLE');
+  work.recover();
+  assert.equal(work.finalRequest().code, 'READ_FINALIZATION_UNAVAILABLE');
+}
+
+const managedFailure = { digest: hash(720), useful: false, managedFailure: true } as const;
+{
+  const work = toolModel();
+  const admitted = work.admit(21, true);
+  assert(admitted.result.ok);
+  assert.equal(work.observe(admitted.callId, { ...managedFailure, useful: true }).code, 'INVALID_TOOL_OBSERVATION');
+  assert.equal(work.observe(admitted.callId, { ...managedFailure, progress: true }).code, 'INVALID_TOOL_OBSERVATION');
+  assert(work.observe(admitted.callId, managedFailure).ok);
+}
+
+for (const readOnly of [true, false]) {
+  const work = toolModel();
+  const ordinary = work.model.c.usage.ordinary;
+  for (let count = 1; count <= 8; count++) {
+    work.run(21, readOnly, managedFailure);
+    assert.equal(work.reason(), count === 8 ? 'toolCallStalled' : undefined);
+    assert.equal(work.current().toolLoop?.noProgress, count);
+    assert.equal(work.model.c.usage.ordinary, ordinary);
+  }
+  assert.equal(work.admit(21, readOnly).result.code, 'READ_FINALIZATION_REQUIRED');
+}
+
+{
+  const work = toolModel();
+  work.run(21, true);
+  work.run(21, true, managedFailure);
+  assert.equal(work.reason(), undefined);
+  work.run(21, true);
+  assert.equal(work.reason(), undefined);
+  work.run(21, true);
+  assert.equal(work.reason(), 'toolCallRepeated');
+}
+
+{
+  const work = toolModel();
+  for (let index = 0; index < 4; index++) {
+    work.run(index % 2, true, managedFailure);
+    assert.equal(work.reason(), index === 3 ? 'toolCallOscillation' : undefined);
+  }
+}
+
+for (const period of [2, 3, 4]) {
+  const work = toolModel();
+  for (let index = 0; index < period * 2; index++) {
+    work.run(index % period, index % period === 0, { digest: hash(index + 100), useful: true });
+    assert.equal(work.reason(), index + 1 === period * 2 ? 'toolCallOscillation' : undefined);
+  }
+}
+
+// An abandoned admission breaks the settled sequence wherever it intervenes.
+for (const [pattern, readOnly, reason] of [
+  [[1, 1], true, 'toolCallRepeated'],
+  [[1, 1, 1], false, 'toolCallRepeated'],
+  [[1, 2, 1, 2], true, 'toolCallOscillation'],
+  [[1, 2, 3, 1, 2, 3], true, 'toolCallOscillation'],
+  [[1, 2, 3, 4, 1, 2, 3, 4], true, 'toolCallOscillation'],
+] as const) {
+  for (let gap = 1; gap < pattern.length; gap++) {
+    const work = toolModel();
+    for (const [index, action] of pattern.entries()) {
+      if (index === gap) {
+        assert(work.admit(99, true).result.ok);
+        work.recover();
+        assert.equal(work.current().toolLoop?.noProgress, 1);
+        assert.equal(work.current().toolLoop?.history.at(-1)?.observation, undefined);
+      }
+      work.run(action, readOnly, { digest: hash(1000 + index), useful: true });
+      assert.equal(work.reason(), undefined);
+    }
+    for (const [index, action] of pattern.entries()) {
+      work.run(action + 10, readOnly, { digest: hash(2000 + index), useful: true });
+      assert.equal(work.reason(), index + 1 === pattern.length ? reason : undefined);
+    }
+  }
+}
+
+for (const variant of ['empty', 'exact', 'near'] as const) {
+  const work = toolModel();
+  const facts = hash(400);
+  if (variant !== 'empty') work.run(0, true, { digest: hash(420), useful: true, similarity: { facts, vector: [[7, 50], [14, 1]] } });
+  for (let index = 1; index <= 8; index++) {
+    work.run(index, true, { digest: variant === 'exact' ? hash(420) : hash(500 + index), useful: variant !== 'empty',
+      ...(variant === 'near' ? { similarity: { facts, vector: [[7, 50], [14, index + 1]] } } : {}) });
+    assert.equal(work.current().toolLoop?.noProgress, index);
+    assert.equal(work.reason(), index === 8 ? 'toolCallStalled' : undefined);
+    assert(work.current().toolLoop!.history.length <= 8);
+  }
+}
+
+{
+  const work = toolModel();
+  work.run(1, true);
+  work.run(1, true, { digest: hash(111), useful: true, progress: true });
+  assert.equal(work.current().toolLoop?.noProgress, 0);
+  assert.equal(work.reason(), undefined);
+  work.run(1, true, { digest: hash(111), useful: true });
+  assert.equal(work.current().toolLoop?.noProgress, 1);
+  assert.equal(work.reason(), undefined);
+  work.run(1, true, { digest: hash(112), useful: true, progress: true });
+  for (let index = 2; index < 14; index++) {
+    work.run(index, true, { digest: hash(index + 200), useful: true, similarity: { facts: hash(index + 300), vector: [[9, 50]] } });
+    assert.equal(work.current().toolLoop?.noProgress, 0);
+    assert.equal(work.reason(), undefined, 'identical tokens with different critical facts cannot prove a near repeat');
+  }
+}
+
+{
+  const work = toolModel();
+  for (let count = 1; count <= 8; count++) {
+    const first = work.admit(1, true);
+    const oldAttempt = work.current().attempt;
+    assert(first.result.ok);
+    assert.equal(work.admit(1, true, first.callId).result.code, 'TOOL_CALL_PENDING');
+    work.recover();
+    assert.equal(work.observe(first.callId, { digest: hash(600), useful: true }, oldAttempt).code, 'STALE_ATTEMPT');
+    assert.equal(work.current().toolLoop?.noProgress, count);
+    assert.equal(work.reason(), count === 8 ? 'toolCallStalled' : undefined);
+    assert.equal(work.current().toolLoop?.history.some(record => record.observation !== undefined), false);
+  }
+  assert(work.close().ok);
+  assert(work.finalRequest().ok);
+  assert(work.model.send({ type: 'STOP' }).ok);
+  assert.equal(work.admit(9, true).result.code, 'STOPPED');
+  assert.equal(work.observe(nextToolCallId(work.current()), { digest: hash(600), useful: true }).code, 'STOPPED');
+}
+
+console.log('Tool loop XState: exact read/write, managed failure precedence, continuous oscillation 2–4, abandoned gaps, eight empty/identical/near results, trusted progress, recovery, STOP, and one final request passed.');

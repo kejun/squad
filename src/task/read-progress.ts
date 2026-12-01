@@ -2,11 +2,12 @@ import type { LocalAction, LocalOperation } from '../local-operation.js';
 import { sameResourceIdentity, verifiedResourceAcquisition, type HostAcquisition } from '../resource-acquisition.js';
 import type { Intent, TaskContext } from '../types.js';
 import type { EvidenceStream } from './evidence.js';
+import type { ToolLoopFinalization } from './tool-loop.js';
 
 export const readExplorationLimit = 8;
 export const readStallMs = 90_000;
 export const readFinalizationMs = 30_000;
-export type ReadFinalizationReason = 'coverageComplete' | 'duplicateRead' | 'coverageStalled' | 'deadline' | 'evidenceProtocol';
+export type ReadFinalizationReason = 'coverageComplete' | 'duplicateRead' | 'coverageStalled' | 'deadline' | 'evidenceProtocol' | ToolLoopFinalization;
 export interface ReadFinalization {
   reason: ReadFinalizationReason;
   deadline: number;
@@ -16,6 +17,7 @@ export interface ReadProgress {
   reservations: number;
   duplicateOutputs: number;
   lastAdvancedAt?: number;
+  advances?: number;
   opaqueVersions?: Partial<Record<EvidenceStream, string>>;
   scopeComplete?: true;
   finalization?: ReadFinalization;
@@ -58,9 +60,10 @@ export function reserveReadExploration(work: Intent): void {
 
 export function readFinalizationReason(work: Intent, at: number): ReadFinalizationReason | undefined {
   const progress = work.readProgress;
+  if (progress?.finalization) return progress.finalization.reason;
+  if (progress?.scopeComplete) return 'coverageComplete';
+  if (work.toolLoop?.stopReason) return work.toolLoop.stopReason;
   if (!progress) return;
-  if (progress.finalization) return progress.finalization.reason;
-  if (progress.scopeComplete) return 'coverageComplete';
   if (progress.duplicateOutputs >= 2) return 'duplicateRead';
   if (progress.reservations >= readExplorationLimit) return 'coverageStalled';
   if (progress.lastAdvancedAt !== undefined && at >= progress.lastAdvancedAt + readStallMs) return 'deadline';
@@ -113,6 +116,7 @@ function reaches(existing: Coverage[], start: number, end: number): boolean {
 function advance(work: Intent, at: number): void {
   const progress = readProgress(work);
   progress.lastAdvancedAt = at;
+  progress.advances = (progress.advances ?? 0) + 1;
   progress.reservations = 0;
   progress.duplicateOutputs = 0;
 }

@@ -776,6 +776,7 @@ export class WebService {
     let runner = this.runners.get(roomId);
     if (runner) return runner;
     const observed: WorkAdapter = {
+      ...(this.adapter.supportsReadFinalization ? { supportsReadFinalization: this.adapter.supportsReadFinalization } : {}),
       execute: async (work, signal, scope) => {
         this.append(
           roomId,
@@ -795,9 +796,11 @@ export class WebService {
           ...(scope.skillDirectory ? { skillDirectory: scope.skillDirectory } : {}),
           ...(scope.planningDiscovery ? { planningDiscovery: scope.planningDiscovery } : {}),
           ...(scope.receiptSources ? { receiptSources: scope.receiptSources } : {}),
+          ...(scope.readCheckEvidence ? { readCheckEvidence: scope.readCheckEvidence } : {}),
           ...(scope.readFinalization ? { readFinalization: scope.readFinalization } : {}),
           ...(scope.readProgressDeadline ? { readProgressDeadline: scope.readProgressDeadline } : {}),
           ...(scope.beginReadFinalization ? { beginReadFinalization: scope.beginReadFinalization } : {}),
+          ...(scope.runToolCall ? { runToolCall: scope.runToolCall } : {}),
           ...(scope.observeModel ? { observeModel: scope.observeModel } : {}),
           ...(scope.recordToolFailure ? { recordToolFailure: scope.recordToolFailure } : {}),
           ...(scope.localTools ? { localTools: {

@@ -87,6 +87,8 @@ function resilienceTransitions(base: MachineTransition[]): MachineTransition[] {
   const added = [
     ...rules('*', 'RECORD_ACQUISITION', [['valid', null], [null, null, 'reject']]),
     ...rules('*', 'BEGIN_READ_FINALIZATION', [['valid', null], [null, null, 'reject']]),
+    ...rules('*', 'ADMIT_TOOL_CALL', [['valid', null], [null, null, 'reject']]),
+    ...rules('*', 'OBSERVE_TOOL_CALL', [['valid', null], [null, null, 'reject']]),
     ...rules('*', 'HUMAN_GATE_DECISION', [['gateReplyExpired', 'waitingHuman'], ['gateDecisionEnds', 'ended'], ['gateDecisionHelp', 'waitingAssistance'], ['gateDecisionTask', 'running'], ['valid', null], [null, null, 'reject']]),
   ];
   const seen = new Set<string>();

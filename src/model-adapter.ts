@@ -470,6 +470,17 @@ async function readSuccessBody(response: Response, limit: number, signal: AbortS
   }
 }
 
+async function synthesizeBeforeAbort<T>(signal: AbortSignal, request: () => Promise<T>): Promise<T> {
+  signal.throwIfAborted();
+  let abort!: () => void;
+  const stopped = new Promise<never>((_resolve, reject) => {
+    abort = () => reject(signal.reason);
+    signal.addEventListener('abort', abort, { once: true });
+  });
+  try { return await Promise.race([Promise.resolve().then(() => { signal.throwIfAborted(); return request(); }), stopped]); }
+  finally { signal.removeEventListener('abort', abort); }
+}
+
 function evidenceStallsAfter(previous: number, result: LocalToolResult) {
   if (result.code === 'EVIDENCE_ACQUISITION_STALLED') return 2;
   if (isEvidenceReadStalled(result.code)) return previous + 1;
@@ -479,6 +490,7 @@ function evidenceStallsAfter(previous: number, result: LocalToolResult) {
 
 /** OpenAI-compatible Chat Completions transport. All calls run under WorkRunner's persisted budget. */
 export class OpenAICompatibleAdapter implements WorkAdapter {
+  readonly supportsReadFinalization = true;
   private readonly config: TeamConfig;
   constructor(config: TeamConfig, private readonly options: ModelAdapterOptions = {}) {
     validateConfig(config);
@@ -721,9 +733,14 @@ export class OpenAICompatibleAdapter implements WorkAdapter {
         const latestExchange = Math.max(2, projected.map(message => message.role).lastIndexOf('assistant'));
         requestMessages = [...projected.slice(0, 2), ...stable, ...projected.slice(2, latestExchange), ...fresh, ...projected.slice(latestExchange)];
       }
-      if (finishEvidence) requestMessages.push({ role: 'user', content: JSON.stringify({ type: 'evidence_read_limit',
-        schema: outputSchema(allowed, true),
-        instruction: 'Evidence paging cannot advance with that request. Finish this work now using this schema and the saved pages and sources. Report any remaining gap. Do not request another tool or delegate.' }) });
+      if (finishEvidence) {
+        const loopReason = finalization?.reason.startsWith('toolCall') ? finalization.reason : undefined;
+        requestMessages.push({ role: 'user', content: JSON.stringify({ type: 'evidence_read_limit',
+          schema: outputSchema(allowed, true), ...(loopReason ? { reason: loopReason } : {}),
+          instruction: loopReason
+            ? 'Tool calls stopped after a repeated pattern or lack of progress. Finish this work now using this schema and the saved results. State what is verified and what remains unresolved. Do not request another tool or delegate.'
+            : 'Evidence paging cannot advance with that request. Finish this work now using this schema and the saved pages and sources. Report any remaining gap. Do not request another tool or delegate.' }) });
+      }
       const lastProgress = receipts?.operations.at(-1)?.result;
       if (receipts && (finishEvidence || stalledReads > 0 && lastProgress?.data.nextUnreadCursor === null)) {
         // Prior tool bodies were compacted. Restore up to three distinct saved pages for synthesis, nearest first.
@@ -759,7 +776,7 @@ export class OpenAICompatibleAdapter implements WorkAdapter {
       if (!repair && latestRewrite) requestMessages.push(latestRewrite);
       if ((fixedInput || aggregationGroup || aggregationOwner) && exceedsFixedContext(service, requestMessages)) throw contextFailure();
       // First request was already reserved by WorkRunner. Every follow-up needs another reservation.
-      const requestId = turn === 0 ? initialModelRequestId : `model:${turn}`;
+      const requestId = turn === 0 && finalization ? 'read-finalization:0' : turn === 0 ? initialModelRequestId : `model:${turn}`;
       if (finalization) scope.authorizeAdditionalRequest(requestId, 'readFinalization');
       else if (turn > 0) scope.authorizeAdditionalRequest(requestId);
       assertRequestActive();
@@ -789,7 +806,8 @@ export class OpenAICompatibleAdapter implements WorkAdapter {
         if (dispatcher) Object.assign(input, { dispatcher });
         startedAt = performance.now();
         report({ phase: 'model.transport', requestId, serviceId, model: service.model });
-        response = await (this.options.transport ?? globalThis.fetch)(endpoint, input);
+        const send = () => (this.options.transport ?? globalThis.fetch)(endpoint, input);
+        response = await (finishEvidence ? synthesizeBeforeAbort(requestSignal, send) : send());
       } catch {
         if (startedAt !== null) report({ phase: requestSignal.aborted ? 'model.interrupted' : 'model.transportFailed', requestId, durationMs: performance.now() - startedAt });
         if (signal.aborted) signal.throwIfAborted();
@@ -807,7 +825,9 @@ export class OpenAICompatibleAdapter implements WorkAdapter {
       const responseBody = () => report({ phase: 'model.responseBody', requestId, durationMs: performance.now() - startedAt! });
       if (!response.ok) {
         let diagnostic: Awaited<ReturnType<typeof providerDiagnostic>>;
-        try { diagnostic = await providerDiagnostic(response); } finally { responseBody(); }
+        const read = () => providerDiagnostic(response);
+        try { diagnostic = await (finishEvidence ? synthesizeBeforeAbort(requestSignal, read) : read()); }
+        finally { responseBody(); }
         if ((fixedInput || aggregationGroup || aggregationOwner) && (diagnostic.contextLimit || response.status === 413))
           throw new WorkFailure(contextFailure().message, false, false, undefined, 'MODEL_CONTEXT_LIMIT');
         if (diagnostic.contextLimit || response.status === 413)
@@ -822,7 +842,8 @@ export class OpenAICompatibleAdapter implements WorkAdapter {
           retryTransport && (response.status === 408 || response.status === 429 || response.status >= 500), false, undefined, `MODEL_HTTP_${response.status}`);
       }
       let data: unknown;
-      try { data = await readSuccessBody(response, service.maxResponseBytes ?? 8 * 1024 * 1024, requestSignal); } catch (error) {
+      const read = () => readSuccessBody(response, service.maxResponseBytes ?? 8 * 1024 * 1024, requestSignal);
+      try { data = await (finishEvidence ? synthesizeBeforeAbort(requestSignal, read) : read()); } catch (error) {
         if (signal.aborted) signal.throwIfAborted();
         if (deadline.aborted) throw new WorkFailure('Model request deadline exceeded', false, false, undefined, 'WORK_TIMEOUT');
         if (error instanceof WorkFailure) { protocol(false, 'response_byte_limit'); throw error; }
@@ -931,9 +952,10 @@ export class OpenAICompatibleAdapter implements WorkAdapter {
                 schema: toolInvocationSchema(name, inputsSchema!),
                 requirements: { 'invokeSkill.inputs.command': 'Provide only the exact registered command name as a string.' },
               });
+              const result = await (scope.runToolCall?.('cliHelp', output.inputs, true, () => plan.result, workSignal) ?? plan.result);
               protocol(true);
               messages.push({ role: 'assistant', content: content },
-                { role: 'user', content: JSON.stringify({ type: 'local_tool_result', untrusted: true, ...plan.result }) });
+                { role: 'user', content: JSON.stringify({ type: 'local_tool_result', untrusted: true, ...result }) });
               continue;
             }
             output = plan.action;
@@ -971,7 +993,9 @@ export class OpenAICompatibleAdapter implements WorkAdapter {
         }
         if (materials && output.type === 'readCheckSource') {
           if (!validCheckSourceRead(output)) throw new ToolActionValidationError('readCheckSource', checkSourceReadProblems(output), output, checkSourceFields);
-          const result = readCheckSource(materials, output);
+          const input = output;
+          const readSource = () => readCheckSource(materials, input);
+          const result = await (scope.runToolCall?.('readCheckSource', input, true, readSource, workSignal) ?? readSource());
           protocol(true);
           messages.push({ role: 'assistant', content: content },
             { role: 'user', content: JSON.stringify({ type: 'check_source_result', untrusted: true, ...result }) });
@@ -999,8 +1023,10 @@ export class OpenAICompatibleAdapter implements WorkAdapter {
           protocol(true);
           messages.push({ role: 'assistant', content });
           if (output.type === 'runCli' && selectedToolMetadataChanged(inventorySnapshot, scope.localTools.catalogInventory, output.executable)) {
-            messages.push({ role: 'user', content: JSON.stringify({ type: 'tool_selection_result', untrusted: true, ok: false,
-              code: 'TOOL_METADATA_CHANGED', executable: output.executable, acquired: false }) });
+            const rejected = { type: 'tool_selection_result', untrusted: true, ok: false,
+              code: 'TOOL_METADATA_CHANGED', executable: output.executable, acquired: false };
+            const result = await (scope.runToolCall?.('selectCli', output, true, () => rejected, workSignal) ?? rejected);
+            messages.push({ role: 'user', content: JSON.stringify(result) });
             continue;
           }
           let operationId: string | undefined;
@@ -1121,7 +1147,7 @@ export class OpenAICompatibleAdapter implements WorkAdapter {
       }
     }
     } catch (error) {
-      if (!signal.aborted && !(error instanceof WorkFailure && error.resultUncertain)
+      if (!signal.aborted && !(error instanceof WorkFailure && (error.resultUncertain || error.code === 'TOOL_RECOVERY_EXHAUSTED'))
         && (closingEvidence || scope.readFinalization?.())) return evidenceLimitResult();
       throw error;
     } finally { if (dispatcher) await Promise.resolve(dispatcher.destroy()).catch(() => undefined); }

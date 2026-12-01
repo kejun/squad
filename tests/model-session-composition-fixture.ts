@@ -27,11 +27,21 @@ async function runSequence(sequence: Token[], ordinal: number): Promise<SessionE
   const marker = `COMPOSED_SESSION_${ordinal}_`;
   const requests: { messages: {role: string; content: string}[] }[] = [];
   const expectedLocal = sequence.filter(item => item === 'local').length * 2;
-  const actions: unknown[] = sequence.flatMap<unknown>(token => token === 'search' ? [{ type: 'web_search', query: marker+'SEARCH' }]
-    : token === 'fetch' ? [{ type: 'web_fetch', url: 'https://example.com/'+marker+'FETCH' }]
-    : token === 'skills' ? [{ type: 'findSkills', query: marker+'SKILLS' }]
-    : token === 'local' ? [{ type: 'loadSkill', skillId: f.skillId }, { type: 'readSkillResource', skillId: f.skillId, path: 'references/guide.md' } satisfies LocalAction]
-    : [{ type: 'deliver', text: invalidMarker }]);
+  const additionalResource = 'references/composition-second.md';
+  const localResources = ['references/guide.md', additionalResource].slice(0, expectedLocal / 2);
+  let nextResource = 0;
+  // Each occurrence adds a distinct source so this matrix exercises repair while composing results.
+  const actions: unknown[] = sequence.flatMap<unknown>((token, index) => {
+    const reference = `${marker}${token.toUpperCase()}_${index + 1}`;
+    switch (token) {
+      case 'search': return [{ type: 'web_search', query: reference }];
+      case 'fetch': return [{ type: 'web_fetch', url: `https://example.com/${reference}` }];
+      case 'skills': return [{ type: 'findSkills', query: reference }];
+      case 'local': return [{ type: 'loadSkill', skillId: f.skillId },
+        { type: 'readSkillResource', skillId: f.skillId, path: localResources[nextResource++]! } satisfies LocalAction];
+      case 'invalid': return [{ type: 'deliver', text: invalidMarker }];
+    }
+  });
   actions.push({ type: 'answer', text: marker+'FINAL' });
   let cursor = 0, observationFailure: string | undefined;
   const transport: typeof fetch = async (_url, init) => {
@@ -61,20 +71,25 @@ async function runSequence(sequence: Token[], ordinal: number): Promise<SessionE
   };
   const web: WebTools = {
     search: async input => {
-      calls.search++; const text = marker+'SEARCH_RESULT'; acquired.push(text);
-      return { output: { items: [{ url: 'https://example.com/source', title: text }], metadata: { query: input.query, requestId: marker+'search', latencyMs: 0 } }, text };
+      const resultId = ++calls.search, text = `${marker}SEARCH_RESULT_${resultId}`; acquired.push(text);
+      return { output: { items: [{ url: `https://example.com/source/${resultId}`, title: text }],
+        metadata: { query: input.query, requestId: `${marker}search-${resultId}`, latencyMs: 0 } }, text };
     },
     fetch: async input => {
-      calls.fetch++; const text = marker+'FETCH_RESULT'; acquired.push(text);
+      const text = `${marker}FETCH_RESULT_${++calls.fetch}`; acquired.push(text);
       return { output: { url: input.url, finalUrl: input.url, status: 200, contentType: 'text/plain', via: 'text', content: text,
         totalChars: text.length, headers: {}, bytes: Buffer.byteLength(text), redirects: [], offset: 0, nextOffset: null }, text };
     },
   };
   const skills: typeof fetch = async () => {
-    calls.skills++; const name = marker+'SKILLS_RESULT'; acquired.push(name);
-    return Response.json({ skills: [{ id: 'composed', name, source: 'example/repo', installs: 1 }] });
+    const resultId = ++calls.skills, name = `${marker}SKILLS_RESULT_${resultId}`; acquired.push(name);
+    return Response.json({ skills: [{ id: `composed-${resultId}`, name, source: 'example/repo', installs: 1 }] });
   };
   try {
+    if (localResources.includes(additionalResource)) {
+      await writeFile(join(f.skills, 'local-check', additionalResource), `真实引用资料；另一个获准资源 ${marker}LOCAL_RESULT_2。`);
+      await f.runtime.refreshToolInventory();
+    }
     const adapter = new OpenAICompatibleAdapter(f.h.config, { clock: () => f.h.now, transport });
     const runner = new WorkRunner(f.h.engine, adapter, () => f.h.now, skills, web, f.runtime);
     assert(await runner.runOne(f.h.room,f.h.task));
@@ -90,16 +105,20 @@ async function runSequence(sequence: Token[], ordinal: number): Promise<SessionE
     assert(!JSON.stringify(f.h.store.read(f.h.room)).includes(invalidMarker),'InvalidBodyIsolation: rejected original persisted');
     const localReceipts = work.localOperations?.filter(op => op.action.type === 'readSkillResource') ?? [];
     assert(localReceipts.every(op => op.result?.ok && String(op.result.data.content).includes('真实引用资料')));
+    assert.deepEqual(localReceipts.flatMap(({ action }) => action.type === 'readSkillResource' ? [action.path] : []), localResources);
     if (expectedLocal) {
       const last = requests.at(-1)!;
-      const visible = JSON.stringify(last.messages).includes('真实引用资料');
-      const carded = last.messages.some(message => {
-        try {
-          const value = JSON.parse(message.content) as { bodyIncluded?: boolean; operationId?: string };
-          return value.bodyIncluded === false && localReceipts.some(op => op.id === value.operationId);
-        } catch { return false; }
-      });
-      assert(visible || carded, 'SessionEvidence: local receipt missing from final request');
+      const serialized = JSON.stringify(last.messages);
+      for (const receipt of localReceipts) {
+        const visible = serialized.includes(String(receipt.result?.data.content));
+        const carded = last.messages.some(message => {
+          try {
+            const value = JSON.parse(message.content) as { bodyIncluded?: boolean; operationId?: string };
+            return value.bodyIncluded === false && receipt.id === value.operationId;
+          } catch { return false; }
+        });
+        assert(visible || carded, 'SessionEvidence: local receipt missing from final request');
+      }
     }
     // A new room/work shares the host runtime, never the first room's transcript.
     const otherRoom = 'other-session-room', submission = f.h.engine.submit(otherRoom,{ id:'other',text:'只回答这次新问题' }); assert(submission.ok);
