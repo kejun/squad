@@ -1,4 +1,4 @@
-import { resolveSkillInvocation, withLegacyCatalogPins, type ResidentCatalog, type SkillInvocation } from './skill-gateway.js';
+import { resolveSkillInvocation, withLegacyCatalogPins, type ResidentCatalog, type SkillDescription, type SkillInvocation } from './skill-gateway.js';
 import { createHash, randomUUID } from 'node:crypto';
 import { deliveryObservations, initialModelRequestId, publishObservation, type ExecutionObservation, type MeasurementSink, type ModelObservation } from './measurement.js';
 import { readSavedArtifact, readSavedEvidence } from './evidence-reader.js';
@@ -50,7 +50,7 @@ export interface LocalWorkTools {
   readonly toolExperiences?: ToolExperience[] | undefined;
   readonly toolGuidance?: { failures: ReturnType<typeof cliFailureGuidance> } | undefined;
   readonly checkpoint: LocalCheckpoint | undefined;
-  invoke(action: LocalAction | SkillInvocation, messages: LocalMessage[], signal: AbortSignal, requested?: (operationId: string) => void): Promise<LocalToolResult>;
+  invoke(action: LocalAction | SkillInvocation | SkillDescription, messages: LocalMessage[], signal: AbortSignal, requested?: (operationId: string) => void): Promise<LocalToolResult>;
   resume(operationId: string, signal: AbortSignal): Promise<LocalToolResult>;
 }
 export interface WorkScope {
@@ -627,7 +627,7 @@ export class WorkRunner {
         get sharedToolKnowledge() { return toolKnowledge(); },
         get toolExperiences() { return toolExperiences(); },
         get toolGuidance() { return toolGuidance(); },
-        invoke: async (input: LocalAction | SkillInvocation, messages: LocalMessage[], signal: AbortSignal, requested?: (operationId: string) => void) => {
+        invoke: async (input: LocalAction | SkillInvocation | SkillDescription, messages: LocalMessage[], signal: AbortSignal, requested?: (operationId: string) => void) => {
           const combined = AbortSignal.any([controller.signal, signal]);
           combined.throwIfAborted();
           const current = this.engine.view(roomId, taskId)!.context, member = currentWork(current);
@@ -635,10 +635,24 @@ export class WorkRunner {
           const denied = localParentProblem(current, member, this.clock(), work.attempt);
           if (denied) throw new WorkFailure(denied);
           let binding: GatewayBinding | undefined;
-          if (input.type === 'invokeSkill') {
+          if (input.type === 'invokeSkill' || input.type === 'describeTool') {
             if (!canObserveSkillCatalog(current, member, this.clock(), this.engine.config)) throw new WorkFailure('LOCAL_TOOLS_NOT_ALLOWED');
             const plan = await resolveSkillInvocation(runtime.registry, await taskCatalog(), input);
-            if ('result' in plan) return runtime.clean(plan.result);
+            if ('result' in plan) {
+              this.assertAttached(); combined.throwIfAborted();
+              const fresh = this.engine.view(roomId, taskId)!.context, active = currentWork(fresh);
+              const denied = localParentProblem(fresh, active, this.clock(), work.attempt);
+              if (denied) throw new WorkFailure(denied);
+              if (!canObserveSkillCatalog(fresh, active, this.clock(), this.engine.config)) throw new WorkFailure('LOCAL_TOOLS_NOT_ALLOWED');
+              const { inputs, ...rest } = plan.result.data;
+              const cleaned = runtime.clean(rest);
+              if (!inputs) return { ...plan.result, data: cleaned };
+              const fields = Object.keys(inputs);
+              if (cleaned.name !== rest.name || runtime.clean(fields).some((field, index) => field !== fields[index]))
+                return plan.result.ok ? { ok: false, code: 'SKILL_SCHEMA_UNAVAILABLE', data: {} } : { ...plan.result, data: cleaned };
+              return { ...plan.result, data: { ...cleaned, inputs } };
+            }
+            if (input.type === 'describeTool') throw new WorkFailure('LOCAL_TOOLS_NOT_ALLOWED');
             input = plan.action; binding = plan.binding;
           } else if (input.type === 'loadSkill') {
             // Legacy explicit loads select from the same frozen directory, without running a registered script.

@@ -145,12 +145,56 @@ export class SkillRegistry {
   hasResource(id: string, version: string, path: string): boolean {
     return this.entry(id, version).files.some(file => file.path === path);
   }
-  async gatewayManifest(id: string, version: string): Promise<unknown> {
-    const file = (await this.versionEntry(id, version)).files.find(file => file.path === 'squad-gateway.json');
+  private async gatewayManifestEntry(id: string, version: string) {
+    const entry = await this.versionEntry(id, version);
+    const file = entry.files.find(file => file.path === 'squad-gateway.json');
     if (!file) return undefined;
     if (file.bytes > 16_384) throw new LocalToolError('SKILL_GATEWAY_INVALID');
-    const page = await this.read(id, file.path, version);
-    try { return JSON.parse(page.content); } catch { throw new LocalToolError('SKILL_GATEWAY_INVALID'); }
+    return { entry, file };
+  }
+  async gatewayManifest(id: string, version: string): Promise<unknown> {
+    const source = await this.gatewayManifestEntry(id, version);
+    if (!source) return undefined;
+    const page = await this.read(id, source.file.path, version);
+    return parseGatewayManifest(page.content);
+  }
+  /** Inspect just the manifest of the known version, without materializing any package files. */
+  async inspectGatewayManifest(id: string, version: string): Promise<unknown> {
+    const source = await this.gatewayManifestEntry(id, version);
+    if (!source) return undefined;
+    const { entry, file } = source;
+    const archived = join(this.options.snapshotRoot, version);
+    let root = entry.root;
+    if (this.snapshots.has(version) && root !== archived) {
+      try {
+        if (!(await lstat(archived)).isDirectory()) throw new LocalToolError('SKILL_SNAPSHOT_CORRUPTED');
+        root = archived;
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
+      }
+    }
+    try {
+      const path = await safeResource(root, file.path);
+      const handle = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+      try {
+        const stat = await handle.stat();
+        const mismatch = root === archived ? 'SKILL_SNAPSHOT_CORRUPTED' : 'SKILL_VERSION_CHANGED';
+        if (!stat.isFile() || stat.size !== file.bytes) throw new LocalToolError(mismatch);
+        const buffer = Buffer.alloc(file.bytes + 1);
+        let size = 0;
+        while (size < buffer.length) {
+          const { bytesRead } = await handle.read(buffer, size, buffer.length - size, size);
+          if (!bytesRead) break;
+          size += bytesRead;
+        }
+        const content = buffer.subarray(0, size).toString('utf8');
+        if (size !== file.bytes || digest(content) !== file.hash) throw new LocalToolError(mismatch);
+        return parseGatewayManifest(content);
+      } finally { await handle.close(); }
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === 'ENOENT') throw new LocalToolError('SKILL_VERSION_UNAVAILABLE');
+      throw error;
+    }
   }
   resolveId(id: string): string { return this.entry(id).skillId; }
   async snapshot(id: string, version?: string): Promise<{ entry: SkillMetadata; path: string }> {
@@ -213,6 +257,9 @@ export class SkillRegistry {
     return { skillId: snapshot.entry.skillId, skillVersion: version, path, hash: file.hash, content: content.slice(offset, offset + 24_000),
       nextOffset: offset + 24_000 < content.length ? offset + 24_000 : null };
   }
+}
+function parseGatewayManifest(content: string): unknown {
+  try { return JSON.parse(content) as unknown; } catch { throw new LocalToolError('SKILL_GATEWAY_INVALID'); }
 }
 export async function safeResource(root: string, path: string): Promise<string> {
   if (!path || isAbsolute(path) || path.split(/[\\/]/).includes('..') || path.includes('\0')) throw new LocalToolError('SKILL_PATH_INVALID');

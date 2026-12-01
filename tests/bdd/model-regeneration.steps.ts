@@ -9,6 +9,7 @@ import { badModelOutput, goodModelOutput, modelResponse, RegenerationFixture, re
 import { candidateJudgments, type EventBody } from '../helpers.js';
 import type { SpecWorld } from './steps.js';
 import { fixtureWorkInput, withFixtureAcceptance } from '../delivery-protocol-fixture.js';
+import { outputSchemas, readRequestSchema } from '../model-request-schema-fixture.js';
 
 interface RepairState { fixture: RegenerationFixture; directory?: string; web?: WebService; room?: string; failure?: unknown; expectFailure?: boolean; failureEvent?: Extract<EventBody, { type: 'WORK_FAILED' }>; expectedRequests?: number;
   providerFault?: string; originalCandidate?: { text: string; artifactIds: string[]; revision: string | undefined; artifacts: { id: string; content: string }[] } }
@@ -59,10 +60,13 @@ Then('修正应消耗一次重试和一次检查额度', function (this: SpecWor
 Then('首检与补试的协议应明确要求检查标识和逐项结果两个顶层字段', function (this: SpecWorld) {
   const requests = state(this).fixture.requests;
   assert.equal(requests.length, 2);
-  assert.match(requests[0]!.messages[0]!.content,
-    /Required top-level fields: "type" \(exactly "check"\) and "criteriaResults" \(array\)\. Neither field may be omitted\./);
-  assert.match(requests[1]!.messages[0]!.content,
-    /Required top-level fields: "type" \(exactly "check"\) and "criteriaResults" \(array\)\. Neither field may be omitted\./);
+  for (const request of requests) {
+    const variants = outputSchemas(readRequestSchema(request));
+    assert.deepEqual(Object.keys(variants), ['check']);
+    const check = variants.check!;
+    assert.equal(check.properties?.criteriaResults?.type, 'array');
+    assert(check.required?.includes('criteriaResults'));
+  }
   const original = fixtureWorkInput(requests[0]);
   const retried = fixtureWorkInput(requests[1]);
   const { retryDiagnostic, ...materials } = retried.context;

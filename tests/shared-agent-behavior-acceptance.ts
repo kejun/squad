@@ -17,6 +17,7 @@ import { configuration } from './helpers.js';
 import { legacyEffectsAcceptance } from './legacy-effects-acceptance.js';
 import { cancellationDrainAcceptance } from './execution-recovery-acceptance.js';
 import { HostApprovalFixture } from './host-approval-fixture.js';
+import { outputSchemas, readRequestSchema } from './model-request-schema-fixture.js';
 
 export const sharedModelRoles = ['interpretation', 'owner', 'assistance', 'facilitator', 'discussionSummary', 'check'] as const;
 export type SharedModelRole = typeof sharedModelRoles[number];
@@ -209,9 +210,10 @@ function promptEvidence(requests: RequestRecord[]) {
     assert.equal(system.split(suffix).length - 1, 1, 'SharedBehaviorPromptCopies: every actual request must contain the shared closing exactly once');
     assert.equal(system.split(sharedAgentBehavior).length - 1, 1, 'SharedBehaviorPromptBody: every actual request must receive the same complete host-owned normative text');
     assert(system.startsWith('You are '), 'The existing explicit work identity remains the first instruction');
-    const marker = request.kind === 'interpretation' ? '"type":"interpretation"' : request.kind === 'facilitator' ? '"type":"decision"'
-      : request.kind === 'check' ? 'criteriaResults' : request.kind === 'owner' ? '"type":"deliver"' : '"type":"answer"';
-    assert(system.includes(marker), 'The current role schema must remain in the actual system prompt');
+    const schema = outputSchemas(readRequestSchema(request));
+    const marker = request.kind === 'interpretation' ? 'interpretation' : request.kind === 'facilitator' ? 'decision'
+      : request.kind === 'check' ? 'check' : request.kind === 'owner' ? 'deliver' : 'answer';
+    assert(Object.hasOwn(schema, marker), 'The current role schema must remain in the actual system prompt');
     if (request.kind === 'check') { assert(system.includes('directly fix problems yourself')); assert(system.includes('Never reject work back to its author')); }
   }
   return requests.map(({ kind, workId, systemBytes }) => ({ kind, workId, systemBytes, sharedCopies: 1, schemaPreserved: true }));
@@ -327,11 +329,11 @@ export async function sharedCitationAcceptance(handling: 'candidate' | 'omit' | 
     assert.equal(checkRequests.length, 1);
     const instructions = checkRequests.map(request => {
       const system = request.messages.find(message => message.role === 'system')!.content;
-      const instruction = system.split('\n').find(line => line.startsWith('Optional source.id must match'));
+      const instruction = system.split('\n').find(line => line.includes('a context.rawInputs ID') && line.includes('verbatim quote'));
       assert(instruction, 'The actual HTTP check request must explain optional citations');
-      assert(instruction.includes('material you actually read or a context.rawInputs ID'));
-      assert(instruction.includes('may establish passed without a source'));
-      assert(instruction.includes('Use unverified with a specific reason'));
+      assert(instruction.includes('Cite a source you read or a context.rawInputs ID'));
+      assert(instruction.includes('can support passed without a citation'));
+      assert(instruction.includes('Mark missing or inconclusive evidence unverified'));
       return instruction;
     });
     const materials = checkRequests[0]!.context as unknown as ReturnType<typeof import('../src/check-model-input.js').checkModelInput>;

@@ -4,6 +4,7 @@ import { OpenAICompatibleAdapter, WorkRunner, type WorkOutput } from '../../src/
 import { Harness, configuration } from '../helpers.js';
 import type { SpecWorld } from './steps.js';
 import { fixtureCheck, fixtureWorkInput, withFixtureAcceptance } from '../delivery-protocol-fixture.js';
+import { outputSchemas, readRequestSchema } from '../model-request-schema-fixture.js';
 
 type ModelKind = 'owner' | 'assistance' | 'facilitator' | 'check';
 interface RequestBody {
@@ -72,8 +73,12 @@ Then('系统提示词应要求常规发言简洁自然并要求独立检查的�
   const s = state(this);
   assert.equal(s.requests.length, 1);
   if (s.kind === 'check') {
-    assert.match(system(s.requests[0]!), /For failed or unverified, explain the specific problem in the user’s language/);
-    assert.match(system(s.requests[0]!), /Within a passed item, only criterionId and status are required/);
+    const request = s.requests[0]!;
+    assert.match(system(request), /Explain failed or unverified items in the user’s language/);
+    const check = outputSchemas(readRequestSchema(request)).check!;
+    const items = check.properties?.criteriaResults?.items;
+    const passed = (items?.oneOf ?? items?.anyOf ?? []).find(item => item.properties?.status?.const === 'passed');
+    assert.deepEqual(passed?.required, ['criterionId', 'status']);
     return;
   }
   const prompt = style(s.requests[0]!);
@@ -87,22 +92,25 @@ Then('系统提示词应要求常规发言简洁自然并要求独立检查的�
 });
 Then('风格约定只作用于可读文本且保留当前工作类型的 JSON 协议', function (this: SpecWorld) {
   const s = state(this), request = s.requests[0]!;
+  const variants = outputSchemas(readRequestSchema(request));
+  assert.deepEqual(Object.keys(variants), ({ owner: ['help', 'answer', 'deliver', 'blocked', 'askUser'], assistance: ['answer'], facilitator: ['decision'], check: ['check'] })[s.kind]);
   if (s.kind === 'check') {
+    const check = variants.check!;
     assert.match(system(request), /Return exactly one JSON object/);
-    assert.match(system(request), /"type":"check","criteriaResults":/);
-    assert.match(system(request), /Do not return an overall verdict or separate gap list/);
-    assert.doesNotMatch(system(request), /"type":"(?:answer|deliver)"/);
-    assert.match(system(request), /Return one final check object after any tool actions/);
-    assert.match(system(request), /use available tools.*within this same work and within existing authorization/);
+    assert(check.required?.includes('criteriaResults'));
+    assert.equal(check.properties?.criteriaResults?.type, 'array');
+    assert.equal(check.additionalProperties, false);
+    assert.deepEqual(Object.keys(check.properties ?? {}), ['type', 'criteriaResults', 'repair']);
+    assert.match(system(request), /Tool calls and final results are separate response choices/);
+    assert.match(system(request), /Judge directly when the available material suffices, and use authorized tools for consequential gaps/);
     assert.deepEqual(request.response_format, { type: 'json_object' });
     return;
   }
   assert.match(style(request), /only to human-readable JSON values/);
   assert.match(style(request), /Keep the required JSON structure, action names, identifiers and tool arguments unchanged/);
-  assert.match(system(request), /Return exactly one JSON object, without commentary/);
+  assert.match(system(request), /Return exactly one JSON object/);
+  assert.match(style(request), /no surrounding prose/);
   assert.deepEqual(request.response_format, { type: 'json_object' });
-  const allowed = system(request).split('\n').filter(line => line.startsWith('{"type":')).map(line => JSON.parse(line).type);
-  assert.deepEqual(allowed, ({ owner: ['help', 'answer', 'deliver', 'blocked', 'askUser'], assistance: ['answer'], facilitator: ['decision'], check: ['check'] })[s.kind]);
   assert(system(request).includes(`You are ${s.member}, executing ${s.kind} work.`));
 });
 

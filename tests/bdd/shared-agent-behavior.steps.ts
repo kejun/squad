@@ -125,7 +125,7 @@ const goalHandoffInstructions: Record<SharedModelRole, readonly RegExp[]> = {
   assistance: [/context\.question.*context\.expected/, /report.*actual coverage.*sources.*gaps/i, /if the sub-goal is incomplete.*partial or failed/i],
   facilitator: [/identify the unmet requirement/i, /question.*scope.*expected.*checkable/i],
   discussionSummary: [/organize.*final requirements/i, /deduplicate.*conflicts.*gaps/i],
-  check: [/check the complete deliverable.*each requirement/i, /check.*sub-goals/i, /当本次工作明确要求只使用固定材料时/],
+  check: [/check the complete deliverable.*each requirement/i, /check.*sub-goal coverage/i, /当本次工作明确要求只使用固定材料时/],
 };
 
 Given('当前交付要求已保存并且有可领取的{string}工作', timeout, async function (this: SpecWorld, value: string) {

@@ -5,6 +5,7 @@ import type { ExecutionObservation } from '../../src/measurement.js';
 import { LocalFixture } from '../local-tools-fixture.js';
 import { candidateJudgments, Harness, saveEvidence } from '../helpers.js';
 import { modelResponse, regenerationConfig, type CapturedModelRequest } from '../model-regeneration-fixture.js';
+import { outputSchemas, userMessages, type JsonSchema } from '../model-request-schema-fixture.js';
 import { MapReduceFixture } from '../map-reduce-fixture.js';
 import type { SpecWorld } from './steps.js';
 
@@ -260,7 +261,12 @@ Then('坏动作应保持未执行并只请求一次最终答复', function (this
   assert.equal(requests[2]!.messages.length, 2);
   assert(!JSON.stringify(requests[2]!).includes(savedMaterial));
   assert(JSON.stringify(requests[3]!).includes(savedMaterial));
-  assert(JSON.stringify(requests[3]!).includes('INVALID_TOOL_REQUEST'));
+  const closeout = userMessages(requests[3]!).find(message => message.type === 'tool_request_rejected');
+  assert(closeout);
+  assert.equal(closeout.code, 'INVALID_TOOL_REQUEST');
+  const actions = outputSchemas(closeout.schema as JsonSchema);
+  assert.deepEqual(Object.keys(actions), ['answer']);
+  assert.deepEqual(actions.answer?.required, ['type', 'text']);
   assert.equal(fixture.context().usage.retries, 1);
 });
 

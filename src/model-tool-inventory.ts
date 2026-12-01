@@ -3,16 +3,16 @@ import { cliEntryVersion, type ToolInventorySnapshot } from './tool-inventory.js
 import type { ToolInventoryView } from './cli-readiness.js';
 
 interface ToolPermissions { local: boolean; search: boolean; fetch: boolean; findSkills: boolean }
-const localNames = ['cliHelp', 'discoverHost', 'listSkills', 'loadSkill', 'readSkillResource', 'readEvidence', 'readArtifact', 'runCli'];
+export const localGatewayActions = ['cliHelp', 'discoverHost', 'listSkills', 'loadSkill', 'readSkillResource', 'readEvidence', 'readArtifact', 'runCli'] as const;
 const webNames = ['web_search', 'web_fetch', 'findSkills'];
 export function builtinGatewayAction(name: string): string | undefined {
   const action = name.startsWith('system.') ? name.slice(7) : '';
-  return localNames.includes(action) || webNames.includes(action) || action === 'readCheckSource' ? action : undefined;
+  return localGatewayActions.some(available => available === action) || webNames.includes(action) || action === 'readCheckSource' ? action : undefined;
 }
 
 /** Host observations only. Definitions and registration details stay behind the gateway. */
 export function modelToolInventory(snapshot: ToolInventoryView | undefined, permissions: ToolPermissions) {
-  const actions = [...(permissions.local ? localNames : []),
+  const actions = [...(permissions.local ? localGatewayActions : []),
     ...(permissions.search ? ['web_search'] : []), ...(permissions.fetch ? ['web_fetch'] : []),
     ...(permissions.findSkills ? ['findSkills'] : [])];
   if (!snapshot && !actions.length) return undefined;

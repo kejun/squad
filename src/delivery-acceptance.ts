@@ -140,12 +140,12 @@ export function acceptanceCriteria(c: TaskContext): AcceptanceCriterion[] {
   return [...criteria.values()];
 }
 
-const nonempty = z.string().refine(value => !!value.trim());
+const nonempty = z.string().regex(/\S/);
 const judgmentFields = {
   criterionId: nonempty,
   source: z.strictObject({ id: nonempty, quote: nonempty.max(400) }).optional(),
 };
-const judgmentsSchema = z.array(z.discriminatedUnion('status', [
+export const judgmentsSchema = z.array(z.discriminatedUnion('status', [
   z.strictObject({ ...judgmentFields, status: z.literal('passed'), reason: nonempty.optional() }),
   z.strictObject({ ...judgmentFields, status: z.enum(['failed', 'unverified']), reason: nonempty }),
 ]));

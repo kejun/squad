@@ -22,6 +22,9 @@ export interface CloudflareWebToolsOptions {
   maxBytes?: number;
   allowedHosts?: string[];
 }
+
+export const webToolConstraints = { queryMaxLength: 1024, urlMaxLength: 2000, fetchFormats: ['auto', 'raw'] } as const;
+
 export function validWebSearchInput(input: unknown): input is WebSearchToolInput {
   return webSearchInputProblems(input).length === 0;
 }
@@ -29,7 +32,7 @@ export function webSearchInputProblems(input: unknown): string[] {
   if (!input || typeof input !== 'object') return ['query'];
   const { query, limit } = input as WebSearchToolInput;
   const fields: string[] = [];
-  if (typeof query !== 'string' || query.trim().length === 0 || query.trim().length > 1024) fields.push('query');
+  if (typeof query !== 'string' || query.trim().length === 0 || query.trim().length > webToolConstraints.queryMaxLength) fields.push('query');
   if (limit !== undefined && (!Number.isSafeInteger(limit) || limit <= 0)) fields.push('limit');
   return fields;
 }
@@ -40,9 +43,9 @@ export function webFetchInputProblems(input: unknown): string[] {
   if (!input || typeof input !== 'object') return ['url'];
   const { url, offset, format } = input as WebFetchToolInput;
   const fields: string[] = [];
-  if (typeof url !== 'string' || url.trim().length === 0 || url.trim().length > 2000) fields.push('url');
+  if (typeof url !== 'string' || url.trim().length === 0 || url.trim().length > webToolConstraints.urlMaxLength) fields.push('url');
   if (offset !== undefined && (!Number.isSafeInteger(offset) || offset < 0)) fields.push('offset');
-  if (format !== undefined && format !== 'auto' && format !== 'raw') fields.push('format');
+  if (format !== undefined && !webToolConstraints.fetchFormats.some(allowed => allowed === format)) fields.push('format');
   return fields;
 }
 

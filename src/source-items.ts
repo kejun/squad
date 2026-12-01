@@ -1,13 +1,15 @@
 import { z } from 'zod';
 
-const field = z.string().min(1).max(400).refine(value => value === value.trim() && !/[\r\n\0]/.test(value));
+export const sourceItemLabel = /\b[Dd]\d+\b/;
+const noLabel = new RegExp(`^(?![\\s\\S]*${sourceItemLabel.source})`);
+const field = z.string().min(1).max(400).regex(/^(?!\s)(?![\s\S]*\s$)[^\r\n\0]+$/);
 const sourceItemSchema = z.strictObject({
-  text: z.string().min(1).max(4000).refine(value => !!value.trim() && !/\bD\d+\b/i.test(value)),
-  status: field.refine(value => !/\bD\d+\b/i.test(value)),
+  text: z.string().min(1).max(4000).regex(/\S/).regex(noLabel),
+  status: field.regex(noLabel),
   sourceDocId: field,
   sourceEvidenceId: field,
 });
-const sourceItemsSchema = z.array(sourceItemSchema).min(1).max(200);
+export const sourceItemsSchema = z.array(sourceItemSchema).min(1).max(200);
 export type SourceItem = z.infer<typeof sourceItemSchema>;
 export function validSourceItems(value: unknown): value is SourceItem[] | undefined {
   return value === undefined || sourceItemsSchema.safeParse(value).success;
