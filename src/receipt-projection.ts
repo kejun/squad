@@ -1,7 +1,7 @@
 import { codePointLength, savedPageCodePoints } from './saved-page.js';
 import type { LocalOperation } from './local-operation.js';
 import { hostEvidenceReference, type HostAcquisition } from './resource-acquisition.js';
-import { clidexDescription } from './catalog-bm25.js';
+import { cliUsageSupplement } from './catalog-bm25.js';
 import type { CliUsageMetadata } from './cli-catalog.js';
 
 export interface ReceiptSources {
@@ -132,9 +132,9 @@ function discoverHostForModel(message: Record<string, unknown>): Record<string, 
   const compactCli = cli && catalog && Array.isArray(catalog.entries) ? { ...cli, catalog: { ...catalog,
     entries: catalog.entries.map(value => {
       const entry = record(value);
-      const supplemental = entry ? clidexDescription(entry as unknown as CliUsageMetadata) : undefined;
-      return { command: entry?.command, description: supplemental ?? entry?.description, domains: entry?.domains, execution: entry?.execution,
-        ...(supplemental ? { descriptionSource: 'clidex' } : {}) };
+      const supplemental = entry ? cliUsageSupplement(entry as unknown as CliUsageMetadata) : undefined;
+      return { command: entry?.command, description: supplemental?.description ?? entry?.description, domains: entry?.domains, execution: entry?.execution,
+        ...(supplemental ? { descriptionSource: supplemental.source } : {}) };
     }) } } : cli;
   return { ...message, data: { ...data, cli: compactCli, skills: { ...skills,
     skills: skills.skills.flatMap(value => {

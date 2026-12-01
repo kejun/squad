@@ -36,12 +36,25 @@ export function clidexDescription(usage: CliUsageMetadata): string | undefined {
   return local?.state === 'unknown' || local?.scope === 'package' ? usage.clidex?.description : undefined;
 }
 
+export function cliUsageSupplement(usage: CliUsageMetadata): { description: string; source: 'clidex' | 'private' } | undefined {
+  const description = clidexDescription(usage);
+  if (description) return { description, source: 'clidex' };
+  if (usage.privateUsage && (usage.documentation?.state === 'unknown' || usage.documentation?.scope === 'package'))
+    return { description: usage.privateUsage.description, source: 'private' };
+}
+
+export function privateCliSearchTerms(usage: CliUsageMetadata): string[] {
+  return usage.privateUsage ? [usage.privateUsage.description, ...(usage.privateUsage.aliases ?? [])] : [];
+}
+
 function searchableText(entry: CliCatalogEntry): string {
-  const description = clidexDescription(entry);
-  const supplements = entry.discovery?.flatMap(variant => variant.usage ? [clidexDescription(variant.usage), variant.usage.clidex?.alias] : []) ?? [];
+  const description = cliUsageSupplement(entry)?.description;
+  const supplements = entry.discovery?.flatMap(({ usage }) => usage
+    ? [clidexDescription(usage), usage.clidex?.alias, ...privateCliSearchTerms(usage)] : []) ?? [];
   const purpose = isGenericCatalogUsage(entry) && !description ? [] : [description ?? entry.description,
     ...(entry.scenarios ?? []).filter(scenario => !boilerplate(scenario)), ...(entry.domains ?? []), ...(entry.requirements ?? [])];
-  return [...purpose, ...new Set([entry.clidex?.alias, ...supplements])].join(' ');
+  const privateTerms = privateCliSearchTerms(entry).filter(term => term !== description);
+  return [...purpose, ...new Set([entry.clidex?.alias, ...privateTerms, ...supplements])].join(' ');
 }
 
 function segmentTerms(text: string): string[] {

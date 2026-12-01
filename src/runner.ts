@@ -789,7 +789,7 @@ export class WorkRunner {
         if (input.type === 'describeCli') {
           if (!canObserveSkillCatalog(current, member, this.clock(), this.engine.config)) throw new WorkFailure('LOCAL_TOOLS_NOT_ALLOWED');
           const description = input;
-          return runToolCall(description.type, description, true, () => runtime.clean(runtime.describeCli(description)), combined);
+          return runToolCall(description.type, description, true, () => runtime.describeCli(description), combined);
         }
         let binding: GatewayBinding | undefined;
         let skillInputs: Record<string, unknown> | undefined;

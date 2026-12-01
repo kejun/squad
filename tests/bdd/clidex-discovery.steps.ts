@@ -185,13 +185,13 @@ Then('查询不应发起本地执行、审批或扣除工具执行额度', async
 
 Given('查询环境或工作权限遇到「{word}」', async function (this: SpecWorld, condition: string) {
   const fixture = await setup(this, condition);
-  await Promise.all([fixture.install('host', scanner, scannerPackage), fixture.writeIndex([scannerIndex])]);
+  await Promise.all([fixture.install(condition === '指定环境未安装' ? 'sandbox' : 'host', scanner, scannerPackage), fixture.writeIndex([scannerIndex])]);
   await fixture.start(condition !== '本地能力未授权');
 });
 
 When('成员请求当前 CLI 的用法', async function (this: SpecWorld) {
-  const { fixture, condition } = scenario(this);
-  await fixture.describe('核对选定环境的命令用法。', { command: scanner, execution: condition === '指定环境未安装' ? 'sandbox' : 'host' });
+  const { fixture } = scenario(this);
+  await fixture.describe('核对选定环境的命令用法。', { command: scanner, execution: 'host' });
 });
 
 Then('应返回不可用或拒绝且无进程启动', async function (this: SpecWorld) {

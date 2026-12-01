@@ -9,6 +9,7 @@ import { CatalogBm25Index } from './catalog-bm25.js';
 import { cliDiscoverySummary, cliExecutionMetadata } from './cli-discovery-usage.js';
 import { discoverCliCatalog, type CliDiscoveryOptions } from './automatic-cli-catalog.js';
 import { LocalToolError, SkillRegistry, type RegistryOptions, type SkillPage } from './local-skills.js';
+import { loadPrivateCliUsage, matchPrivateCliUsage, type PrivateCliUsageIndex } from './private-cli-usage.js';
 import { publishSkillCatalog, restoreSkillCatalog, type ResidentCatalog } from './skill-gateway.js';
 import { PlanningToolDiscovery, type PlanningDiscovery } from './planning-tool-discovery.js';
 
@@ -35,6 +36,7 @@ export interface ToolInventoryOptions {
   cliCatalog?: CliCatalogEntry[];
   cliCatalogFile?: string;
   cliDiscovery?: CliDiscoveryOptions;
+  privateCliUsageFile?: string;
   commandEnv?: Record<string, Record<string, string>>;
   catalogRefreshIntervalMs?: number;
   registryLimits?: Omit<RegistryOptions, 'roots' | 'snapshotRoot'>;
@@ -55,10 +57,39 @@ const canonical = (value: unknown): string => value === null || typeof value !==
     : `{${Object.entries(value).filter(([, entry]) => entry !== undefined).sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0)
       .map(([key, entry]) => `${JSON.stringify(key)}:${canonical(entry)}`).join(',')}}`;
 const hash = (value: unknown) => createHash('sha256').update(canonical(value)).digest('hex');
-/** Public search references do not participate in executable identity or authorization. */
+/** Usage references do not participate in executable identity or authorization. */
 export function cliEntryVersion(entry: CliCatalogEntry): string {
   return hash(cliExecutionMetadata(entry));
 }
+
+async function applyPrivateCliUsage(entries: CliCatalogEntry[], index: PrivateCliUsageIndex): Promise<CliCatalogEntry[]> {
+  const commands = new Set(Array.from(index.values(), row => row.command));
+  const candidates = entries.flatMap((entry, position) => commands.has(entry.command) ? [position] : []);
+  if (!candidates.length) return entries;
+  const enriched = [...entries];
+  const parallelEntries = 8;
+  for (let offset = 0; offset < candidates.length; offset += parallelEntries) {
+    await Promise.all(candidates.slice(offset, offset + parallelEntries).map(async position => {
+      const entry = entries[position]!;
+      if (!entry.discovery?.length) return;
+      const bindings = await Promise.all(entry.discovery.map(({ execution, path }) =>
+        matchPrivateCliUsage(index, { command: entry.command, execution, realPath: path })));
+      if (!bindings.some(Boolean)) return;
+      const base = bindings[0];
+      const { description, scenarios, documentation, clidex } = entry;
+      const usage = { description, ...(scenarios ? { scenarios } : {}), ...(documentation ? { documentation } : {}),
+        ...(clidex ? { clidex } : {}) };
+      const discovery = entry.discovery.map((variant, position) => {
+        const privateUsage = bindings[position];
+        if (!variant.usage && JSON.stringify(privateUsage) === JSON.stringify(base)) return variant;
+        return { ...variant, usage: { ...(variant.usage ?? usage), ...(privateUsage ? { privateUsage } : {}) } };
+      });
+      enriched[position] = { ...entry, ...(base ? { privateUsage: base } : {}), discovery };
+    }));
+  }
+  return enriched;
+}
+
 function freeze<T>(value: T): T {
   if (value && typeof value === 'object') {
     for (const nested of Object.values(value)) freeze(nested);
@@ -126,9 +157,13 @@ export class ToolInventoryStore {
   }
   private now(): number { return (this.options.clock ?? Date.now)(); }
   private async readCatalog(): Promise<CliCatalog> {
-    if (!this.options.cliCatalogFile) return this.options.cliCatalog === undefined
-      ? new CliCatalog(await discoverCliCatalog(this.options.cliDiscovery, this.options.commandEnv), 'automatic')
-      : new CliCatalog(this.options.cliCatalog, 'configured');
+    if (!this.options.cliCatalogFile) {
+      if (this.options.cliCatalog !== undefined) return new CliCatalog(this.options.cliCatalog, 'configured');
+      const [entries, privateIndex] = await Promise.all([
+        discoverCliCatalog(this.options.cliDiscovery, this.options.commandEnv), loadPrivateCliUsage(this.options.privateCliUsageFile),
+      ]);
+      return new CliCatalog(privateIndex ? await applyPrivateCliUsage(entries, privateIndex) : entries, 'automatic');
+    }
     let text: string;
     try { text = await readFile(this.options.cliCatalogFile, 'utf8'); }
     catch { throw new LocalToolError('CLI_CATALOG_UNAVAILABLE'); }
@@ -200,8 +235,13 @@ export class ToolInventoryStore {
     } catch { /* Periodic refresh also covers missing roots and unsupported native watching. */ }
   }
   private startWatching(): void {
-    if (this.options.cliCatalog === undefined && !this.options.cliCatalogFile)
+    if (this.options.cliCatalog === undefined && !this.options.cliCatalogFile) {
       for (const path of this.options.cliDiscovery?.paths ?? (process.env.PATH ?? '').split(':').filter(Boolean)) this.observe(path, false);
+      if (this.options.privateCliUsageFile) {
+        const file = resolve(this.options.privateCliUsageFile);
+        this.observe(dirname(file), false, basename(file));
+      }
+    }
     if (this.options.cliCatalogFile) {
       const file = resolve(this.options.cliCatalogFile);
       this.observe(dirname(file), false, basename(file));

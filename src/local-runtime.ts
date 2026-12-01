@@ -4,6 +4,7 @@ import { repeatedCliFailures } from './cli-failure.js';
 import { discoverHostCapabilities } from './host-capabilities.js';
 import { CliCatalogError, requiredHostCliReason, type CliCatalogEntry } from './cli-catalog.js';
 import type { CliDescriptionInput } from './cli-discovery-usage.js';
+import type { PrivateCliUsage } from './private-cli-usage.js';
 import { cliEntryVersion, ToolInventoryStore, type ToolInventorySnapshot } from './tool-inventory.js';
 import type { CliDiscoveryOptions } from './automatic-cli-catalog.js';
 import { observeCliAcquisitions, readerForAction, readerTargets, type CliAcquisitionReader } from './acquisition-readers.js';
@@ -37,6 +38,7 @@ export interface LocalRuntimeOptions {
   /** Host-maintained usage metadata only; does not grant execution permission. */
   cliCatalog?: CliCatalogEntry[];
   cliCatalogFile?: string;
+  privateCliUsageFile?: string;
   cliDiscovery?: CliDiscoveryOptions;
   /** Zero disables background file observation and periodic refresh for controlled embeddings. */
   catalogRefreshIntervalMs?: number;
@@ -56,6 +58,29 @@ async function executableDigest(path: string, signal: AbortSignal): Promise<stri
 export interface LocalExecution extends CliCompletion { workspaceRevision?: string; isolated?: boolean; approval?: HostApproval }
 const secretName = (name: string) => name === '.git' || name === '.home' || name === '.tmp' || name === '.squad-local'
   || name === '.env' || name.startsWith('.env.') || /\.sqlite(?:-|$)/.test(name);
+
+function cliReferenceText(text: string, budget: number): string {
+  let end = 0;
+  for (const character of text.slice(0, Math.max(0, budget))) {
+    budget -= Buffer.byteLength(JSON.stringify(character)) - 2;
+    if (budget < 0) break;
+    end += character.length;
+  }
+  return text.slice(0, end);
+}
+
+function privateCliDescription(input: CliDescriptionInput, usage: PrivateCliUsage): LocalToolResult {
+  const examples: NonNullable<PrivateCliUsage['examples']> = [];
+  const summary = { ...input, source: 'private', description: cliReferenceText(usage.description, 512), examples };
+  const available = 2_048 - Buffer.byteLength(JSON.stringify({ ...summary, help: '', helpTruncated: true }));
+  const help = usage.help && cliReferenceText(usage.help, available);
+  const data = help ? { ...summary, help, ...(help !== usage.help ? { helpTruncated: true } : {}) } : summary;
+  for (const example of usage.examples ?? []) {
+    examples.push(example);
+    if (Buffer.byteLength(JSON.stringify(data)) > 2_048) { examples.pop(); break; }
+  }
+  return { ok: true, code: 'CLI_PRIVATE_USAGE', data };
+}
 
 /** Prepared before WebService recovery. No discovery or script installation inside Bot loops. */
 export class LocalRuntime {
@@ -149,19 +174,29 @@ export class LocalRuntime {
   describeCli({ command, execution }: CliDescriptionInput): LocalToolResult {
     const unavailable = { ok: false, code: 'CLIDEX_USAGE_UNAVAILABLE', data: {} };
     const snapshot = this.toolInventory();
-    if (snapshot.refresh.status !== 'current' || execution === 'sandbox' && !snapshot.environment.sandbox.available) return unavailable;
+    if (snapshot.refresh.status !== 'current') return unavailable;
     const entry = snapshot.cli.entries.find(item => item.command === command);
-    const variant = entry?.discovery?.find(item => item.execution === execution);
-    if (!entry || !variant || execution === 'sandbox' && requiredHostCliReason(command, [entry])) return unavailable;
-    const usage = (variant.usage ?? entry).clidex;
-    if (!usage) return unavailable;
+    if (!entry) return unavailable;
+    if (execution === 'sandbox') {
+      if (requiredHostCliReason(command, [entry])) return { ok: false, code: 'CLI_REQUIRES_HOST', data: { command, requiredExecution: 'host' } };
+      if (!snapshot.environment.sandbox.available) return unavailable;
+    }
+    const variant = entry.discovery?.find(item => item.execution === execution);
+    if (!variant) return unavailable;
+    const { clidex: usage, privateUsage, description, documentation } = variant.usage ?? entry;
+    if (!usage) {
+      if (privateUsage) return privateCliDescription({ command, execution }, this.clean(privateUsage));
+      if (documentation?.state !== 'documented') return unavailable;
+      return { ok: true, code: 'CLI_LOCAL_DOCUMENTATION', data: { command, execution, source: documentation.source,
+        description: cliReferenceText(this.clean(description), 512), ...(documentation.scope ? { scope: documentation.scope } : {}) } };
+    }
     const data = { command, execution, source: 'clidex', generated: usage.generated, sourceSha256: usage.sourceSha256,
       description: usage.description, exampleSource: 'tldr-pages', examples: (usage.examples ?? []).slice(0, 3) };
     while (Buffer.byteLength(JSON.stringify(data)) > 2_048) {
       if (!data.examples.length) return unavailable;
       data.examples.pop();
     }
-    return { ok: true, code: 'CLIDEX_USAGE', data };
+    return this.clean({ ok: true, code: 'CLIDEX_USAGE', data });
   }
   /** Synchronous metadata only; no filesystem, executable probes, credential reads or process launches. */
   recommendTools(objective: string) {

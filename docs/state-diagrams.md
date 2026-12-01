@@ -2097,6 +2097,26 @@ flowchart LR
 
 适配器使用 gateway 的 `system.describeCli` 核对工作权限与所选环境后投影一项用法。索引和示例属于元数据，目录读取不消费工具执行额度。真实调用继续从 `LOCAL_REQUEST` 进入领取、授权和结算，执行指纹依据原命令计划。该流程复用现有 XState 领取、活性和权限守卫，无需新增状态转移。[Clidex 目录验收](requirements/clidex-cli-catalog.md)
 
+#### 私有 CLI 用法与查询路由
+
+BT_Y236–BT_Y241。下图描述目录发布和查询流程，由 `ToolInventoryStore` 与 gateway 负责。静态私有资料核对已装命令在所选环境的实际路径与可执行文件摘要。有效描述和别名随目录快照和索引发布，详细用法只在查询单项命令时进入模型请求。
+
+```mermaid
+flowchart LR
+  imported[导入管理员准备的资料 / 绑定当前安装] --> refresh[启动或显式刷新 / 读取实际安装及静态资料]
+  refresh --> verify{私有资料与该环境安装匹配}
+  verify -->|匹配| overlay[补充私有用途和别名]
+  verify -->|缺失或校验失败| fallback[使用可用本机和公共目录]
+  overlay --> publish[发布同一代次目录和索引]
+  fallback --> publish
+  publish --> lookup{获准工作按命令名与环境查询}
+  lookup -->|该命令要求宿主| host[返回 CLI_REQUIRES_HOST 和 requiredExecution]
+  lookup -->|指定环境已装| usage[依次选用公共用法、私有用法、本机说明]
+  lookup -->|指定环境不可用| missing[返回不可用]
+```
+
+查询沙箱中不适用的宿主专属命令时，先给出确切宿主环境提示。安装路径、可执行文件摘要及本机资料路径留在宿主。静态导入、目录刷新和用法查询均不启动命令。工作中的用法查询作为元数据动作参与通用循环检测。实际 CLI 调用仍通过原执行入口及按风险审批。[私有 CLI 用法验收](requirements/private-cli-usage.md)
+
 对应 BT_Y121–BT_Y130、BT_Y173–Y175、修订后的 BT_L117/BT_L118/BT_L124。第一张图是**宿主内存快照生命周期与模型上下文读取流程**，不是任务 XState；源码所有者为 `LocalRuntime` 的目录刷新与 `WorkRunner`、模型适配器的只读投影。宿主内存保留完整代次快照；模型只读投影为渐进式上下文（可用动作名称、规模和 CLI 就绪观测），完整 CLI 注册信息保存在宿主。模型按需从 `discoverHost` 获得匹配命令的用途和环境。自动目录附带的「按所引资料核对参数」或「当前只有包级说明」场景套话不参与评分，也不把带有真实用途说明的条目排除出 BM25 索引；只有「用途资料未知」这类通用说明不进入索引正文。该分类属于 `src/catalog-bm25.ts` 的只读召回，不新增任务状态。运行器另保留 `catalogInventory` 供元数据变更核对。帮助全文、技能正文、密钥及执行批准不作为目录内容。
 
 ```mermaid
