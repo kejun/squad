@@ -8,7 +8,7 @@ export type ResourceIdentity =
   | { kind: 'document'; service: string; namespace: string; id: string }
   | { kind: 'file'; workspaceId: string; path: string; revision?: string };
 export interface ResourceRequirement { resource: ResourceIdentity; freshness: 'current' | 'saved'; contentHash?: string }
-export type AcquisitionStatus = 'acquired' | 'authentication_required' | 'resource_mismatch' | 'empty' | 'incomplete' | 'unknown';
+export type AcquisitionStatus = 'acquired' | 'authentication_required' | 'access_denied' | 'resource_mismatch' | 'empty' | 'incomplete' | 'unknown';
 export interface AcquisitionVerifier { id: string; version: string }
 export interface HostAcquisition {
   id: string; operationId: string; taskId: string; workId: string; attempt: number; epoch: number; goalVersion: number;
@@ -30,7 +30,25 @@ export interface HostEvidenceReference {
   evidenceId: string; acquisitionId: string; sourceOperationId: string; status: AcquisitionStatus;
 }
 export function hostEvidenceReference(receipt: HostAcquisition): HostEvidenceReference {
-  return { evidenceId: receipt.id, acquisitionId: receipt.id, sourceOperationId: receipt.operationId, status: receipt.status };
+  return { evidenceId: receipt.id, acquisitionId: receipt.id, sourceOperationId: receipt.operationId,
+    status: receipt.source === 'webFetch' ? effectiveWebAcquisitionStatus(receipt) : receipt.status };
+}
+
+type WebAcquisitionStatusInput = Pick<HostAcquisition, 'status'> & Partial<Pick<HostAcquisition, 'content' | 'complete'>>;
+
+function effectiveWebAcquisitionStatus(receipt: WebAcquisitionStatusInput): AcquisitionStatus {
+  // Older snapshots committed the received page without recognizing a denial.
+  return receipt.status === 'acquired' && receipt.complete !== false && receipt.content !== undefined && webAccessDeniedPage(receipt.content)
+    ? 'access_denied' : receipt.status;
+}
+
+export function webAcquisitionError(receipt?: WebAcquisitionStatusInput) {
+  switch (receipt && effectiveWebAcquisitionStatus(receipt)) {
+    case 'authentication_required': return 'WEB_FETCH_AUTHENTICATION_REQUIRED';
+    case 'access_denied': return 'WEB_FETCH_ACCESS_DENIED';
+    case 'resource_mismatch': return 'WEB_FETCH_RESOURCE_MISMATCH';
+    default: return undefined;
+  }
 }
 export type AcquisitionObservationInput = Omit<HostAcquisition, 'status' | 'snapshot' | 'resource' | 'content' | 'contentHash' | 'verifier'> & {
   resource?: ResourceIdentity; content?: string; contentHash?: string | null; verifier?: AcquisitionVerifier | null;
@@ -85,6 +103,20 @@ export function authenticationPage(content: string): boolean {
     || /^\s*(?:#\s*)?(?:authentication required|login required|please (?:log|sign) in|请先登录|需要登录)(?:\b|[，。！!\s])/i.test(content);
 }
 
+/** Recognize standalone access-denial pages without classifying documentation about the error. */
+function webAccessDeniedPage(content: string): boolean {
+  if (content.length > 4_096) return false;
+  const body = content.trim();
+  const html = /^<(?:!doctype\s+html|html|head|body|main|div|title|h[12]|p)\b/i.test(body);
+  const text = html ? body.replace(/<!--[\s\S]*?-->|<(script|style)\b[^>]*>[\s\S]*?<\/\1\s*>/gi, '')
+    .replace(/<\/(?:title|h[12]|p|div|body)\s*>|<br\s*\/?>/gi, '\n').replace(/<[^>]*>/g, ' ')
+    .replace(/&nbsp;|&#160;/gi, ' ') : body;
+  const [title, ...details] = text.split(/\r?\n/).map(line => line.trim().replace(/^#{1,6}\s+/, '').replace(/\s+/g, ' ')).filter(Boolean);
+  const denied = /^(?:access denied|(?:403 )?forbidden|访问被拒绝)[.!。！]?$/i;
+  const denialDetail = /^you (?:do not|don't) have permission to access this (?:page|resource)[.!]?$/i;
+  return title !== undefined && denied.test(title) && details.every(line => denied.test(line) || denialDetail.test(line));
+}
+
 export function yuqueLoginRedirect(requested: ResourceIdentity, final: ResourceIdentity | undefined, redirects: readonly string[]): boolean {
   if (requested.kind !== 'url') return false;
   const initial = new URL(requested.url);
@@ -105,6 +137,7 @@ function observedStatus(input: AcquisitionObservationInput, content: string): Ac
   if (!input.resource || !sameResourceIdentity(input.requestedResource, input.resource)) return 'resource_mismatch';
   if (input.documentId !== undefined && (!identityText(input.documentId)
     || input.resource.kind === 'document' && input.resource.id !== input.documentId)) return 'resource_mismatch';
+  if (input.source === 'webFetch' && input.complete && webAccessDeniedPage(content)) return 'access_denied';
   if (!content.trim()) return 'empty';
   return input.complete && hash(input.contentHash) ? 'acquired' : 'incomplete';
 }
@@ -130,7 +163,8 @@ function receiptValid(receipt: HostAcquisition): boolean {
     && Number.isSafeInteger(receipt.at) && receipt.at >= 0 && !!resourceIdentity(receipt.requestedResource)
     && !!resourceIdentity(receipt.resource) && typeof receipt.content === 'string' && typeof receipt.sourceSnapshot === 'string'
     && (receipt.documentId === undefined || identityText(receipt.documentId))
-    && typeof receipt.complete === 'boolean' && ['acquired', 'authentication_required', 'resource_mismatch', 'empty', 'incomplete', 'unknown'].includes(receipt.status)
+    && typeof receipt.complete === 'boolean' && ['acquired', 'authentication_required', 'access_denied', 'resource_mismatch', 'empty', 'incomplete', 'unknown'].includes(receipt.status)
+    && (receipt.status !== 'access_denied' || receipt.source === 'webFetch')
     && (receipt.contentHash === null || hash(receipt.contentHash))
     && (receipt.verifier === null || !!receipt.verifier && identityText(receipt.verifier.id) && identityText(receipt.verifier.version))
     && receipt.snapshot === receiptSnapshot(receipt);
@@ -192,6 +226,7 @@ export function verifiedResourceAcquisition(receipt: HostAcquisition): boolean {
   return receiptValid(receipt) && receipt.status === 'acquired' && receipt.complete && !!receipt.content.trim()
     && hash(receipt.contentHash) && !!receipt.verifier && sameResourceIdentity(receipt.requestedResource, receipt.resource)
     && (receipt.documentId === undefined || receipt.resource.kind !== 'document' || receipt.documentId === receipt.resource.id)
+    && (receipt.source !== 'webFetch' || !webAcquisitionError(receipt))
     && !authenticationPage(receipt.content) && receipt.configuration?.authentication !== 'required';
 }
 
@@ -199,14 +234,29 @@ export function verifiedAcquisitionForOperation(c: TaskContext, work: Intent, op
   return acquisitionsForOperation(c, work, op).find(verifiedResourceAcquisition);
 }
 
+function matchesSavedWebAcquisition(c: TaskContext, work: Intent, receipt: HostAcquisition): boolean {
+  return receipt.goalVersion === c.goalVersion && receipt.taskId === c.taskId && receipt.workId === work.id
+    && receipt.epoch === work.epoch && receipt.attempt <= work.attempt && receiptValid(receipt);
+}
+
+/** Inspect only explicitly referenced Web bodies when restoring saved pages from this goal. */
+export function unavailableWebEvidenceIds(c: TaskContext, references: ReadonlySet<string>): string[] {
+  if (!references.size) return [];
+  const unavailable: string[] = [];
+  for (const work of c.intents) for (const receipt of work.hostAcquisitions ?? []) {
+    if (receipt.source === 'webFetch' && references.has(receipt.id) && webAcquisitionError(receipt) && matchesSavedWebAcquisition(c, work, receipt))
+      unavailable.push(receipt.id);
+  }
+  return unavailable;
+}
+
 export function savedAcquisitions(c: TaskContext, workId?: string): HostAcquisition[] {
   return c.intents.flatMap(work => {
     if (!work.hostAcquisitions?.length || workId !== undefined && work.id !== workId) return [];
     const operations = new Map(work.localOperations?.map(op => [op.id, op] as const));
     return work.hostAcquisitions.filter(receipt => {
+      if (receipt.source === 'webFetch') return matchesSavedWebAcquisition(c, work, receipt);
       if (receipt.goalVersion !== c.goalVersion || receipt.taskId !== c.taskId) return false;
-      if (receipt.source === 'webFetch') return receipt.workId === work.id && receipt.epoch === work.epoch
-        && receipt.attempt <= work.attempt && receiptValid(receipt);
       const op = operations.get(receipt.operationId);
       return !!op && matchesSavedOperation(c, work, op, receipt);
     });
@@ -225,17 +275,35 @@ function directText(text: string): string {
   }).join('\n').replace(/`[^`]*`|“[^”]*”|"[^"\n]*"/g, '');
 }
 
+const sourceRequest = /(?:读取|阅读|抓取|获取|下载|访问|汇总|逐篇|逐个|提取|\b(?:read|fetch|retrieve|download|summarize)\b)/i;
+const nonSource = /(?:(?:禁止|不要|无需|不必)\s*(?:读取|阅读|抓取|获取|下载|访问)|(?:输出|给出|提供|仅作|只作)\s*(?:(?:一个|一条)\s*)?(?:示例|样例|范例|占位)|\b(?:do not|don't|must not|never)\s+(?:read|fetch|retrieve|download|access)\b|\b(?:example|sample|placeholder)\s+(?:url|address|link)\b)/i;
+const sourceUrl = /https?:\/\/[^\s<>"'，。；！？、)\]}]+/g;
+
+function requestedSourceLinks(text: string): string[] {
+  let listing = false;
+  return text.split(/[。；！？\r\n]+|[.!?;](?=[\t ]+[A-Z])|[，,](?=\s*(?:输出|给出|提供)(?:一个)?(?:示例|样例|范例))/).flatMap(clause => {
+    const links = clause.match(sourceUrl) ?? [];
+    const prose = clause.replace(sourceUrl, '').trim();
+    if (!prose && !links.length) return [];
+    const listText = prose.replace(/^(?:[-*+]|\d+[.)])\s*/, '').replace(/\[[^\[\]]*\]\(\)|sha256:[a-f0-9]{64}\b/gi, '');
+    const linkList = links.length > 0 && /^[\s,，、]*$/.test(listText);
+    listing = !nonSource.test(prose) && (sourceRequest.test(prose) || listing && linkList);
+    return listing ? links : [];
+  });
+}
+
 function explicitRequirements(c: TaskContext): ResourceRequirement[] {
   if (c.goal.resourceRequirements) return c.goal.resourceRequirements.filter(item => !!resourceIdentity(item.resource)
     && ['saved', 'current'].includes(item.freshness) && (item.contentHash === undefined || hash(item.contentHash)));
   const texts = [c.goal.text, ...(c.inputAnalyses ?? []).filter(item => item.goalVersion === c.goalVersion
     && item.status === 'resolved' && item.action !== 'review').map(item => item.rawText)].map(directText);
   return texts.flatMap(text => {
-    if (!/(?:读取|抓取|获取|下载|访问|汇总|逐篇|逐个|提取|\b(?:read|fetch|retrieve|download|summarize)\b)/i.test(text)) return [];
+    const urls = requestedSourceLinks(text);
+    if (!urls.length) return [];
     const freshness = /(?:重新|最新|刷新|本次|\b(?:refresh|fresh|again|current)\b)/i.test(text) ? 'current' as const : 'saved' as const;
     const pins = pinnedSource(text);
-    return [...text.matchAll(/https?:\/\/[^\s<>"'，。；！？、)\]}]+/g)].flatMap(match => {
-      const resource = resourceIdentity({ kind: 'url', url: match[0] });
+    return urls.flatMap(url => {
+      const resource = resourceIdentity({ kind: 'url', url });
       if (!resource) return [];
       const versions = [...new Set(pins.filter(pin => sameResourceIdentity(pin.resource, resource)).map(pin => pin.contentHash))];
       return [{ resource, freshness, ...(versions.length === 1 ? { contentHash: versions[0] } : {}) }];
@@ -303,6 +371,14 @@ export function missingResourceAcquisitions(c: TaskContext, work?: Intent, allow
 
 export function resourceAcquisitionProblem(c: TaskContext, work?: Intent): string | null {
   return missingResourceAcquisitions(c, work).length ? 'RESOURCE_ACQUISITION_UNVERIFIED' : null;
+}
+
+export function requiredSourceCoverage(c: TaskContext) {
+  const required = requiredResources(c).length;
+  if (!required) return;
+  const missing = missingResourceAcquisitions(c);
+  return { required, acquired: required - missing.length, missing: missing.length,
+    pending: missing.slice(0, 4).map(item => item.resource).filter(resource => JSON.stringify(resource).length <= 512) };
 }
 
 /** Verified source acquisition does not independently verify an author's generated artifact. */

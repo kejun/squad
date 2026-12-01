@@ -1,12 +1,13 @@
 import { codePointLength, savedPageCodePoints } from './saved-page.js';
 import type { LocalOperation } from './local-operation.js';
-import { hostEvidenceReference, type HostAcquisition } from './resource-acquisition.js';
+import { hostEvidenceReference, verifiedResourceAcquisition, webAcquisitionError, type HostAcquisition } from './resource-acquisition.js';
 import { cliUsageSupplement } from './catalog-bm25.js';
 import type { CliUsageMetadata } from './cli-catalog.js';
 
 export interface ReceiptSources {
   operations: readonly LocalOperation[];
   acquisitions: readonly HostAcquisition[];
+  unavailableEvidenceIds?: readonly string[];
 }
 
 const replayTypes = new Set(['local_tool_result', 'web_fetch_result', 'web_search_result', 'skillSearchResults']);
@@ -30,6 +31,7 @@ function completeness(operation: LocalOperation): 'failed' | 'missing' | 'trunca
   const result = operation.result!;
   const data = result.data;
   if (!result.ok || operation.status === 'failed') return 'failed';
+  if (operation.action.type === 'saveEvidenceArtifact' && result.code === 'EVIDENCE_ARTIFACT_SAVED') return 'complete';
   if (operation.action.type === 'readEvidence') {
     if (data.atSavedBoundary === false) return 'truncated';
     if (data.sourceComplete === true) return 'complete';
@@ -67,6 +69,7 @@ function localCard(operation: LocalOperation): Record<string, unknown> {
   return { type: 'local_tool_result', untrusted: true, bodyIncluded: false, operationId: operation.id,
     ok: result.ok, code: result.code, completeness: completeness(operation),
     ...(data.artifact ? { artifact: data.artifact } : {}),
+    ...(operation.action.type === 'saveEvidenceArtifact' && data.sourceEvidence ? { sourceEvidence: data.sourceEvidence } : {}),
     ...(operation.action.type === 'readEvidence' ? { sourceOperationId: operation.action.sourceOperationId, stream: operation.action.stream,
       ...(typeof data.pageOperationId === 'string' ? { pageOperationId: data.pageOperationId } : {}),
       ...(data.nextUnreadCursor === null || typeof data.nextUnreadCursor === 'string' ? { nextUnreadCursor: data.nextUnreadCursor } : {}),
@@ -104,13 +107,20 @@ function windowIdentity(receipt: HostAcquisition): { offset?: number; totalChars
     ...(nextOffset === undefined ? {} : { nextOffset }) };
 }
 
-function webCard(message: Record<string, unknown>, sources: ReceiptSources): Record<string, unknown> | undefined {
+function webCard(message: Record<string, unknown>, sources: ReceiptSources, latest = false): Record<string, unknown> | undefined {
   const host = record(message.hostEvidence);
   const evidenceId = typeof host?.evidenceId === 'string' ? host.evidenceId : typeof host?.acquisitionId === 'string' ? host.acquisitionId : undefined;
   const receipt = evidenceId ? sources.acquisitions.find(item => item.id === evidenceId && item.source === 'webFetch') : undefined;
   if (!receipt) return undefined;
-  return { type: 'web_fetch_result', untrusted: true, bodyIncluded: false, ok: receipt.status === 'acquired', code: 'WEB_FETCH_RESULT',
-    hostEvidence: hostEvidenceReference(receipt), status: receipt.status, complete: receipt.complete, contentHash: receipt.contentHash,
+  const rejected = webAcquisitionError(receipt);
+  if (latest && !rejected) return undefined;
+  const hostEvidence = hostEvidenceReference(receipt);
+  if (rejected) return { type: 'web_fetch_result', untrusted: true, bodyIncluded: false, ok: false, code: rejected,
+    acquired: false, hostEvidence, status: hostEvidence.status,
+    ...(latest && message.code === rejected && typeof message.instruction === 'string' ? { instruction: message.instruction } : {}) };
+  return { type: 'web_fetch_result', untrusted: true, bodyIncluded: false, ok: receipt.status === 'acquired',
+    code: typeof message.code === 'string' ? message.code : 'WEB_FETCH_RESULT',
+    hostEvidence, status: receipt.status, complete: receipt.complete, contentHash: receipt.contentHash,
     ...windowIdentity(receipt) };
 }
 
@@ -147,6 +157,7 @@ function discoverHostForModel(message: Record<string, unknown>): Record<string, 
 
 /** Keep the complete fresh body. The operation ID resolves audit details from the original receipt. */
 function currentToolBody(message: Record<string, unknown>, sources: ReceiptSources): Record<string, unknown> | undefined {
+  if (message.type === 'web_fetch_result') return webCard(message, sources, true);
   if (message.type !== 'local_tool_result') return undefined;
   const data = record(message.data);
   const op = sources.operations.find(item => item.id === message.operationId);
@@ -172,6 +183,14 @@ function currentToolBody(message: Record<string, unknown>, sources: ReceiptSourc
   return undefined;
 }
 
+function acquisitionReferences(message: Record<string, unknown>, sources: ReceiptSources) {
+  const operationId = message.type === 'local_tool_result' ? message.operationId : undefined;
+  const evidenceId = message.type === 'web_fetch_result' ? record(message.hostEvidence)?.evidenceId : undefined;
+  if (typeof operationId !== 'string' && typeof evidenceId !== 'string') return [];
+  return sources.acquisitions.filter(receipt => (receipt.operationId === operationId || receipt.id === evidenceId) && verifiedResourceAcquisition(receipt))
+    .slice(0, 8).map(receipt => ({ sourceEvidenceId: receipt.id, contentHash: receipt.contentHash, capturedAt: receipt.at }));
+}
+
 /** Replace settled tool results older than the newest one. Messages without a receipt stay unchanged. */
 export function projectModelToolResults<T extends { role: string; content: string }>(messages: readonly T[], sources: ReceiptSources | undefined,
   verificationReceiptId?: string): T[] {
@@ -182,12 +201,21 @@ export function projectModelToolResults<T extends { role: string; content: strin
   const indexes = parsed.flatMap((value, index) => value && replayTypes.has(String(value.type)) ? [index] : []);
   const latest = indexes.at(-1);
   if (latest === undefined) return [...messages];
+  const unavailable = sources?.unavailableEvidenceIds?.length ? new Set(sources.unavailableEvidenceIds) : undefined;
+  const unavailablePages = unavailable && new Set(sources?.operations.flatMap(operation =>
+    operation.action.type === 'readEvidence' && unavailable.has(operation.action.sourceOperationId) ? [operation.id] : []) ?? []);
   return messages.flatMap((message, index) => {
     const result = parsed[index];
     if (!result || !replayTypes.has(String(result.type))) return [message];
     if (verificationReceiptId && result.type === 'local_tool_result' && result.operationId === verificationReceiptId) return [];
+    if (result.type === 'local_tool_result' && typeof result.operationId === 'string' && unavailablePages?.has(result.operationId)) {
+      return [{ ...message, content: JSON.stringify({ type: 'local_tool_result', untrusted: true, bodyIncluded: false,
+        ok: false, code: 'EVIDENCE_UNAVAILABLE', data: {}, operationId: result.operationId }) }];
+    }
     const projection = (sources && (index === latest ? currentToolBody(result, sources) : receiptCard(result, sources)))
       ?? discoverHostForModel(result);
+    const acquisitions = sources ? acquisitionReferences(result, sources) : [];
+    if (acquisitions.length) return [{ ...message, content: JSON.stringify({ ...(projection ?? result), sourceAcquisitions: acquisitions }) }];
     return [projection ? { ...message, content: JSON.stringify(projection) } : message];
   });
 }

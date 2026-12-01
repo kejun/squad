@@ -88,13 +88,14 @@ export class LocalRuntime {
   get registry() { return this.inventory.registry; }
   private get cliCatalog() { return this.inventory.cliCatalog; }
   toolInventory(): ToolInventorySnapshot { return this.inventory.snapshot(); }
+  private onlyOnHostCliPath(executable: string): boolean {
+    const profile = this.options.commandEnv?.[executable];
+    const sandbox = cliSearchPath('sandbox', profile), host = cliSearchPath('host', profile);
+    return sandbox !== host && !executableObservation(executable, sandbox) && !!executableObservation(executable, host);
+  }
   routeCli(action: LocalAction): LocalAction {
     if (action.type !== 'runCli' || action.execution === 'host') return action;
-    const reason = requiredHostCliReason(action.executable, this.toolInventory().cli.entries, () => {
-      const profile = this.options.commandEnv?.[action.executable];
-      const sandbox = cliSearchPath('sandbox', profile), host = cliSearchPath('host', profile);
-      return sandbox !== host && !executableObservation(action.executable, sandbox) && !!executableObservation(action.executable, host);
-    });
+    const reason = requiredHostCliReason(action.executable, this.toolInventory().cli.entries, () => this.onlyOnHostCliPath(action.executable));
     return reason ? { ...action, execution: 'host', reason } : action;
   }
   private readonly documentReads = new Set<string>();
@@ -176,13 +177,14 @@ export class LocalRuntime {
     const snapshot = this.toolInventory();
     if (snapshot.refresh.status !== 'current') return unavailable;
     const entry = snapshot.cli.entries.find(item => item.command === command);
-    if (!entry) return unavailable;
     if (execution === 'sandbox') {
-      if (requiredHostCliReason(command, [entry])) return { ok: false, code: 'CLI_REQUIRES_HOST', data: { command, requiredExecution: 'host' } };
+      const hostOnly = () => this.onlyOnHostCliPath(command);
+      if (entry ? requiredHostCliReason(command, [entry], hostOnly) : hostOnly())
+        return { ok: false, code: 'CLI_REQUIRES_HOST', data: { command, requiredExecution: 'host' } };
       if (!snapshot.environment.sandbox.available) return unavailable;
     }
-    const variant = entry.discovery?.find(item => item.execution === execution);
-    if (!variant) return unavailable;
+    const variant = entry?.discovery?.find(item => item.execution === execution);
+    if (!entry || !variant) return unavailable;
     const { clidex: usage, privateUsage, description, documentation } = variant.usage ?? entry;
     if (!usage) {
       if (privateUsage) return privateCliDescription({ command, execution }, this.clean(privateUsage));
@@ -419,6 +421,7 @@ export class LocalRuntime {
     if (this.routeCli(action) !== action) return { result: { ok: false, code: 'HOST_EXECUTION_REQUIRED',
       data: { requiredExecution: 'host', started: false } }, settled: true, effectsKnown: true };
     if (action.type === 'readArtifact') return { result: { ok: false, code: 'ARTIFACT_UNAVAILABLE', data: {} }, settled: true, effectsKnown: true };
+    if (action.type === 'saveEvidenceArtifact') return { result: { ok: false, code: 'EVIDENCE_ARTIFACT_SOURCE_REQUIRED', data: {} }, settled: true, effectsKnown: true };
     if (action.type === 'readEvidence') return { result: { ok: false, code: 'EVIDENCE_SOURCE_REQUIRED', data: {} }, settled: true, effectsKnown: true };
     if (action.type !== 'runCli') {
       try {

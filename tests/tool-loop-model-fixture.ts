@@ -134,6 +134,18 @@ for (const variant of ['empty', 'exact', 'near'] as const) {
   }
 }
 
+for (const verifiedBeforeCutoff of [false, true]) {
+  const work = toolModel();
+  const invalid = { digest: hash(701), useful: false };
+  for (let index = 1; index <= 7; index++) work.run(index, true, invalid);
+  assert.equal(work.current().toolLoop?.noProgress, 7);
+  if (verifiedBeforeCutoff) work.run(8, true, { digest: hash(702), useful: true, progress: true });
+  work.run(9, true, invalid);
+  assert.equal(work.current().toolLoop?.noProgress, verifiedBeforeCutoff ? 1 : 8);
+  assert.equal(work.reason(), verifiedBeforeCutoff ? undefined : 'toolCallStalled');
+  if (!verifiedBeforeCutoff) assert.equal(work.admit(10, true).result.code, 'READ_FINALIZATION_REQUIRED');
+}
+
 {
   const work = toolModel();
   work.run(1, true);

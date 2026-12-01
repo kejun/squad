@@ -64,6 +64,7 @@ export interface Artifact {
   id: string; name: string; content: string; goalVersion: number; author?: string; workId?: string;
   documentId?: string; revision?: number; replacesArtifactId?: string; sourceItems?: SourceItem[];
   reusedFrom?: ArtifactReference;
+  sourceEvidence?: { sourceEvidenceId: string; sourceOperationId: string; contentHash: string; capturedAt: number };
 }
 export interface ArtifactReference { sourceTaskId: string; artifactId: string }
 /** Trusted immutable input, separate from current-task artifacts and bounded room history. */

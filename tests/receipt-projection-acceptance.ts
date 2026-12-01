@@ -2,7 +2,8 @@ import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { OpenAICompatibleAdapter } from '../src/model-adapter.js';
 import type { HostAcquisition } from '../src/resource-acquisition.js';
-import { savedAcquisitions } from '../src/resource-acquisition.js';
+import { observeResourceAcquisition, savedAcquisitions } from '../src/resource-acquisition.js';
+import type { ReceiptSources } from '../src/receipt-projection.js';
 import { WorkRunner, type WorkScope } from '../src/runner.js';
 import type { LocalOperation } from '../src/local-operation.js';
 import type { WebTools } from '../src/web-tools.js';
@@ -191,7 +192,7 @@ export async function webPagesProjectAndSearchStays(prepared?: PreparedWebReceip
   } finally { if (ownsFixture) await f.close(); }
 }
 
-function scriptedScope(checkpoint: WorkScope['localTools'], sources: { operations: readonly LocalOperation[]; acquisitions: readonly HostAcquisition[] }): WorkScope {
+function scriptedScope(checkpoint: WorkScope['localTools'], sources: ReceiptSources): WorkScope {
   return { authorizeAdditionalRequest() {}, findSkills: async () => [], webSearch: async () => { throw new Error('unused'); },
     webFetch: async () => { throw new Error('unused'); }, receiptSources: () => sources,
     ...(checkpoint ? { localTools: checkpoint } : {}) };
@@ -215,6 +216,45 @@ export interface PreparedReceiptRequest {
   h: Harness;
   work: PreparedWork;
   scope: WorkScope;
+}
+
+export function prepareLegacyWebDenialScenario(latest: boolean, includeSavedPage: boolean): PreparedReceiptRequest {
+  const config = localConfig();
+  const h = new Harness(config);
+  const work = h.claim('owner');
+  const operationId = `request:${work.id}:${work.attempt}:web_fetch:1`;
+  assert(h.event({ type: 'CONSUME', id: operationId, intentId: work.id, capability: 'web_fetch', fence: work }).ok);
+  const resource = { kind: 'url', url: 'https://evidence.example/legacy-denial' } as const;
+  const content = 'Access denied';
+  const sourceSnapshot = JSON.stringify({ input: { url: resource.url }, output: { finalUrl: resource.url, status: 200, content } });
+  const observation = observeResourceAcquisition({ id: `${operationId}:acquisition`, operationId, taskId: h.task,
+    workId: work.id, attempt: work.attempt, epoch: work.epoch, goalVersion: work.goalVersion, requestHash: hash(sourceSnapshot),
+    source: 'webFetch', requestedResource: resource, resource, content, contentHash: hash(content), complete: true,
+    executionSucceeded: true, verifier: { id: 'squad-web-fetch', version: '1' }, at: h.now, sourceSnapshot });
+  // Encode the verdict issued by the old implementation, with the corresponding durable receipt format.
+  const receipt = { ...observation, status: 'acquired' as const, snapshot: JSON.stringify({ ...JSON.parse(observation.snapshot), status: 'acquired' }) };
+  assert(h.engine.recordAcquisition(h.room, h.task, receipt).ok);
+  const context = h.context();
+  const messages = [{ role: 'user' as const, content: JSON.stringify({ type: 'web_fetch_result', untrusted: true, text: content,
+    hostEvidence: { evidenceId: receipt.id, acquisitionId: receipt.id, status: 'acquired', sourceOperationId: operationId } }) }];
+  const operations: LocalOperation[] = [];
+  if (includeSavedPage) {
+    const result = { ok: true, code: 'EVIDENCE_PAGE', data: { text: content, offset: 0, end: content.length, nextCursor: null } };
+    const id = `${work.id}:legacy-page`;
+    operations.push({ id, namespace: 'c'.repeat(64), requestHash: 'a'.repeat(64), parentAttempt: work.attempt, attempt: 1,
+      createdAt: h.now, finishedAt: h.now, status: 'succeeded', result,
+      action: { type: 'readEvidence', sourceOperationId: receipt.id, stream: 'stdout' } });
+    messages.push({ role: 'user', content: JSON.stringify({ type: 'local_tool_result', operationId: id, untrusted: true, ...result }) });
+  }
+  if (!latest) messages.push({ role: 'user', content: JSON.stringify({ type: 'web_search_result', text: '普通后续回执' }) });
+  const scope = scriptedScope({ catalog: { catalogVersion: '0', skills: [], nextCursor: null, diagnostics: [], complete: true },
+    checkpoint: { nextOperation: 1, messages }, invoke: async () => { throw new Error('unused'); }, resume: async () => { throw new Error('unused'); },
+  }, { operations, acquisitions: savedAcquisitions(context), ...(includeSavedPage ? { unavailableEvidenceIds: [receipt.id] } : {}) });
+  return { config, h, work: context.intents.find(item => item.id === work.id)!, scope };
+}
+
+export function executeLegacyWebDenialScenario(prepared: PreparedReceiptRequest) {
+  return captureRequest(prepared.config, prepared.work, prepared.scope);
 }
 
 export function prepareProjectionHashScenario(): PreparedReceiptRequest {

@@ -7,6 +7,7 @@ import {
   olderReceiptsBecomeCards, prepareDirectoryReceiptScenario, prepareOlderReceiptsScenario, prepareWebPagesScenario,
   prepareProjectionHashScenario, executeProjectionHashScenario, prepareCheckMaterialsScenario, executeCheckMaterialsScenario,
   prepareFailedReceiptScenario, executeFailedReceiptScenario,
+  prepareLegacyWebDenialScenario, executeLegacyWebDenialScenario,
   webPagesProjectAndSearchStays, type PreparedWebReceiptScenario, type PreparedReceiptRequest,
 } from '../receipt-projection-acceptance.js';
 
@@ -25,6 +26,35 @@ After({ timeout: 30_000 }, async function (this: SpecWorld) {
 const results = new WeakMap<SpecWorld, Result>();
 const select = (world: SpecWorld, value: Case) => { cases.set(world, value); results.delete(world); };
 const result = (world: SpecWorld) => { const value = results.get(world); assert(value, 'When 必须先执行真实回执投影'); return value; };
+
+Given('旧版检查点把 HTTP 200 拒绝页作为{string}成功保存', function (this: SpecWorld, placement: string) {
+  preparedFixtures.set(this, prepareLegacyWebDenialScenario(placement.startsWith('最近'), placement.endsWith('证据页')));
+});
+When('系统从该检查点组装续办请求', async function (this: SpecWorld) {
+  const prepared = preparedFixtures.get(this);
+  assert(prepared && 'scope' in prepared);
+  results.set(this, await executeLegacyWebDenialScenario(prepared));
+});
+Then('续办请求只应包含拒绝诊断和原回执标识', function (this: SpecWorld) {
+  const { messages } = result(this) as { messages: { role: string; content: string }[] };
+  const [feedback] = messages.filter(message => message.role === 'user' && message.content.includes('"type":"web_fetch_result"'));
+  assert(feedback);
+  const receipt = JSON.parse(feedback.content);
+  assert.partialDeepStrictEqual(receipt, { ok: false, code: 'WEB_FETCH_ACCESS_DENIED', acquired: false, bodyIncluded: false,
+    hostEvidence: { status: 'access_denied' } });
+  assert.equal(receipt.hostEvidence.evidenceId, receipt.hostEvidence.sourceOperationId + ':acquisition');
+  assert.equal(receipt.sourceAcquisitions, undefined);
+  assert(!JSON.stringify(messages).includes('Access denied'));
+});
+Then('保存的无效证据页应回放证据不可用诊断', function (this: SpecWorld) {
+  const { messages } = result(this) as { messages: { role: string; content: string }[] };
+  const [feedback] = messages.filter(message => message.role === 'user' && message.content.includes('"type":"local_tool_result"'));
+  assert(feedback);
+  const receipt = JSON.parse(feedback.content);
+  assert.partialDeepStrictEqual(receipt, { ok: false, code: 'EVIDENCE_UNAVAILABLE', bodyIncluded: false });
+  assert.match(receipt.operationId, /:legacy-page$/);
+  assert(!JSON.stringify(messages).includes('Access denied'));
+});
 
 Given('同一次负责人工作已准备连续命令和技能读取操作', { timeout: 30_000 }, async function (this: SpecWorld) {
   preparedFixtures.set(this, await prepareOlderReceiptsScenario()); select(this, 'older');

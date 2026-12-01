@@ -9,7 +9,7 @@ import { artifactSourceMetadata, type BoardEntry, type Decision, type Intent, ty
 import { permissionProblem } from './policy.js';
 import { canRetireDiscussionWork, capabilities, completeProblem, discussionActive, fence, fresh, hasOrdinary, inflight, ok, recoveryIssue, reject } from './facts.js';
 import { cancelWork, coordinate, continueOwner, finish, finishDeliveryCheck, finishIncompleteDelivery, intent, message, owner, publishDelivery, release, saveReports } from './operations.js';
-import { applyLocalEvent, cancelLocalOperations, cliArtifactIds, localEnabled, localPhysicalPending, localAwaitingApproval, localRecoveryBlocked, recoverLocalOperations, type LocalEvent } from '../local-operation.js';
+import { applyLocalEvent, cancelLocalOperations, cliArtifactIds, localEnabled, localParentProblem, localPhysicalPending, localAwaitingApproval, localRecoveryBlocked, recoverLocalOperations, type LocalEvent } from '../local-operation.js';
 import { acceptDiscussion, discussionFailed, planDiscussion, startDiscussion } from './discussion.js';
 import { acceptHelpResult, advanceReview, cancelUnclaimedReplacedReview, helpTools, refreshReviewFailures, requestReview, resetReviewAtBoundary, savedHelpResult, settleReplacedReviewHelp, startHelp } from './assistance.js';
 import { recordInput } from './input.js';
@@ -27,6 +27,7 @@ import { ensureResilience, openHumanGate, decideHumanGate, executionNotStarted, 
 import { recordAcquisition, resourceAcquisitionProblem } from '../resource-acquisition.js';
 import { activateReadProgress, beginReadFinalization, observeReadAcquisition, observeSettledRead, reserveReadExploration } from './read-progress.js';
 import { applyToolLoopEvent, retireToolLoopAdmission } from './tool-loop.js';
+import { savedEvidenceArtifactSource } from './evidence-artifact.js';
 
 function saveCliArtifact(c: TaskContext, event: TaskEvent & LocalEvent, work: Intent): TaskEvent & LocalEvent {
   if (event.type !== 'LOCAL_RESULT' && event.type !== 'LOCAL_RECONCILE' || !event.artifact || !event.result) return event;
@@ -37,6 +38,26 @@ function saveCliArtifact(c: TaskContext, event: TaskEvent & LocalEvent, work: In
   const name = path.split('/').at(-1)!;
   const [id] = saveReports(c, { ...event, id: event.operationId, workId: work.id }, '', work.target, [{ name, content }]);
   return { ...event, result: { ...event.result, data: { ...event.result.data, artifact: { id, name, sha256 } } } };
+}
+
+function saveEvidenceArtifact(c: TaskContext, event: TaskEvent & LocalEvent, work: Intent): TaskEvent & LocalEvent {
+  if (event.type !== 'LOCAL_RESULT' || !event.result.ok) return event;
+  const op = work.localOperations?.find(item => item.id === event.operationId);
+  if (op?.action.type !== 'saveEvidenceArtifact') return event;
+  if (c.outcome !== null || windowExpired(c, event.at) || work.kind !== 'owner' || work.target !== c.owner
+    || localParentProblem(c, work, event.at, op.parentAttempt))
+    return { ...event, result: { ok: false, code: 'cancelled', data: {} } };
+  const source = savedEvidenceArtifactSource(c, work, op.action);
+  if (!source) return { ...event, result: { ok: false, code: 'EVIDENCE_ARTIFACT_SOURCE_UNAVAILABLE', data: {} } };
+  const { name } = op.action;
+  let id = source.existing?.id;
+  if (!id) {
+    [id] = saveReports(c, { ...event, id: op.id, workId: work.id }, '', work.target, [{ name, content: source.content }]);
+    c.artifacts.at(-1)!.sourceEvidence = source.sourceEvidence;
+  }
+  return { ...event, result: { ok: true, code: 'EVIDENCE_ARTIFACT_SAVED', data: {
+    artifact: { id, name, sha256: source.sourceEvidence.contentHash }, sourceEvidence: source.sourceEvidence, reused: !!source.existing,
+  } } };
 }
 
 /** Upgrade once, using the version and description that the old task actually activated. */
@@ -75,7 +96,7 @@ export function reduce(original: TaskContext, e: TaskEvent): TaskContext {
     const local = e as TaskEvent & LocalEvent;
     const work = c.intents.find(item => item.id === local.intentId);
     const resumeCheck = isBoundedCheck(work) && work.status === 'uncertain';
-    applyLocalEvent(c, saveCliArtifact(c, local, work!));
+    applyLocalEvent(c, saveEvidenceArtifact(c, saveCliArtifact(c, local, work!), work!));
     if (work && work.epoch === c.epoch && work.goalVersion === c.goalVersion && !c.stopped && c.outcome === null) {
       if (local.type === 'LOCAL_REQUEST') activateReadProgress(work, e.at, local.action);
       if (local.type === 'LOCAL_CLAIM') reserveReadExploration(work);

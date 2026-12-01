@@ -1,6 +1,6 @@
 import type { LocalAction, LocalOperation, LocalToolResult } from '../local-operation.js';
 import { localEnabled, type Intent, type TaskContext } from '../types.js';
-import { acquisitionsForOperation, savedAcquisitions, verifiedResourceAcquisition, type HostAcquisition } from '../resource-acquisition.js';
+import { acquisitionsForOperation, savedAcquisitions, verifiedResourceAcquisition, webAcquisitionError, type HostAcquisition } from '../resource-acquisition.js';
 
 export type EvidenceStream = 'stdout' | 'stderr';
 
@@ -36,7 +36,7 @@ function settledSources(c: TaskContext, includeResources = false): EvidenceSourc
         && (operation.status === 'succeeded' || operation.status === 'failed') && operation.result
         ? [{ work, operation }] : [])
     : []);
-  const web = savedAcquisitions(c).filter(receipt => receipt.source === 'webFetch').flatMap(receipt => {
+  const web = savedAcquisitions(c).filter(receipt => receipt.source === 'webFetch' && !webAcquisitionError(receipt)).flatMap(receipt => {
     const work = c.intents.find(item => item.id === receipt.workId);
     if (!work) return [];
     const operation: EvidenceOperation = { id: receipt.id, namespace: 'host-web', requestHash: receipt.requestHash,
@@ -96,6 +96,15 @@ export function evidenceSource(c: TaskContext, work: Intent, id: string): Eviden
 
 type EvidenceRead = Extract<LocalAction, { type: 'readEvidence' }>;
 
+/** The reducer freezes the first unread position using only authorized, saved pages. */
+export function selectEvidenceReadPosition(c: TaskContext, work: Intent, read: EvidenceRead): EvidenceRead {
+  if (read.position !== 'next' || !evidenceSource(c, work, read.sourceOperationId)) return read;
+  const { position: _position, ...action } = read;
+  const progress = evidencePageFeedback(c, work, { ...action, cursor: null });
+  const cursor = progress?.data.nextUnreadCursor;
+  return typeof cursor === 'string' || cursor === null ? { ...action, cursor } : action;
+}
+
 function sameEvidencePage(op: LocalOperation, read: EvidenceRead) {
   return op.action.type === 'readEvidence' && op.action.sourceOperationId === read.sourceOperationId
     && op.action.stream === read.stream && op.status === 'succeeded' && op.result?.ok && op.result.code === 'EVIDENCE_PAGE';
@@ -136,13 +145,29 @@ export function evidencePageFeedback(c: TaskContext, work: Intent, read: Evidenc
   const progress = { sourceOperationId: read.sourceOperationId, stream: read.stream,
     ...(next === undefined ? { startWithoutCursor: true } : { nextUnreadCursor: next }) };
   if (previous) {
-    const { capturedContentHash, offset, end, nextCursor, atSavedBoundary, atSourceEnd, sourceComplete } = previous.result!.data;
+    const { capturedContentHash, offset, end, atSavedBoundary, atSourceEnd, sourceComplete } = previous.result!.data;
     return { ok: true, code: 'EVIDENCE_PAGE_ALREADY_READ',
-      data: { ...progress, pageOperationId: previous.id, capturedContentHash, offset, end, nextCursor, atSavedBoundary, atSourceEnd, sourceComplete } };
+      data: { ...progress, pageOperationId: previous.id, capturedContentHash, offset, end, atSavedBoundary, atSourceEnd, sourceComplete } };
   }
   return { ok: false, code: next === null ? 'EVIDENCE_READ_COMPLETE' : 'EVIDENCE_CURSOR_INVALID',
     data: { ...progress, atSavedBoundary: next === null, atSourceEnd: next === null && last?.result?.data.atSourceEnd === true,
       sourceComplete: last?.result?.data.sourceComplete === true } };
+}
+
+/** Other already saved material can still move the work forward after a source-local protocol fault. */
+export function unreadEvidenceAlternative(c: TaskContext, work: Intent, excluded: string): EvidenceRead | undefined {
+  for (const source of settledSources(c)) {
+    const { operation } = source;
+    if (operation.id === excluded || !canSeeEvidence(c, work, source) || operation.status !== 'succeeded'
+      || typeof operation.result?.data.stdout !== 'string' || !operation.result.data.stdout.length) continue;
+    const assigned = work.evidenceRefs?.includes(operation.id);
+    const acquisitions = source.acquisition ? [source.acquisition]
+      : operation.action.type === 'runCli' ? acquisitionsForOperation(c, source.work, operation as LocalOperation) : [];
+    if (!assigned && !acquisitions.some(verifiedResourceAcquisition)) continue;
+    const read = { type: 'readEvidence', sourceOperationId: operation.id, stream: 'stdout' } as const;
+    const progress = evidencePageFeedback(c, work, { ...read, cursor: null });
+    if (progress?.data.nextUnreadCursor !== null) return { ...read, position: 'next' };
+  }
 }
 
 export function isEvidenceReadStalled(code: string | undefined) {

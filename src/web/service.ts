@@ -812,7 +812,7 @@ export class WebService {
             get catalogInventory() { return scope.localTools!.catalogInventory; },
             get toolGuidance() { return scope.localTools!.toolGuidance; },
             invoke: async (action, messages, toolSignal, requested) => {
-              const labels = { invokeSkill: "选择宿主技能", describeTool: "查看选定技能的输入规则", describeCli: "查看命令用法参考", discoverHost: "发现宿主能力", listSkills: "查看本地技能", loadSkill: "激活本地技能", readSkillResource: "读取技能资源", readEvidence: "查读执行证据", readArtifact: "查读历史产物", readWorkspaceText: "读取工作区文本", runCli: "执行本地命令", verifyWorkspace: "核对工程版本" };
+              const labels = { invokeSkill: "选择宿主技能", describeTool: "查看选定技能的输入规则", describeCli: "查看命令用法参考", discoverHost: "发现宿主能力", listSkills: "查看本地技能", loadSkill: "激活本地技能", readSkillResource: "读取技能资源", readEvidence: "查读执行证据", readArtifact: "查读历史产物", readWorkspaceText: "读取工作区文本", saveEvidenceArtifact: "从已核实原文保存产物", runCli: "执行本地命令", verifyWorkspace: "核对工程版本" };
               const actionSummary = action.type === "invokeSkill" ? { type: action.type, name: action.name } : action;
               this.append(roomId, work, "tool-start", labels[action.type], JSON.stringify(this.localRuntime!.clean(actionSummary)));
               let operationId: string | undefined;

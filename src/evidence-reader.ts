@@ -66,6 +66,7 @@ export function readSavedArtifact(c: TaskContext, work: Intent, action: Extract<
   if (!artifact) return { ok: false, code: 'ARTIFACT_UNAVAILABLE', data: {} };
   return savedPage(artifact.content, ['artifact', artifact.id], action.cursor, 'ARTIFACT', {
     artifact: { artifactId: artifact.id, documentId: documentIdentity(artifact), revision: artifact.revision ?? 1, goalVersion: artifact.goalVersion },
+    ...(artifact.sourceEvidence ? { sourceEvidence: artifact.sourceEvidence } : {}),
   });
 }
 
