@@ -25,6 +25,7 @@ import { ownerWebRecoveryExhausted, recordToolFailure } from './tool-recovery.js
 import { ensureResilience, openHumanGate, decideHumanGate, executionNotStarted, freezeIncomplete, taskHumanGate, answerTaskGate, syncLocalApprovalGate, recordApprovalExplanation, requiredHumanFailure, modelServiceFailureCode, authorizationFailure,
   windowExpired, requestNewWindow, archiveFrozen, beginManualContinuation, replaceProcessingWindow, adoptCleanup, settleCleanup, resiliencePolicy, processingWindow, safeFailureRetry, requeueSafeWork, settleRepairCoordination } from './resilience.js';
 import { recordAcquisition, resourceAcquisitionProblem } from '../resource-acquisition.js';
+import { activateReadProgress, beginReadFinalization, observeReadAcquisition, observeSettledRead, reserveReadExploration } from './read-progress.js';
 
 function saveCliArtifact(c: TaskContext, event: TaskEvent & LocalEvent, work: Intent): TaskEvent & LocalEvent {
   if (event.type !== 'LOCAL_RESULT' && event.type !== 'LOCAL_RECONCILE' || !event.artifact || !event.result) return event;
@@ -74,6 +75,11 @@ export function reduce(original: TaskContext, e: TaskEvent): TaskContext {
     const work = c.intents.find(item => item.id === local.intentId);
     const resumeCheck = isBoundedCheck(work) && work.status === 'uncertain';
     applyLocalEvent(c, saveCliArtifact(c, local, work!));
+    if (work && work.epoch === c.epoch && work.goalVersion === c.goalVersion && !c.stopped && c.outcome === null) {
+      if (local.type === 'LOCAL_REQUEST') activateReadProgress(work, e.at, local.action);
+      if (local.type === 'LOCAL_CLAIM') reserveReadExploration(work);
+      if (local.type === 'LOCAL_RESULT' && local.settled && local.effectsKnown) observeSettledRead(work, local.operationId, e.at);
+    }
     if (c.resilience?.frozen && work) {
       cancelLocalOperations(work);
       if (!localPhysicalPending(work)) work.status = 'done';
@@ -93,7 +99,12 @@ export function reduce(original: TaskContext, e: TaskEvent): TaskContext {
   switch (e.type) {
     case 'HUMAN_GATE_DECISION': decideHumanGate(c, e); break;
     case 'EXECUTION_NOT_STARTED': executionNotStarted(c, e); break;
-    case 'RECORD_ACQUISITION': recordAcquisition(c, e); break;
+    case 'RECORD_ACQUISITION': {
+      observeReadAcquisition(c.intents.find(item => item.id === e.intentId)!, e.receipt, e.at);
+      recordAcquisition(c, e);
+      break;
+    }
+    case 'BEGIN_READ_FINALIZATION': beginReadFinalization(c.intents.find(item => item.id === e.intentId)!, e.at, e.reason); break;
     case 'REVOKE_HOST_SESSION': revokeHostSession(c, e.id); break;
     case 'REQUEST_HOST_RETRY':
       adoptLegacyTerminalConfig(c, e.currentConfig);
@@ -471,7 +482,8 @@ export function reduce(original: TaskContext, e: TaskEvent): TaskContext {
       const previousRequests = work.requestCount;
       work.status = 'inflight'; work.attempt++;
       if (!isBoundedCheck(work)) work.requestCount = 0;
-      if (!claimHostRetryOwner(c, work, previousRequests) && work.bucket !== 'none' && !isBoundedCheck(work)) c.usage[work.bucket]++;
+      activateReadProgress(work, e.at);
+      if (!claimHostRetryOwner(c, work, previousRequests) && work.bucket !== 'none' && !isBoundedCheck(work) && !work.readProgress?.finalization) c.usage[work.bucket]++;
       if (work.kind === 'interpretation') {
         c.inputAnalyses!.find(input => input.workId === work.id)!.status = 'inflight';
         if (typeof work.payload.maxPartitions === 'number') {
@@ -487,7 +499,9 @@ export function reduce(original: TaskContext, e: TaskEvent): TaskContext {
         c.deliveryCycle!.requests++;
         c.usage.checks++;
         if (hasDeliveryRetryPermit(c, work)) c.deliveryCycle!.retry!.status = 'used';
-      } else if (work.requestCount > 0 && work.bucket !== 'none') c.usage[work.bucket]++;
+      } else if ((work.requestCount > 0 || e.readFinalization) && work.bucket !== 'none') c.usage[work.bucket]++;
+      if (e.readFinalization) work.readProgress!.finalization!.requestUsed = true;
+      else reserveReadExploration(work);
       work.requestCount++;
       syncLocalApprovalGate(c, e);
       break;

@@ -12,6 +12,7 @@ import { hostRetryProblem } from '../host-retry.js';
 import { legacyTerminalConfig, taskProtocolChanged } from './protocol.js';
 import { toolFailureProblem } from './tool-recovery.js';
 import { mapClaimDeadline } from './map-queue.js';
+import { readFinalizationReason } from './read-progress.js';
 
 export function permissionProblem(c: TaskContext, e: TaskEvent): string | null {
   if (e.type === 'SUPERVISE') return null;
@@ -128,6 +129,7 @@ export function permissionProblem(c: TaskContext, e: TaskEvent): string | null {
       if (deadline !== null && e.at >= deadline) return 'WORK_EXPIRED';
       if (i.kind === 'tool' && !c.config.bots.find(b => b.id === i.target)?.tools.includes(String(i.payload.tool))) return 'TOOL_PERMISSION';
       if (i.kind === 'check' && !isBoundedCheck(i)) return 'CHECK_PROTOCOL_CHANGED';
+      if (i.readProgress?.finalization) return null;
       // Recovery can reuse the claim only until the batch has authorized its first model request.
       if (c.hostRetryBatch?.workId === i.id && c.hostRetryBatch.ownerClaimed && i.requestCount === 0) return null;
       return requestBudgetProblem(c, i);
@@ -140,11 +142,24 @@ export function permissionProblem(c: TaskContext, e: TaskEvent): string | null {
       if (!modelOutputIssues.includes(e.issue)) return 'INVALID_OUTPUT_ISSUE';
       if (windowExpired(c, e.at)) return 'WINDOW_EXPIRED';
       if (i.deadline !== null && e.at >= i.deadline) return 'WORK_EXPIRED';
+      if (readFinalizationReason(i, e.at)) return 'READ_FINALIZATION_REQUIRED';
       if (c.usage.retries >= c.config.limits.retries) return 'OUTPUT_REPAIR_EXHAUSTED';
       if (e.issue === 'invalid_tool_request') {
         if (i.requestCount === 0) return 'OUTPUT_REPAIR_NOT_ALLOWED';
       } else if (isBoundedCheck(i)) return 'OUTPUT_REPAIR_NOT_ALLOWED';
       return requestBudgetProblem(c, i);
+    }
+    case 'BEGIN_READ_FINALIZATION': {
+      if (c.outcome !== null) return 'TASK_ENDED';
+      const work = c.intents.find(item => item.id === e.intentId);
+      if (!work || work.status !== 'inflight') return 'WORK_NOT_INFLIGHT';
+      if (!e.fence || work.epoch !== c.epoch || work.goalVersion !== c.goalVersion) return 'STALE_WORK';
+      if (windowExpired(c, e.at)) return 'WINDOW_EXPIRED';
+      if (work.deadline !== null && e.at >= work.deadline) return 'WORK_EXPIRED';
+      if (localUnsettled(work)) return 'LOCAL_OPERATION_PENDING';
+      if (taskHumanGate(c)) return 'HUMAN_GATE_REQUIRED';
+      return readFinalizationReason(work, e.at) || e.reason === 'evidenceProtocol' && ['owner', 'assistance', 'facilitator', 'check'].includes(work.kind)
+        ? null : 'READ_FINALIZATION_NOT_REQUIRED';
     }
     case 'CONSUME': {
       if (windowExpired(c, e.at)) return 'WINDOW_EXPIRED';
@@ -152,6 +167,15 @@ export function permissionProblem(c: TaskContext, e: TaskEvent): string | null {
       if (!i || i.status !== 'inflight' || i.bucket === 'none') return 'WORK_NOT_INFLIGHT';
       if (i.epoch !== c.epoch || i.goalVersion !== c.goalVersion) return 'STALE_WORK';
       if (i.deadline !== null && e.at >= i.deadline) return 'WORK_EXPIRED';
+      if (e.readFinalization) {
+        const finalization = i.readProgress?.finalization;
+        if (!e.fence || e.attempt !== i.attempt || c.outcome !== null || e.capability || !finalization
+          || finalization.requestUsed || e.at >= finalization.deadline) return 'READ_FINALIZATION_UNAVAILABLE';
+        if (localUnsettled(i)) return 'LOCAL_OPERATION_PENDING';
+        if (taskHumanGate(c)) return 'HUMAN_GATE_REQUIRED';
+        return requestBudgetProblem(c, i);
+      }
+      if (readFinalizationReason(i, e.at)) return 'READ_FINALIZATION_REQUIRED';
       if (c.hostRetryBatch?.workId === i.id && localUnsettled(i)) return 'LOCAL_OPERATION_PENDING';
       if (e.capability) {
         if (i.payload.resultAggregation === 'group') return 'AGGREGATION_READ_ONLY';

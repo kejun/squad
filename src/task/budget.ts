@@ -32,6 +32,7 @@ export function requestBudgetProblem(c: TaskContext, work: Intent): string | nul
 export function canRetryWork(c: TaskContext, e: TaskEvent): boolean {
   if (e.type !== 'WORK_FAILED' || e.code === 'WINDOW_EXPIRED') return false;
   const work = c.intents.find(i => i.id === e.intentId);
+  if (work?.readProgress?.finalization) return false;
   if (isBoundedCheck(work)) {
     const diagnostic = e.checkDiagnostic;
     const rewrite = diagnostic?.outputIssue && modelOutputIssues.includes(diagnostic.outputIssue) && diagnostic.invalidFields?.length;

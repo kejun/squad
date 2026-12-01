@@ -30,6 +30,12 @@ function completeness(operation: LocalOperation): 'failed' | 'missing' | 'trunca
   const result = operation.result!;
   const data = result.data;
   if (!result.ok || operation.status === 'failed') return 'failed';
+  if (operation.action.type === 'readEvidence') {
+    if (data.atSavedBoundary === false) return 'truncated';
+    if (data.sourceComplete === true) return 'complete';
+    const savedCompleteness = record(data.evidence)?.completeness;
+    return savedCompleteness === 'truncated' ? 'truncated' : 'unknown';
+  }
   const captured = typeof data.stdout === 'string' || typeof data.text === 'string' || typeof data.content === 'string';
   if (!captured) return 'missing';
   if (data.truncated === true) return 'truncated';
@@ -62,6 +68,7 @@ function localCard(operation: LocalOperation): Record<string, unknown> {
     ok: result.ok, code: result.code, completeness: completeness(operation),
     ...(data.artifact ? { artifact: data.artifact } : {}),
     ...(operation.action.type === 'readEvidence' ? { sourceOperationId: operation.action.sourceOperationId, stream: operation.action.stream,
+      ...(typeof data.pageOperationId === 'string' ? { pageOperationId: data.pageOperationId } : {}),
       ...(data.nextUnreadCursor === null || typeof data.nextUnreadCursor === 'string' ? { nextUnreadCursor: data.nextUnreadCursor } : {}),
       ...(data.startWithoutCursor === true ? { startWithoutCursor: true } : {}) } : {}),
     ...(execution ? { execution } : {}),
@@ -72,9 +79,13 @@ function localCard(operation: LocalOperation): Record<string, unknown> {
     ...(stderr ? { stderrContentHash: stderr.capturedContentHash, stderrBytes: stderr.bytes, stderrChars: stderr.chars } : {}),
     ...(page ? { chars: Array.from(page).length, bytes: Buffer.byteLength(page) } : {}),
     ...(offset !== undefined ? { offset } : {}),
+    ...(typeof data.end === 'number' ? { end: data.end } : {}),
     ...(data.nextCursor === null || typeof data.nextCursor === 'string' ? { nextCursor: data.nextCursor } : {}),
     ...(data.nextOffset === null || typeof data.nextOffset === 'number' ? { nextOffset: data.nextOffset } : {}),
     ...(typeof data.atSavedBoundary === 'boolean' ? { atSavedBoundary: data.atSavedBoundary } : {}),
+    ...(typeof data.atSourceEnd === 'boolean' ? { atSourceEnd: data.atSourceEnd } : {}),
+    ...(typeof data.sourceComplete === 'boolean' ? { sourceComplete: data.sourceComplete } : {}),
+    ...(data.workspaceText ? { workspaceText: data.workspaceText } : {}),
   };
 }
 
@@ -145,6 +156,10 @@ function currentToolBody(message: Record<string, unknown>, sources: ReceiptSourc
     return { ...message, data: { stdout, stderr, exitCode, truncated, execution, artifact } };
   }
   if (op.status !== 'succeeded' || !op.result.ok) return undefined;
+  if (op.action.type === 'readWorkspaceText') {
+    const { stdout, capturedEvidence: _capturedEvidence, ...page } = op.result.data;
+    if (typeof stdout === 'string') return { ...message, data: { ...page, text: Array.from(stdout).slice(0, savedPageCodePoints).join('') } };
+  }
   if (op.action.type === 'runCli' && [data.stdout, data.stderr].some(stream => typeof stream === 'string' && stream.length > savedPageCodePoints && codePointLength(stream) > savedPageCodePoints)) {
     const { logId, sessionId, processRecorded, capturedEvidence, invocation, ...body } = data;
     return { ...message, data: body };

@@ -55,7 +55,7 @@ CONTROLS = {
         "  if (maxPartitions !== undefined && parsed.data.decomposition && parsed.data.decomposition.partitions.length > maxPartitions) fields.push('decomposition');",
         '  /* faulty acceptance above the host ceiling */'),
     'omit-claim-charge': ('Budget', 'PaidBudget', 'src/task/reducer.ts',
-        "if (!claimHostRetryOwner(c, work, previousRequests) && work.bucket !== 'none' && !isBoundedCheck(work)) c.usage[work.bucket]++;",
+        "if (!claimHostRetryOwner(c, work, previousRequests) && work.bucket !== 'none' && !isBoundedCheck(work) && !work.readProgress?.finalization) c.usage[work.bucket]++;",
         "if (!claimHostRetryOwner(c, work, previousRequests) && work.bucket !== 'none' && !isBoundedCheck(work)) { /* faulty free claim */ }"),
     'ignore-retry-limit': ('Budget', 'RetryBound', 'src/task/budget.ts',
         '&& c.usage.retries < c.config.limits.retries && hasOrdinary(c) && !requestBudgetProblem(c, work);',

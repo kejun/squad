@@ -1,0 +1,209 @@
+import assert from 'node:assert/strict';
+import { readSavedEvidence, workspaceTextReceipt } from '../src/evidence-reader.js';
+import { resolveLocalResourcePolicy } from '../src/local-resource-policy.js';
+import { readExplorationLimit, readFinalizationReason, readStallMs } from '../src/task/read-progress.js';
+import { readFinalizationWake } from '../src/task/scheduling.js';
+import { taskPhase } from '../src/task.machine.js';
+import type { LocalAction, LocalToolResult } from '../src/local-operation.js';
+import { requestPageOperation, settlePageOperation } from './evidence-pagination-model-fixture.js';
+import { LocalModel } from './local-model-fixture.js';
+
+function model() {
+  return new LocalModel(input => {
+    Object.assign(input.config.limits, { ordinary: Number.MAX_SAFE_INTEGER, workTimeoutMs: 600_000 });
+  });
+}
+
+function current(m: LocalModel) { return m.c.intents.find(work => work.id === m.work.id)!; }
+
+function delegate(m: LocalModel, refs: string[] = [], requestId = 'inspect') {
+  assert(m.send({ type: 'HELP', workId: m.work.id, fence: m.work, caller: 'A', target: 'B', requestId,
+    question: '核对已分配资料', expected: '证据和缺口', refs }).ok);
+  const helper = m.c.intents.at(-1)!;
+  assert(m.send({ type: 'CLAIM', intentId: helper.id }).ok);
+  m.work = m.c.intents.find(work => work.id === helper.id)!;
+  assert.equal(taskPhase(m.snapshot), 'waitingAssistance');
+}
+
+function command(m: LocalModel, id: string, executable: string, stdout: string, truncated = false) {
+  assert(requestPageOperation(m, { type: 'runCli', executable, args: [] }, id).ok);
+  settlePageOperation(m, id, { ok: true, code: 'succeeded', data: { stdout, truncated } });
+}
+
+function page(m: LocalModel, id: string, sourceOperationId: string, cursor?: string): LocalToolResult {
+  const action = { type: 'readEvidence', sourceOperationId, stream: 'stdout', ...(cursor ? { cursor } : {}) } as const;
+  assert(requestPageOperation(m, action, id).ok);
+  const result = readSavedEvidence(m.c, current(m), action);
+  settlePageOperation(m, id, result);
+  return result;
+}
+
+function reserve(m: LocalModel, readFinalization?: true) {
+  const work = current(m);
+  return m.send({ type: 'CONSUME', intentId: work.id, attempt: work.attempt, fence: work, readFinalization });
+}
+
+function close(m: LocalModel) {
+  const work = current(m);
+  return m.send({ type: 'BEGIN_READ_FINALIZATION', intentId: work.id, attempt: work.attempt, fence: work });
+}
+
+function handoff(m: LocalModel, requestId: string) {
+  const work = current(m), resultId = `result:${work.id}`;
+  const result = { requestId, resultId, status: 'partial', answer: '已读保存范围，原文仍待核验。', fence: work };
+  assert(m.send({ ...result, type: 'RECORD_RESULT', workId: work.id, attempt: work.attempt }).ok);
+  assert.equal(m.c.results.find(item => item.resultId === resultId)?.status, 'partial');
+  assert(m.send({ ...result, type: 'HELP_RESULT' }).ok);
+  const pending = m.c.intents.filter(item => item.kind === 'owner' && item.status === 'pending');
+  assert.equal(pending.length, 1);
+  assert.equal(taskPhase(m.snapshot), 'running');
+  return pending[0]!;
+}
+
+// One captured range can complete its assigned snapshot without establishing original source completeness.
+{
+  const m = model();
+  command(m, 'assigned', 'reader', '已保存资料', true);
+  delegate(m, ['assigned']);
+  const result = page(m, 'read-assigned', 'assigned');
+  assert.equal(result.data.nextCursor, null);
+  assert.equal((result.data.evidence as { completeness: string }).completeness, 'truncated');
+  assert.equal(readFinalizationReason(current(m), m.at), 'coverageComplete');
+  assert(close(m).ok);
+  const finalAt = current(m).readProgress!.finalization!.deadline;
+  m.at++;
+  assert(close(m).ok);
+  assert.equal(current(m).readProgress!.finalization!.deadline, finalAt);
+  assert.equal(reserve(m).code, 'READ_FINALIZATION_REQUIRED');
+  assert(reserve(m, true).ok);
+  assert.equal(reserve(m, true).code, 'READ_FINALIZATION_UNAVAILABLE');
+  assert.equal(m.send({ type: 'REGENERATE_MODEL_OUTPUT', intentId: m.work.id, issue: 'invalid_json' }).code, 'READ_FINALIZATION_REQUIRED');
+  assert.equal(m.send({ type: 'LOCAL_REQUEST', intentId: m.work.id, operationId: 'late-tool', namespace: 'c'.repeat(64),
+    requestHash: 'a'.repeat(64), action: { type: 'readEvidence', sourceOperationId: 'assigned', stream: 'stdout' },
+    parentAttempt: m.work.attempt, messages: [], fence: m.work }).code, 'READ_FINALIZATION_REQUIRED');
+
+  // The LocalModel persists and rehydrates after every event; host recovery must not buy another final call.
+  assert(m.send({ type: 'RECOVER', config: m.c.config }).ok);
+  assert(current(m).readProgress?.finalization?.requestUsed);
+  const charged = m.c.usage.ordinary;
+  assert(m.send({ type: 'CLAIM', intentId: m.work.id }).ok);
+  assert.equal(m.c.usage.ordinary, charged);
+  assert.equal(reserve(m, true).code, 'READ_FINALIZATION_UNAVAILABLE');
+  assert(m.send({ type: 'STOP' }).ok);
+  assert(!m.send({ type: 'RECORD_RESULT', workId: m.work.id, requestId: 'inspect', resultId: 'after-stop',
+    status: 'partial', answer: '已有证据', fence: m.work }).ok);
+  assert.equal(m.c.results.length, 0);
+}
+
+// Captured content identity survives different operation IDs and intervening opaque command routes.
+{
+  const m = model(); delegate(m);
+  for (let index = 0; index < 3; index++) {
+    command(m, `tail-${index}`, 'tail', '固定的 25 行');
+    if (index < 2) command(m, `awk-${index}`, 'awk', '');
+  }
+  assert.equal(readFinalizationReason(current(m), m.at), 'duplicateRead');
+  assert(close(m).ok);
+  handoff(m, 'inspect');
+}
+
+// Reordering the same trusted set or creating a new help identity cannot buy another exploration.
+{
+  const m = model();
+  for (const id of ['source-a', 'source-b', 'source-c']) command(m, id, 'reader', `captured ${id}`);
+  delegate(m, ['source-a', 'source-b']);
+  page(m, 'page-a', 'source-a');
+  page(m, 'page-b', 'source-b');
+  assert(close(m).ok);
+  m.work = handoff(m, 'inspect');
+  assert(m.send({ type: 'CLAIM', intentId: m.work.id }).ok);
+  m.work = current(m);
+  const before = m.c.usage.ordinary;
+  delegate(m, ['source-b', 'source-a'], 'same-scope');
+  assert(current(m).readProgress?.finalization?.requestUsed);
+  assert.equal(m.c.usage.ordinary, before);
+  assert.equal(reserve(m, true).code, 'READ_FINALIZATION_UNAVAILABLE');
+  m.work = handoff(m, 'same-scope');
+  assert(m.send({ type: 'CLAIM', intentId: m.work.id }).ok);
+  m.work = current(m);
+  delegate(m, ['source-c'], 'new-scope');
+  assert.equal(current(m).readProgress?.finalization, undefined);
+  assert(page(m, 'page-c', 'source-c').ok);
+  handoff(m, 'new-scope');
+  assert(m.send({ type: 'RETRY_ASSISTANCE', requestId: 'inspect', text: '重新核查同一已分配范围' }).ok);
+  const manual = m.c.intents.at(-1)!;
+  assert.equal(manual.kind, 'assistance');
+  assert.deepEqual(manual.evidenceRefs, ['source-a', 'source-b']);
+  assert.equal(manual.readProgress?.finalization, undefined);
+}
+
+// True new continuations renew the per-work allowance. A modified opaque capture does not.
+{
+  const m = model(); delegate(m);
+  command(m, 'first-capture', 'reader', 'a'.repeat(8001));
+  const first = page(m, 'first-page', 'first-capture');
+  assert.equal(current(m).readProgress!.reservations, 0);
+  m.at += 10;
+  assert(reserve(m).ok);
+  const second = page(m, 'second-page', 'first-capture', String(first.data.nextCursor));
+  assert(second.ok);
+  assert.equal(current(m).readProgress!.lastAdvancedAt, m.at);
+  assert.equal(current(m).readProgress!.reservations, 0);
+  m.at += 10;
+  command(m, 'replacement-capture', 'reader', 'b'.repeat(8001));
+  page(m, 'replacement-page', 'replacement-capture');
+  assert(current(m).readProgress!.lastAdvancedAt! < m.at);
+  const reservationCount = current(m).readProgress!.reservations;
+  for (let i = reservationCount; i < readExplorationLimit; i++) assert(reserve(m).ok);
+  assert.equal(reserve(m).code, 'READ_FINALIZATION_REQUIRED');
+  assert.equal(readFinalizationReason(current(m), m.at), 'coverageStalled');
+}
+
+// Workspace capture age schedules a durable close while keeping ordinary scheduler custody intact.
+{
+  const m = model(); delegate(m);
+  const work = current(m);
+  const action: LocalAction = { type: 'readWorkspaceText', path: '.tmp/tail.txt', start: 0, end: 25 };
+  const lease = resolveLocalResourcePolicy({ workspaceId: 'task-workspace', execution: 'sandbox',
+    sandboxConfinesWorkspace: false, isolatedWork: false, action: 'readWorkspaceText' });
+  assert(lease.resourceLeases.every(item => item.mode === 'read'));
+  const pending = { intentId: work.id, parentAttempt: work.attempt, fence: work, operationId: 'workspace' };
+  const request = { ...pending, type: 'LOCAL_REQUEST', namespace: 'c'.repeat(64), requestHash: 'a'.repeat(64), action, messages: [], workspaceId: 'task-workspace' };
+  assert.equal(m.send(request).code, 'INVALID_LOCAL_RESOURCES');
+  assert(m.send({ ...request, resourceLeases: lease.resourceLeases, conflictKey: lease.conflictKey }).ok);
+  assert.equal(readFinalizationWake(m.c, current(m), m.at), undefined);
+  assert(m.send({ ...pending, type: 'LOCAL_CLAIM', leaseAvailable: true, sessionId: 'workspace' }).ok);
+  settlePageOperation(m, 'workspace', { ok: true, code: 'WORKSPACE_TEXT_PAGE', data: {
+    stdout: '固定范围', coverage: { sourceId: 'path', sourceVersion: 'digest', start: 0, end: 4, sourceComplete: true, totalCodePoints: 4, unit: 'codepoint' },
+  } });
+  const due = m.at + readStallMs;
+  assert.equal(readFinalizationWake(m.c, current(m), m.at), due);
+  m.at = due;
+  assert.equal(readFinalizationReason(current(m), m.at), 'deadline');
+  assert(close(m).ok);
+  assert.equal(readFinalizationWake(m.c, current(m), m.at), undefined);
+}
+
+// An assigned derived suffix completes only its frozen span and retains the unknown prefix.
+{
+  const m = model();
+  const workspaceId = 'suffix-workspace', path = '.tmp/partial.txt', operationId = 'captured-suffix';
+  const plan = resolveLocalResourcePolicy({ workspaceId, execution: 'sandbox', sandboxConfinesWorkspace: false,
+    isolatedWork: false, action: 'readWorkspaceText' });
+  const base = { intentId: m.work.id, operationId, parentAttempt: m.work.attempt, fence: m.work };
+  assert(m.send({ ...base, type: 'LOCAL_REQUEST', namespace: 'c'.repeat(64), requestHash: 'a'.repeat(64),
+    action: { type: 'readWorkspaceText', path, start: 8000 }, messages: [], workspaceId, ...plan }).ok);
+  assert(m.send({ ...base, type: 'LOCAL_CLAIM', sessionId: operationId, leaseAvailable: true }).ok);
+  settlePageOperation(m, operationId, workspaceTextReceipt(operationId, '末尾', {
+    sourceId: 'a'.repeat(64), sourceVersion: 'b'.repeat(64), path, start: 8000, end: 8002, totalCodePoints: 8002,
+    sourceComplete: false, atSourceEnd: true, nextStart: null,
+  }));
+  delegate(m, [operationId]);
+  const saved = page(m, 'suffix-page', operationId);
+  assert.equal(saved.data.sourceComplete, false);
+  assert.equal(saved.data.atSourceEnd, true);
+  assert.equal((saved.data.coverage as { start: number }).start, 8000);
+  assert.equal(readFinalizationReason(current(m), m.at), 'coverageComplete');
+}
+
+console.log('Evidence read convergence: assigned range, opaque duplicates, real coverage, deadline, single final request, recovery and stop, re-delegation and explicit retry passed.');

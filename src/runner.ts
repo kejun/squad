@@ -3,6 +3,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { deliveryObservations, initialModelRequestId, publishObservation, type ExecutionObservation, type MeasurementSink, type ModelObservation } from './measurement.js';
 import { readSavedArtifact, readSavedEvidence } from './evidence-reader.js';
 import { deliveryCheckEvidence, deliveryEvidence, evidenceIndex } from './task/evidence.js';
+import { readFinalizationReason, readStallMs, type ReadFinalization } from './task/read-progress.js';
 import { sharedToolKnowledge } from './task/tool-knowledge.js';
 import { windowExpired } from './task/resilience.js';
 import { resourceInReadingScope } from './task/execution-memory.js';
@@ -65,7 +66,10 @@ export interface WorkScope {
   /** Stable conversation identity for provider routing; defaults to the persisted task ID. */
   readonly sessionId?: string;
   /** Call before additional model/tool requests. The runner authorizes the single check request itself. */
-  authorizeAdditionalRequest(requestId: string): void;
+  authorizeAdditionalRequest(requestId: string, purpose?: 'readFinalization'): void;
+  readFinalization?(): ReadFinalization | undefined;
+  beginReadFinalization?(): ReadFinalization | undefined;
+  readProgressDeadline?(): number | undefined;
   /** Authorize and persist a format repair before another request; absent hosts fail closed. */
   regenerateModelOutput?(issue: ModelOutputIssue): void;
   /** Persist a known settled Web failure before the adapter asks for an alternative decision. */
@@ -84,6 +88,36 @@ export interface WorkScope {
 export class WorkFailure extends Error {
   constructor(message: string, readonly transient = false, readonly resultUncertain = false, readonly checkDiagnostic?: CheckDiagnostic,
     readonly code?: string) { super(message); }
+}
+export function evidenceCloseoutOutput(work: Intent, scope: Pick<WorkScope, 'receiptSources'>): WorkOutput {
+  const sources = scope.receiptSources?.();
+  const receipts = (sources?.operations ?? []).filter(op => op.status === 'succeeded' && op.result?.ok
+    && (op.result.code === 'WORKSPACE_TEXT_END' || typeof op.result.data.stdout === 'string' && !!op.result.data.stdout
+      || typeof op.result.data.text === 'string' && !!op.result.data.text));
+  const measured: string[] = [], opaque: string[] = [];
+  for (const op of receipts) {
+    const data = op.result!.data;
+    const coverage = data.coverage as { start?: number; end?: number; totalCodePoints?: number } | undefined;
+    if (typeof coverage?.start !== 'number' || typeof coverage.end !== 'number') {
+      opaque.push(`${op.id}（已保存输出，原文范围待核验）`);
+      continue;
+    }
+    const boundary = data.atSourceEnd === true ? `，该来源末尾为 ${coverage.totalCodePoints ?? coverage.end} 码点`
+      : data.atSavedBoundary === true ? '，已到保存末尾，原文边界待核验' : '';
+    measured.push(`${op.id}（已核对码点 [${coverage.start}, ${coverage.end})${boundary}）`);
+  }
+  const acquisitions = (sources?.acquisitions ?? []).filter(item => item.status === 'acquired').map(item => item.id);
+  const refs = [...new Set([...measured.reverse(), ...acquisitions.reverse(), ...(work.evidenceRefs ?? []), ...opaque.reverse()])].slice(0, 3);
+  const reason = '证据读取已停止。未覆盖或无法核实的范围仍待核验。'
+    + (refs.length ? `可用回执：${refs.join('、')}。` : '目前没有可用的正文回执。');
+  if (work.kind === 'assistance') return { type: 'answer', text: reason, status: refs.length ? 'partial' : 'failed' };
+  if (work.kind === 'owner') return { type: 'blocked', reason };
+  if (work.kind === 'facilitator') return { type: 'decision', decision: { action: 'continue', reason } };
+  if (work.kind === 'check') {
+    const materials = work.payload.checkMaterials as CheckMaterials | undefined;
+    if (materials) return { type: 'check', criteriaResults: materials.requirements.map(item => ({ criterionId: item.id, status: 'unverified', reason })) };
+  }
+  throw new WorkFailure(reason);
 }
 class ApprovalSuspended extends Error {}
 class ExecutionDetached extends Error {}
@@ -267,6 +301,17 @@ export class WorkRunner {
     };
     const controller = new AbortController();
     this.controllers.set(executionKey, { roomId, taskId, intentId: work.id, controller });
+    const currentWork = (context?: TaskContext) => { this.assertAttached(); return (context ?? this.engine.view(roomId, taskId)!.context).intents.find(i => i.id === work.id)!; };
+    const beginReadCloseout = (protocolFailure?: 'evidenceProtocol'): ReadFinalization | undefined => {
+      controller.signal.throwIfAborted();
+      const context = this.engine.view(roomId, taskId)!.context, member = currentWork(context);
+      if (context.stopped || context.outcome !== null || member.status !== 'inflight' || member.attempt !== work.attempt
+        || member.epoch !== context.epoch || member.goalVersion !== context.goalVersion) return;
+      if (member.readProgress?.finalization) return member.readProgress.finalization;
+      if (!protocolFailure && !readFinalizationReason(member, this.clock())) return;
+      const started = this.engine.beginReadFinalization(roomId, taskId, work, protocolFailure);
+      if (started.ok) return currentWork().readProgress?.finalization;
+    };
     let output: WorkOutput;
     let skillSearchSequence = 0;
     let webSequence = 0;
@@ -288,9 +333,14 @@ export class WorkRunner {
     const scope: WorkScope = { sessionId: taskId, observeModel: observation => {
       if (observation.phase === 'model.protocol' && observation.valid && observation.terminal) modelRequestId = observation.requestId;
       report(observation);
-    }, authorizeAdditionalRequest: requestId => {
-      const response = send({ type: 'CONSUME', intentId: work.id, id: `request:${work.id}:${work.attempt}:${requestId}`, at: this.clock(), fence: { epoch: work.epoch, goalVersion: work.goalVersion } });
-      if (!response.ok) throw new WorkFailure(response.code);
+    }, readFinalization: () => beginReadCloseout(), beginReadFinalization: () => beginReadCloseout('evidenceProtocol'),
+    readProgressDeadline: () => {
+      const progress = currentWork().readProgress;
+      return progress?.lastAdvancedAt === undefined || progress.finalization ? undefined : progress.lastAdvancedAt + readStallMs;
+    }, authorizeAdditionalRequest: (requestId, purpose) => {
+      const response = send({ type: 'CONSUME', intentId: work.id, id: `request:${work.id}:${work.attempt}:${requestId}`, at: this.clock(),
+        ...(purpose === 'readFinalization' ? { readFinalization: true as const } : {}), fence: { epoch: work.epoch, goalVersion: work.goalVersion } });
+      if (!response.ok) throw new WorkFailure(response.code, false, false, undefined, response.code);
       const category = work.kind === 'tool' ? 'externalTool' : requestId.startsWith('findSkills:') ? 'findSkills' : 'model';
       report({ phase: 'budget.authorized', requestId, category });
     }, regenerateModelOutput: issue => {
@@ -368,7 +418,6 @@ export class WorkRunner {
       return result;
     } };
     if (observeCoordination) Object.defineProperty(scope, 'coordinationView', { get: observeCoordination });
-    const currentWork = (context?: TaskContext) => { this.assertAttached(); return (context ?? this.engine.view(roomId, taskId)!.context).intents.find(i => i.id === work.id)!; };
     if (work.kind === 'check') scope.readCheckEvidence = () => {
       this.assertAttached();
       const context = this.engine.view(roomId, taskId)!.context;
@@ -483,6 +532,10 @@ export class WorkRunner {
         const remaining = Math.min(work.deadline ?? Infinity, retryDeadline ?? Infinity) - this.clock();
         const maxWait = Number.isFinite(remaining) ? remaining : this.engine.config.limits.workTimeoutMs;
         const signal = AbortSignal.any([controller.signal, externalSignal, AbortSignal.timeout(Math.max(1, Math.min(maxWait, 2_147_483_647)))]);
+        const withProgressDeadline = () => {
+          const due = scope.readProgressDeadline?.();
+          return due === undefined ? signal : AbortSignal.any([signal, AbortSignal.timeout(Math.max(0, Math.min(due - this.clock(), 2_147_483_647)))]);
+        };
         const expireRetry = () => {
           const response = send({ type: 'LOCAL_RETRY_EXPIRED', id: `host-retry-expiry:${operationId}`, at: this.clock(), intentId: work.id, operationId });
           if (!response.ok) throw new WorkFailure(response.code);
@@ -490,9 +543,18 @@ export class WorkRunner {
         };
         let op: LocalOperation | undefined;
         while (true) {
-          controller.signal.throwIfAborted(); externalSignal.throwIfAborted();
-          op = currentWork().localOperations?.find(o => o.id === operationId);
+          controller.signal.throwIfAborted();
+          const member = currentWork();
+          op = member.localOperations?.find(o => o.id === operationId);
           if (!op) throw new WorkFailure('LOCAL_OPERATION_MISSING');
+          if (op.status === 'queued' && readFinalizationReason(member, this.clock())) {
+            const result = { ok: false, code: 'READ_FINALIZATION_REQUIRED', data: {} };
+            const rejected = send({ type: 'LOCAL_REJECTED', id: `read-cutoff:${op.id}:${work.attempt}`, at: this.clock(), intentId: work.id,
+              operationId: op.id, parentAttempt: op.parentAttempt, result });
+            if (!rejected.ok) throw new WorkFailure(rejected.code);
+            return result;
+          }
+          externalSignal.throwIfAborted();
           if (['succeeded', 'failed', 'cancelled'].includes(op.status) && op.result) {
             if (completeCliReceipt(op)) persistCliAcquisitions(op);
             report({ phase: 'local.receiptRead', ...localCorrelation(op), readKind: 'receiptReplay',
@@ -525,9 +587,10 @@ export class WorkRunner {
             if (rejected.ok && (op.hostRetryRequestId || isSavedRead(op.action) && ['EVIDENCE_UNAVAILABLE', 'ARTIFACT_UNAVAILABLE'].includes(result.code))) return result;
             throw new WorkFailure(claim.response.code);
           }
-          try { await runtime.waitForWorkspace(waitKey!, generation, signal); }
+          try { await runtime.waitForWorkspace(waitKey!, generation, withProgressDeadline()); }
           catch (error) {
             if (retryDeadline !== undefined && this.clock() >= retryDeadline && !controller.signal.aborted && !externalSignal.aborted) continue;
+            if (!controller.signal.aborted && readFinalizationReason(currentWork(), this.clock())) continue;
             throw error;
           }
         }
@@ -549,7 +612,7 @@ export class WorkRunner {
             execution = { result, settled: true, effectsKnown: true };
           } else {
             enteredRuntime = true;
-            execution = await runtime.execute(currentWork(), operation, signal, metadata => {
+            execution = await runtime.execute(currentWork(), operation, withProgressDeadline(), metadata => {
               if (!localEnabled(this.engine.config, work.target) || !hostRetrySourceAllowed(context, operation, this.engine.config))
                 throw new LocalToolError('LOCAL_TOOLS_DISABLED');
               if (metadata.hostRead && (metadata.hostRead.configVersion !== this.engine.config.version
@@ -635,6 +698,7 @@ export class WorkRunner {
           if (!localEnabled(this.engine.config, work.target)) throw new WorkFailure('LOCAL_TOOLS_DISABLED');
           const denied = localParentProblem(current, member, this.clock(), work.attempt);
           if (denied) throw new WorkFailure(denied);
+          if (readFinalizationReason(member, this.clock())) throw new WorkFailure('READ_FINALIZATION_REQUIRED', false, false, undefined, 'READ_FINALIZATION_REQUIRED');
           if (input.type === 'describeCli') {
             if (!canObserveSkillCatalog(current, member, this.clock(), this.engine.config)) throw new WorkFailure('LOCAL_TOOLS_NOT_ALLOWED');
             return runtime.clean(runtime.describeCli(input));
@@ -684,7 +748,7 @@ export class WorkRunner {
             let op: LocalOperation;
             try {
               op = this.engine.requestLocal(roomId, taskId, work.id, work.attempt, action, messages,
-                ['runCli', 'verifyWorkspace'].includes(action.type) ? runtime.workspaceId(work, namespace) : undefined,
+                ['runCli', 'verifyWorkspace', 'readWorkspaceText'].includes(action.type) ? runtime.workspaceId(work, namespace) : undefined,
                 runtime.resourcePolicy(currentWork(), action, namespace), binding);
             } catch (error) {
               // The model may choose a different evidenced action, but cannot execute the rejected one.
@@ -738,7 +802,7 @@ export class WorkRunner {
           throw new WorkFailure('CHECK_EVIDENCE_REVOKED', false, false, undefined, 'CHECK_EVIDENCE_REVOKED');
         const materials = fixedCheckMaterials(current, currentWork());
         work.payload.checkMaterials = materials;
-        scope.authorizeAdditionalRequest(initialModelRequestId);
+        if (!scope.readFinalization?.()) scope.authorizeAdditionalRequest(initialModelRequestId);
         output = await this.adapter.execute(work, controller.signal, scope);
         const sources = checkCitationSources({ ...materials, evidence: scope.readCheckEvidence?.() ?? materials.evidence });
         const diagnostic = validWorkOutput(output) && output.type === 'check'
@@ -747,27 +811,32 @@ export class WorkRunner {
         if (output.type === 'check' && output.criteriaResults.every(item => item.status === 'passed'))
           await finishCheckVerification(currentWork, scope.localTools, controller.signal);
       } else {
-        scope.authorizeAdditionalRequest(initialModelRequestId);
+        if (!scope.readFinalization?.()) scope.authorizeAdditionalRequest(initialModelRequestId);
         output = await this.adapter.execute(work, controller.signal, scope);
       }
     }
     catch (error) {
       if (this.detached || error instanceof ExecutionDetached) { this.controllers.delete(executionKey); return true; }
       if (controller.signal.reason instanceof ApprovalSuspended) { this.controllers.delete(executionKey); return true; }
-      if (controller.signal.aborted && !this.engine.view(roomId, taskId)!.context.intents.some(i => i.id === work.id && localPhysicalPending(i))) {
-        submitResult({ id: `${work.id}:cancelled:${work.attempt}`, at: this.clock(), type: 'SETTLE', intentId: work.id });
+      if (!controller.signal.aborted && !(error instanceof WorkFailure && error.resultUncertain) && !localPhysicalPending(currentWork())
+        && scope.readFinalization?.()) {
+        output = evidenceCloseoutOutput(work, scope);
       } else {
-        const failedAt = this.clock();
-        const current = this.engine.view(roomId, taskId)!.context;
-        const expired = !current.stopped && current.outcome === null && windowExpired(current, failedAt);
-        const code = expired ? 'WINDOW_EXPIRED' : error instanceof WorkFailure ? error.code : undefined;
-        submitResult({ id: `${work.id}:failed:${work.attempt}`, at: failedAt, type: 'WORK_FAILED', intentId: work.id,
-          reason: String(error), ...(code ? { code } : {}), transient: code !== 'WINDOW_EXPIRED' && error instanceof WorkFailure && error.transient,
-          ...(error instanceof WorkFailure && error.checkDiagnostic ? { checkDiagnostic: error.checkDiagnostic } : {}),
-          resultUncertain: work.replay === 'unsafe' || (error instanceof WorkFailure && error.resultUncertain), fence: { epoch: work.epoch, goalVersion: work.goalVersion } });
+        if (controller.signal.aborted && !localPhysicalPending(currentWork())) {
+          submitResult({ id: `${work.id}:cancelled:${work.attempt}`, at: this.clock(), type: 'SETTLE', intentId: work.id });
+        } else {
+          const failedAt = this.clock();
+          const current = this.engine.view(roomId, taskId)!.context;
+          const expired = !current.stopped && current.outcome === null && windowExpired(current, failedAt);
+          const code = expired ? 'WINDOW_EXPIRED' : error instanceof WorkFailure ? error.code : undefined;
+          submitResult({ id: `${work.id}:failed:${work.attempt}`, at: failedAt, type: 'WORK_FAILED', intentId: work.id,
+            reason: String(error), ...(code ? { code } : {}), transient: code !== 'WINDOW_EXPIRED' && error instanceof WorkFailure && error.transient,
+            ...(error instanceof WorkFailure && error.checkDiagnostic ? { checkDiagnostic: error.checkDiagnostic } : {}),
+            resultUncertain: work.replay === 'unsafe' || (error instanceof WorkFailure && error.resultUncertain), fence: { epoch: work.epoch, goalVersion: work.goalVersion } });
+        }
+        this.controllers.delete(executionKey);
+        return true;
       }
-      this.controllers.delete(executionKey);
-      return true;
     }
     if (this.detached) { this.controllers.delete(executionKey); return true; }
     const base = { id: `result:${work.id}:${work.attempt}`, at: this.clock(), workId: work.id, fence: { epoch: work.epoch, goalVersion: work.goalVersion } };

@@ -23,11 +23,12 @@ import { constants, createReadStream } from 'node:fs';
 import { chmod, copyFile, lstat, mkdir, open, readFile, readdir, realpath, rm, symlink, writeFile } from 'node:fs/promises';
 import { dirname, isAbsolute, join, relative, resolve } from 'node:path';
 import type { Intent, TaskContext, TeamConfig } from './types.js';
-import { attachCapturedEvidence } from './evidence-reader.js';
+import { attachCapturedEvidence, workspaceTextReceipt } from './evidence-reader.js';
 import { cliArtifactMaxBytes, hostReadAuthorization, type CapturedCliArtifact, type HostApproval, type HostCommandPlan, type LocalOperation, type LocalStartedMetadata, type LocalToolResult, type SkillBinding } from './local-operation.js';
 import { digest, LocalToolError, within, type RegistryOptions, type SkillPage } from './local-skills.js';
 import type { ResidentCatalog } from './skill-gateway.js';
 import { CliJournal, cliSearchPath, executableObservation, hostCliEnvironment, hostIdentity, identityAlive, minimalCliEnvironment, processIdentity, resolveExecutable, runProcess, SandboxCliBackend, type CliBackend, type CliCompletion } from './local-cli.js';
+import { freezeWorkspaceText } from './workspace-text.js';
 
 export interface LocalRuntimeOptions {
   dataRoot: string; skillRoots?: string[]; workspaceRoot?: string; commandTimeoutMs?: number;
@@ -265,11 +266,11 @@ export class LocalRuntime {
     return this.sourceRoot ? `workspace:${this.sourceRoot}` : `workspace:${join(this.options.dataRoot, 'workspaces', taskNamespace)}`;
   }
   resourcePolicy(work: Intent, action: LocalAction, namespace?: string) {
-    if (action.type !== 'runCli' && action.type !== 'verifyWorkspace') return undefined;
+    if (action.type !== 'runCli' && action.type !== 'verifyWorkspace' && action.type !== 'readWorkspaceText') return undefined;
     const taskNamespace = namespace ?? digest(work.id.slice(0, work.id.lastIndexOf(':E')));
     const isolatedWork = work.kind === 'check' || !!work.discussionId;
-    const copyId = `workspace:${this.copyPath(work, { namespace: taskNamespace })}`;
-    return resolveLocalResourcePolicy({ workspaceId: this.workspaceId(work, taskNamespace), copyId, isolatedWork,
+    const copyId = action.type !== 'readWorkspaceText' || isolatedWork ? `workspace:${this.copyPath(work, { namespace: taskNamespace })}` : undefined;
+    return resolveLocalResourcePolicy({ workspaceId: this.workspaceId(work, taskNamespace), ...(copyId ? { copyId } : {}), isolatedWork,
       execution: action.type === 'runCli' && action.execution === 'host' ? 'host' : 'sandbox', action: action.type,
       sandboxConfinesWorkspace: this.backend.available && this.backend.isolation === 'workspace' });
   }
@@ -400,6 +401,17 @@ export class LocalRuntime {
           },
         }, action.commands ?? [], signal);
         else if (action.type === 'listSkills') data = this.registry.list(action);
+        else if (action.type === 'readWorkspaceText') {
+          if (op.workspaceId !== this.workspaceId(work, op.namespace)) throw new LocalToolError('WORKSPACE_IDENTITY_MISMATCH');
+          const policy = this.resourcePolicy(work, action, op.namespace)!;
+          if (!policy.resourceLeases.every(required => op.resourceLeases?.some(lease =>
+            lease.key === required.key && lease.mode === required.mode && lease.phase === required.phase))) {
+            throw new LocalToolError('WORKSPACE_READ_LEASE_REQUIRED');
+          }
+          const root = work.kind === 'check' || work.discussionId ? this.copyPath(work, op) : op.workspaceId.slice('workspace:'.length);
+          const { stdout, workspaceText } = await freezeWorkspaceText(root, op.namespace, action, this.secrets(), signal);
+          return { result: workspaceTextReceipt(op.id, stdout, workspaceText), settled: true, effectsKnown: true };
+        }
         else if (action.type === 'verifyWorkspace') {
           if (op.workspaceId !== this.workspaceId(work, op.namespace)) throw new LocalToolError('WORKSPACE_IDENTITY_MISMATCH');
           const root = op.workspaceId.slice('workspace:'.length);
@@ -419,7 +431,10 @@ export class LocalRuntime {
         signal.throwIfAborted();
         return { result: this.boundedResult({ ok: true, code: action.type, data: data as Record<string, unknown> }), settled: true, effectsKnown: true };
       } catch (error) {
-        signal.throwIfAborted(); return { result: { ok: false, code: error instanceof LocalToolError || error instanceof CliCatalogError ? error.code : 'LOCAL_READ_FAILED', data: {} }, settled: true, effectsKnown: true };
+        signal.throwIfAborted();
+        const code = error instanceof LocalToolError || error instanceof CliCatalogError ? error.code
+          : action.type === 'readWorkspaceText' ? 'WORKSPACE_TEXT_UNAVAILABLE' : 'LOCAL_READ_FAILED';
+        return { result: { ok: false, code, data: {} }, settled: true, effectsKnown: true };
       }
     }
     const sessionId = op.sessionId!;

@@ -14,7 +14,9 @@ import { checkCitationSources, criterionFieldProblems, judgmentsDiagnostic, type
 import { checkModelInput, checkSourceFields, checkSourceReadProblems, readCheckSource, validCheckSourceRead } from './check-model-input.js';
 import { modelSignature, resolveModel } from './model-config.js';
 import { initialModelRequestId, providerUsage, publishObservation, type ModelObservation } from './measurement.js';
-import { validWorkOutput, WorkFailure, type WorkAdapter, type WorkOutput, type WorkScope } from './runner.js';
+import { evidenceCloseoutOutput, validWorkOutput, WorkFailure, type WorkAdapter, type WorkOutput, type WorkScope } from './runner.js';
+import { readFinalizationMs } from './task/read-progress.js';
+import { savedPageCodePoints } from './saved-page.js';
 import { validateConfig, type ArtifactSource, type DiscussionRound, type InputAnalysis, type InputReference, type Intent, type ModelOutputIssue, type ModelService, type TeamConfig } from './types.js';
 import { inputIntentProblems } from './input-intent.js';
 import { validArtifactDrafts, validSummary } from './presentation.js';
@@ -508,8 +510,8 @@ export class OpenAICompatibleAdapter implements WorkAdapter {
     const remaining = work.deadline === null ? this.config.limits.workTimeoutMs : work.deadline - (this.options.clock ?? Date.now)();
     if (remaining <= 0) throw new WorkFailure('Model work deadline exceeded', false, false, undefined, 'WORK_TIMEOUT');
     const deadline = AbortSignal.timeout(Math.min(remaining, 2_147_483_647));
-    const requestSignal = AbortSignal.any([signal, deadline]);
-    const assertRequestActive = () => {
+    const workSignal = AbortSignal.any([signal, deadline]);
+    const assertWorkActive = () => {
       signal.throwIfAborted();
       if (deadline.aborted) throw new WorkFailure('Model request deadline exceeded', false, false, undefined, 'WORK_TIMEOUT');
     };
@@ -529,8 +531,8 @@ export class OpenAICompatibleAdapter implements WorkAdapter {
       ...(canSearchWeb ? ['web_search'] : []), ...(canFetchWeb ? ['web_fetch'] : []), ...(canFindSkills ? ['findSkills'] : []),
     ];
     const gateway = gatewayInstructions(actionNames, canDescribeSkill);
-    const outputSchema = (allowed: readonly WorkOutput['type'][]) => workOutputSchema(allowed,
-      { manualCheck: work.payload.manualCheck === true, aggregationGroup });
+    const outputSchema = (allowed: readonly WorkOutput['type'][], evidenceCloseout = false) => workOutputSchema(allowed,
+      { manualCheck: work.payload.manualCheck === true, aggregationGroup, evidenceCloseout });
     const finalOutput = finalOutputInstruction(outputSchema(outputs[work.kind]));
     const bot = this.config.bots.find(b => b.id === work.target);
     const providerHeaders: Record<string, string> = {};
@@ -625,7 +627,7 @@ export class OpenAICompatibleAdapter implements WorkAdapter {
         work.kind === 'owner' && (work.payload.review as { status?: string } | undefined)?.status === 'summarizing'
           ? 'All available group-review results are in context.review.results. Deliver one synthesis covering each requested reviewer, agreements, disagreements, actionable changes and any failed or skipped reviews. Preserve the original proposal context. Do not claim missing reviews succeeded or ask the user to resend the already supplied proposal.' : '',
         work.kind === 'owner' && work.payload.priorFindings ? 'Address context.priorFindings while preserving all other requirements. Explain your changes or a sourced rebuttal in the summary, using the exact source ID and short quote. Reuse existing artifact IDs for unchanged artifacts.' : '',
-        canUseLocal ? `Saved evidence references are listed in ${aggregationOwner ? 'context.partitions' : 'context.evidenceIndex'}. Read a listed or newly acquired receipt with readEvidence using its source ID and stream. Omit cursor for the first page. Use the saved evidence for corrections, provenance and independent checks; a saved page is not a new acquisition. Cite original capture time, source ID and completeness. A failed, missing or truncated receipt cannot establish a complete source. Copy a non-null nextCursor verbatim. A null nextCursor is the saved boundary: stop reading that stream. Use null only to query saved progress without reading a page. Never send a numeric offset or an invented cursor. On a progress receipt, use nextUnreadCursor, stop if it is null, or omit cursor when startWithoutCursor is true. Only execute again if the user requests a refresh, the task requires fresh verification, or the necessary material was never acquired. A historical observation cannot confirm a current workspace revision or remote freshness. Reads consume one ordinary unit per new page and never start a process or ask for host approval.` : '',
+        canUseLocal ? `Saved evidence references are listed in ${aggregationOwner ? 'context.partitions' : 'context.evidenceIndex'}. Read a listed or newly acquired receipt with readEvidence using its source ID and stream. Omit cursor for the first page. Use system.readWorkspaceText for a bounded snapshot and the observed Unicode code-point range of a workspace file. Continue the saved snapshot through readEvidence. Treat estimated offsets in the assignment as requested limits. Use the host’s observed range, source version and original completeness when reporting coverage. Cite original capture time and source ID. Copy a non-null nextCursor verbatim. A null nextCursor ends the saved stream. The original source may extend past a truncated capture. Use null only to query saved progress without reading a page. On a progress receipt, use nextUnreadCursor, stop if it is null, or omit cursor when startWithoutCursor is true. Only execute again if the user requests a refresh, the task requires fresh verification, or the necessary material was never acquired. A historical observation cannot confirm a current workspace revision or remote freshness. Reads consume one ordinary unit per new page and never start a process or ask for host approval.` : '',
         hasCurrentOkr && work.kind !== 'interpretation' ? `Use the latest okr in context.inputIntents for the supplied goalVersion as optional planning guidance for your scope. Leave key result statuses as provided. The original user requirements govern delivery.` : '',
         work.kind === 'interpretation' && hasCurrentOkr ? `For a follow-up, use the latest OKR in context.inputIntents for the supplied goalVersion. Omit okr when the user leaves it unchanged. When the user edits a key result or marks its status (KR1 refers to the first key result), return the full revised list, preserving untouched entries. Only mark results inProgress or achieved when the user says so. For an OKR-only edit, copy the existing objective verbatim, leave constraints, expectedOutputs and acceptanceCriteria empty, and omit decomposition. Do not drop any explicit change to deliverables or constraints.` : '',
         work.kind === 'interpretation' && work.payload.sources ? 'When context.sources lists the sources for a decomposition, use sourceIndices on each partition to select their existing one-based indices, preserving coverage. Never invent indices.' : '',
@@ -637,8 +639,8 @@ export class OpenAICompatibleAdapter implements WorkAdapter {
     if (canUseLocal && scope.localTools?.checkpoint) {
       const checkpoint = scope.localTools.checkpoint;
       messages.push(...checkpoint.messages);
-      if (checkpoint.pendingOperationId) {
-        const result = await scope.localTools.resume(checkpoint.pendingOperationId, requestSignal);
+      if (checkpoint.pendingOperationId && !scope.readFinalization?.()) {
+        const result = await scope.localTools.resume(checkpoint.pendingOperationId, workSignal);
         messages.push({ role: 'user', content: JSON.stringify({ type: 'local_tool_result', operationId: checkpoint.pendingOperationId, untrusted: true, ...result }) });
       }
     }
@@ -652,6 +654,8 @@ export class OpenAICompatibleAdapter implements WorkAdapter {
     // The JSON gateway owns dispatch; provider-native definitions would add a second, unhandled tool protocol.
     const { tools: _tools, tool_choice: _toolChoice, functions: _functions, function_call: _functionCall, ...providerBody } = extraBody ?? {};
     const dispatcher = this.options.transport ? undefined : openModelTransport(modelTransportTimeouts(env));
+    let closingEvidence = false;
+    const evidenceLimitResult = () => evidenceCloseoutOutput(work, scope);
     try {
     let turn = 0;
     let repair: ToolActionValidationError | undefined;
@@ -663,26 +667,25 @@ export class OpenAICompatibleAdapter implements WorkAdapter {
     for (const op of savedOperations) {
       if (op.result) stalledReads = evidenceStallsAfter(stalledReads, op.result);
     }
-    const evidenceLimitResult = (): WorkOutput => {
-      const receipts = scope.receiptSources?.();
-      const pages = receipts?.operations.filter(op => op.status === 'succeeded' && (op.action.type === 'readEvidence' && op.result?.code === 'EVIDENCE_PAGE' && !!op.result.data.text
-        || op.action.type === 'runCli' && typeof op.result?.data.stdout === 'string' && op.result.data.stdout.length > 0)) ?? [];
-      const acquired = receipts?.acquisitions.filter(receipt => receipt.source === 'webFetch' && receipt.status === 'acquired') ?? [];
-      const refs = [...pages.map(op => op.id), ...acquired.map(receipt => receipt.id)].slice(-3);
-      const reason = '查读证据未能继续，模型在收尾时仍未提交有效结果。' + (refs.length ? `已保存的回执包括 ${refs.join('、')}。` : '');
-      if (work.kind === 'owner') return { type: 'blocked', reason };
-      if (work.kind === 'assistance') return { type: 'answer', text: reason, status: refs.length ? 'partial' : 'failed' };
-      if (work.kind === 'facilitator') return { type: 'decision', decision: { action: 'continue', reason } };
-      if (work.kind === 'check' && materials) return { type: 'check',
-        criteriaResults: materials.requirements.map(item => ({ criterionId: item.id, status: 'unverified', reason })) };
-      throw new WorkFailure(reason);
-    };
     let reusableObservations: Set<string> | undefined;
     let repairInventory: NonNullable<WorkScope['localTools']>['catalogInventory'];
     const selectedSkillInputs = new Map<string, JsonSchemaObject>();
     while (true) {
-      assertRequestActive();
-      const finishEvidence = evidenceRepairFailed || stalledReads >= 2;
+      assertWorkActive();
+      const stalledEvidence = evidenceRepairFailed || stalledReads >= 2;
+      const finalization = scope.readFinalization?.() ?? (stalledEvidence ? scope.beginReadFinalization?.() : undefined);
+      const finishEvidence = !!finalization || stalledEvidence || closingEvidence;
+      const now = (this.options.clock ?? Date.now)();
+      if (finishEvidence && (closingEvidence || finalization?.requestUsed || finalization && finalization.deadline <= now)) return evidenceLimitResult();
+      if (finishEvidence) {
+        closingEvidence = true;
+        repair = undefined;
+        latestRewrite = undefined;
+      }
+      const attemptDeadline = finishEvidence ? finalization?.deadline ?? now + readFinalizationMs : scope.readProgressDeadline?.();
+      const requestSignal = attemptDeadline === undefined ? workSignal
+        : AbortSignal.any([workSignal, AbortSignal.timeout(Math.max(0, Math.min(attemptDeadline - now, maximumTimeoutMs)))]);
+      const assertRequestActive = () => { assertWorkActive(); requestSignal.throwIfAborted(); };
       const allowed: readonly WorkOutput['type'][] = finalizingPartition ? ['answer']
         : finishEvidence ? outputs[work.kind].filter(type => type !== 'help') : outputs[work.kind];
       const includeInventoryDetails = canUseLocal && !repair && !finalizingPartition && !aggregationGroup && (!aggregationOwner || turn > 0);
@@ -719,17 +722,21 @@ export class OpenAICompatibleAdapter implements WorkAdapter {
         requestMessages = [...projected.slice(0, 2), ...stable, ...projected.slice(2, latestExchange), ...fresh, ...projected.slice(latestExchange)];
       }
       if (finishEvidence) requestMessages.push({ role: 'user', content: JSON.stringify({ type: 'evidence_read_limit',
-        schema: outputSchema(allowed),
+        schema: outputSchema(allowed, true),
         instruction: 'Evidence paging cannot advance with that request. Finish this work now using this schema and the saved pages and sources. Report any remaining gap. Do not request another tool or delegate.' }) });
       const lastProgress = receipts?.operations.at(-1)?.result;
       if (receipts && (finishEvidence || stalledReads > 0 && lastProgress?.data.nextUnreadCursor === null)) {
         // Prior tool bodies were compacted. Restore up to three distinct saved pages for synthesis, nearest first.
-        const pages = receipts.operations.filter(op => op.action.type === 'readEvidence' && op.result?.code === 'EVIDENCE_PAGE').slice(-3);
+        const pages = receipts.operations.filter(op => op.action.type === 'readEvidence' && op.result?.code === 'EVIDENCE_PAGE'
+          || finishEvidence && op.action.type === 'readWorkspaceText' && op.result?.code === 'WORKSPACE_TEXT_PAGE').slice(-3);
         const insertion = requestMessages.length - 1;
         for (const page of pages.reverse()) {
-          if (page.action.type !== 'readEvidence' || typeof page.result?.data.text !== 'string') continue;
+          const data = page.result!.data;
+          const saved = page.action.type === 'readEvidence' ? { sourceOperationId: page.action.sourceOperationId, stream: page.action.stream, text: data.text }
+            : { sourceOperationId: page.id, stream: 'stdout', text: typeof data.stdout === 'string' ? Array.from(data.stdout).slice(0, savedPageCodePoints).join('') : undefined };
+          if (typeof saved.text !== 'string') continue;
           const material: ModelMessage = { role: 'user', content: JSON.stringify({ type: 'saved_evidence_page', untrusted: true,
-            sourceOperationId: page.action.sourceOperationId, stream: page.action.stream, offset: page.result.data.offset, text: page.result.data.text }) };
+            ...saved, offset: data.offset, ...(data.coverage ? { coverage: data.coverage } : {}) }) };
           if (!exceedsFixedContext(service, [...requestMessages, material])) requestMessages.splice(insertion, 0, material);
         }
       }
@@ -753,7 +760,8 @@ export class OpenAICompatibleAdapter implements WorkAdapter {
       if ((fixedInput || aggregationGroup || aggregationOwner) && exceedsFixedContext(service, requestMessages)) throw contextFailure();
       // First request was already reserved by WorkRunner. Every follow-up needs another reservation.
       const requestId = turn === 0 ? initialModelRequestId : `model:${turn}`;
-      if (turn > 0) scope.authorizeAdditionalRequest(requestId);
+      if (finalization) scope.authorizeAdditionalRequest(requestId, 'readFinalization');
+      else if (turn > 0) scope.authorizeAdditionalRequest(requestId);
       assertRequestActive();
       turn++;
       const report = (observation: ModelObservation) => publishObservation(scope.observeModel, observation);
@@ -824,6 +832,7 @@ export class OpenAICompatibleAdapter implements WorkAdapter {
       } finally { responseBody(); }
       report({ phase: 'model.usage', requestId, usage: providerUsage(data) });
       assertRequestActive();
+      if (!finishEvidence && scope.readFinalization?.()) continue;
       if (!data || typeof data !== 'object') {
         protocol(false, 'invalid_response_body');
         throw new WorkFailure('Invalid model response', !!materials && retryTransport, false, materials ? { code: 'CHECK_INVALID_RESULT' } : undefined);
@@ -851,6 +860,14 @@ export class OpenAICompatibleAdapter implements WorkAdapter {
         const content = choice?.message?.content;
         if (nativeCall || !nonemptyString(content)) throw new OutputValidationError('invalid_object', responseRequirements);
         let output = normalizeUnusedSkillId(parseOutput(content));
+        if (finishEvidence && !allowed.includes(output.type as WorkOutput['type'])) {
+          throw new OutputValidationError('invalid_type', allowedTypeRequirements(allowed));
+        }
+        if (finishEvidence && output.type === 'decision') {
+          const decision = output.decision as { action?: string } | undefined;
+          if (decision?.action !== 'continue' || Object.keys(decision).some(key => key !== 'action' && key !== 'reason'))
+            throw new OutputValidationError('invalid_decision', { decision: 'Provide only action continue and a nonempty reason.' });
+        }
         if (repairing) {
           unrepairable = output.type === 'unrepairable' && Object.keys(output).length === 1;
           const field = repairing.scopeProblem(output);
@@ -878,7 +895,7 @@ export class OpenAICompatibleAdapter implements WorkAdapter {
               schema: toolInvocationSchema(describeToolName, inputsSchema!),
               requirements: { 'invokeSkill.inputs.name': `Provide only the exact selected skill name or selector as a nonempty string of at most ${toolNameMaxLength} characters.` },
             });
-            const result = await scope.localTools.invoke({ type: 'describeTool', name: output.inputs.name }, [], requestSignal);
+            const result = await scope.localTools.invoke({ type: 'describeTool', name: output.inputs.name }, [], workSignal);
             assertRequestActive();
             const inputs = result.code === 'SKILL_INPUT_SCHEMA' ? skillInputJsonSchema(result.data.inputs) : undefined;
             const selected = result.data.name;
@@ -900,7 +917,7 @@ export class OpenAICompatibleAdapter implements WorkAdapter {
                 requirements: Object.fromEntries(Object.entries(problems).map(([field, reason]) => [`invokeSkill.inputs.${field}`, reason])),
               });
             }
-            const result = await scope.localTools.invoke({ type: 'describeCli', ...(inputs as unknown as CliDescriptionInput) }, [], requestSignal);
+            const result = await scope.localTools.invoke({ type: 'describeCli', ...(inputs as unknown as CliDescriptionInput) }, [], workSignal);
             assertRequestActive();
             protocol(true);
             messages.push({ role: 'assistant', content }, { role: 'user', content: JSON.stringify({ type: 'local_tool_result', untrusted: true, ...result }) });
@@ -966,14 +983,14 @@ export class OpenAICompatibleAdapter implements WorkAdapter {
           const actionMessage = { role: 'assistant' as const, content };
           let operationId: string | undefined;
           const result = await scope.localTools.invoke({ type: 'invokeSkill', name, inputs },
-            [...messages.slice(2) as LocalMessage[], actionMessage], requestSignal, id => { operationId = id; });
+            [...messages.slice(2) as LocalMessage[], actionMessage], workSignal, id => { operationId = id; });
           assertRequestActive();
           if (result.code === 'SKILL_INPUT_INVALID') throw skillInputError(output, name, inputs, result.data);
           protocol(true);
           messages.push(actionMessage, { role: 'user', content: JSON.stringify({ type: 'local_tool_result', untrusted: true, ...result, operationId }) });
           continue;
         }
-        if (typeof output.type === 'string' && ['discoverHost', 'listSkills', 'loadSkill', 'readSkillResource', 'readEvidence', 'readArtifact', 'runCli'].includes(output.type)) {
+        if (typeof output.type === 'string' && ['discoverHost', 'listSkills', 'loadSkill', 'readSkillResource', 'readEvidence', 'readWorkspaceText', 'readArtifact', 'runCli'].includes(output.type)) {
           if (aggregationGroup && output.type !== 'readArtifact') throw new WorkFailure('AGGREGATION_READ_ONLY');
           if (!canUseLocal) throw new WorkFailure('LOCAL_TOOLS_NOT_ALLOWED');
           if (!scope.localTools) throw new WorkFailure('LOCAL_RUNTIME_NOT_CONFIGURED');
@@ -987,7 +1004,7 @@ export class OpenAICompatibleAdapter implements WorkAdapter {
             continue;
           }
           let operationId: string | undefined;
-          const result = await scope.localTools.invoke(output, messages.slice(2) as LocalMessage[], requestSignal, id => { operationId = id; });
+          const result = await scope.localTools.invoke(output, messages.slice(2) as LocalMessage[], workSignal, id => { operationId = id; });
           assertRequestActive();
           stalledReads = evidenceStallsAfter(stalledReads, result);
           messages.push({ role: 'user', content: JSON.stringify({ type: 'local_tool_result', untrusted: true, ...result, operationId }) });
@@ -1057,6 +1074,7 @@ export class OpenAICompatibleAdapter implements WorkAdapter {
         if (!(error instanceof OutputValidationError)) throw error;
         protocol(false, error.issue, undefined, error.invalidFields);
         assertRequestActive();
+        if (finishEvidence) return evidenceLimitResult();
         const detail = error.invalidFields.join(', ') || error.issue;
         const tool = error instanceof ToolActionValidationError ? error : repairing;
         if (tool && !finishEvidence && !finalizingPartition) {
@@ -1095,7 +1113,6 @@ export class OpenAICompatibleAdapter implements WorkAdapter {
         if (!scope.regenerateModelOutput) throw new WorkFailure('Invalid model work output; format repair authorization is unavailable');
         try { scope.regenerateModelOutput(error.issue); }
         catch (denied) {
-          if (finishEvidence && denied instanceof WorkFailure && denied.code === 'OUTPUT_REPAIR_EXHAUSTED') return evidenceLimitResult();
           if (finalizingPartition && denied instanceof WorkFailure && denied.code === 'OUTPUT_REPAIR_EXHAUSTED')
             throw new WorkFailure(`INVALID_TOOL_REQUEST: 分片未能提交有效答复 (${detail})`, false, false, undefined, 'INVALID_TOOL_REQUEST');
           throw denied;
@@ -1103,6 +1120,10 @@ export class OpenAICompatibleAdapter implements WorkAdapter {
         latestRewrite = repairFeedback(work.kind, allowed, error.issue, error.fieldRequirements, error.invalidFields);
       }
     }
+    } catch (error) {
+      if (!signal.aborted && !(error instanceof WorkFailure && error.resultUncertain)
+        && (closingEvidence || scope.readFinalization?.())) return evidenceLimitResult();
+      throw error;
     } finally { if (dispatcher) await Promise.resolve(dispatcher.destroy()).catch(() => undefined); }
   }
 }

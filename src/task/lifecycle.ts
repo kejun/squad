@@ -42,6 +42,7 @@ export const taskLifecycle = {
   ],
   on: {
     RECORD_ACQUISITION: [{ guard: 'valid', actions: 'apply' }, { actions: 'reject' }],
+    BEGIN_READ_FINALIZATION: [{ guard: 'valid', actions: 'apply' }, { actions: 'reject' }],
     EXECUTION_NOT_STARTED: [{ guard: 'activeWindowExpired', target: '.waitingHuman', actions: 'apply' }, { guard: 'notStartedEnds', target: '.ended', actions: 'apply' }, { guard: 'valid', actions: 'apply' }, { actions: 'reject' }],
     HUMAN_GATE_DECISION: [{ guard: 'gateReplyExpired', target: '.waitingHuman', actions: 'apply' }, { guard: 'gateDecisionEnds', target: '.ended', actions: 'apply' }, { guard: 'gateDecisionHelp', target: '.waitingAssistance', actions: 'apply' }, { guard: 'gateDecisionTask', target: '.running', actions: 'apply' }, { guard: 'valid', actions: 'apply' }, { actions: 'reject' }],
     REVOKE_HOST_SESSION: [{ guard: 'valid', actions: 'apply' }, { actions: 'reject' }],

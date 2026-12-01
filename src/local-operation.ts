@@ -3,8 +3,9 @@ import { artifactForWork } from './task/delivery.js';
 import { hostSessionMatches } from './host-session.js';
 import { evidencePageFeedback, evidenceSource, type EvidenceStream } from './task/evidence.js';
 import { verificationActionProblem } from './task/verification.js';
+import { readFinalizationReason } from './task/read-progress.js';
 import { repeatedCliFailures } from './cli-failure.js';
-import type { ResourceLease } from './local-resource-policy.js';
+import { unconfinedEffectsKey, type ResourceLease } from './local-resource-policy.js';
 /** Persisted child-operation contract. This module has no filesystem, process or network I/O. */
 import { localEnabled, type Intent, type TaskContext, type TaskEvent, type TeamConfig } from './types.js';
 export { localEnabled } from './types.js';
@@ -13,6 +14,7 @@ export type LocalAction =
   | { type: 'verifyWorkspace'; expectedRevision: string }
   | { type: 'readArtifact'; artifactId: string; cursor?: string }
   | { type: 'readEvidence'; sourceOperationId: string; stream: EvidenceStream; cursor?: string | null }
+  | { type: 'readWorkspaceText'; path: string; start?: number; end?: number }
   | { type: 'discoverHost'; commands?: string[]; query?: string; terms?: string[]; cursor?: string }
   | { type: 'listSkills'; query?: string; cursor?: string }
   | { type: 'loadSkill'; skillId: string }
@@ -80,6 +82,7 @@ export type LocalEvent =
 export const localActionFields = {
   discoverHost: ['commands', 'query', 'terms', 'cursor'], verifyWorkspace: ['expectedRevision'], listSkills: ['query', 'cursor'],
   loadSkill: ['skillId'], readSkillResource: ['skillId', 'path', 'offset'], readEvidence: ['sourceOperationId', 'stream', 'cursor'],
+  readWorkspaceText: ['path', 'start', 'end'],
   readArtifact: ['artifactId', 'cursor'], runCli: ['executable', 'args', 'cwd', 'timeoutMs', 'skillId', 'execution', 'reason', 'stdin', 'artifactPath'],
 } as const satisfies Record<LocalAction['type'], readonly string[]>;
 
@@ -129,6 +132,9 @@ export function localActionProblems(value: unknown): string[] {
       cursor: a.cursor === undefined || typeof a.cursor === 'string' && limits.artifactCursor.test(a.cursor) }); break;
     case 'readEvidence': invalid = invalidFields({ sourceOperationId: text(a.sourceOperationId, limits.receiptIdMaxLength), stream: a.stream === 'stdout' || a.stream === 'stderr',
       cursor: a.cursor === undefined || a.cursor === null || typeof a.cursor === 'string' && limits.evidenceCursor.test(a.cursor) }); break;
+    case 'readWorkspaceText': invalid = invalidFields({ path: validCliArtifactPath(a.path),
+      start: a.start === undefined || Number.isSafeInteger(a.start) && Number(a.start) >= 0,
+      end: a.end === undefined || Number.isSafeInteger(a.end) && Number(a.end) >= Number(a.start ?? 0) }); break;
     case 'readSkillResource': invalid = invalidFields({ skillId: text(a.skillId), path: text(a.path),
       offset: a.offset === undefined || Number.isSafeInteger(a.offset) && Number(a.offset) >= 0 }); break;
     case 'runCli': invalid = invalidFields({ executable: text(a.executable),
@@ -173,28 +179,29 @@ export function validCliStdin(value: unknown): value is { path: string } {
   return typeof path === 'string' && !!path.trim() && path.length <= localActionConstraints.pathMaxLength && !path.includes('\0')
     && !path.startsWith('/') && !path.includes('\\') && !path.split('/').includes('..');
 }
-function directoryReceipt(operation: LocalOperation | undefined): boolean {
-  return !!operation && ['discoverHost', 'listSkills'].includes(operation.action.type)
-    && operation.status === 'succeeded' && operation.result?.ok === true && operation.result.code === operation.action.type;
+function checkpointReceipt(operation: LocalOperation | undefined): boolean {
+  return !!operation && operation.status === 'succeeded' && operation.result?.ok === true && (
+    ['discoverHost', 'listSkills'].includes(operation.action.type) && operation.result.code === operation.action.type
+    || operation.action.type === 'readWorkspaceText' && ['WORKSPACE_TEXT_PAGE', 'WORKSPACE_TEXT_END'].includes(operation.result.code));
 }
 
-/** Successful catalog receipts are stored as an operation id. The full receipt stays on the operation. */
-function projectDirectoryCheckpointMessage(work: Intent, message: LocalMessage): LocalMessage {
+/** The full frozen capture or catalog stays on the operation. */
+function projectCheckpointMessage(work: Intent, message: LocalMessage): LocalMessage {
   if (message.role !== 'user') return message;
   try {
     const receipt = JSON.parse(message.content) as Record<string, unknown>;
     if (receipt.type !== 'local_tool_result' || receipt.untrusted !== true
       || Object.keys(receipt).some(key => !['type', 'operationId', 'untrusted', 'ok', 'code', 'data'].includes(key))) return message;
-    const source = work.localOperations?.find(operation => operation.id === receipt.operationId && directoryReceipt(operation));
+    const source = work.localOperations?.find(operation => operation.id === receipt.operationId && checkpointReceipt(operation));
     if (!source?.result || receipt.ok !== source.result.ok || receipt.code !== source.result.code
       || JSON.stringify(receipt.data) !== JSON.stringify(source.result.data)) return message;
     return { ...message, content: JSON.stringify({ ...receipt, data: { persistedMetadataOperationId: source.id } }) };
   } catch { return message; }
 }
 
-/** Full host-generated catalog receipts do not consume the conversational payload limit. */
+/** Full host-generated metadata receipts do not consume the conversational payload limit. */
 function checkpointWithinLimit(work: Intent, messages: LocalMessage[]): boolean {
-  return JSON.stringify(messages.map(message => projectDirectoryCheckpointMessage(work, message))).length <= 1_900_000;
+  return JSON.stringify(messages.map(message => projectCheckpointMessage(work, message))).length <= 1_900_000;
 }
 export const localAwaitingApproval = (work: Intent) => work.localOperations?.some(op => op.status === 'awaitingApproval') ?? false;
 export const localUnsettled = (work: Intent) => localAwaitingApproval(work) || (work.localOperations?.some(op => ['queued', 'claimed', 'running', 'cancelling', 'uncertain'].includes(op.status)) ?? false);
@@ -207,8 +214,9 @@ export function heldLocalResourceLeases(op: LocalOperation): ResourceLease[] {
     ?? (op.workspaceId ? [{ key: op.workspaceId, mode: 'write', phase: 'execute' }] : []);
 }
 function resourcePlanProblem(event: Extract<LocalEvent, { type: 'LOCAL_REQUEST' }>): string | null {
-  if (event.resourceLeases === undefined && event.conflictKey === undefined) return null;
-  if (!['runCli', 'verifyWorkspace'].includes(event.action.type) || !event.workspaceId || !event.conflictKey?.trim()
+  const workspaceRead = event.action.type === 'readWorkspaceText';
+  if (!workspaceRead && event.resourceLeases === undefined && event.conflictKey === undefined) return null;
+  if (!['runCli', 'verifyWorkspace', 'readWorkspaceText'].includes(event.action.type) || !event.workspaceId || !event.conflictKey?.trim()
     || !Array.isArray(event.resourceLeases) || !event.resourceLeases.length) return 'INVALID_LOCAL_RESOURCES';
   if (!event.resourceLeases.every(lease => lease && typeof lease.key === 'string' && !!lease.key.trim() && lease.key.length <= 4096
     && !lease.key.includes('\0') && ['read', 'write'].includes(lease.mode) && ['prepare', 'execute'].includes(lease.phase))
@@ -216,6 +224,9 @@ function resourcePlanProblem(event: Extract<LocalEvent, { type: 'LOCAL_REQUEST' 
     || !event.resourceLeases.some(lease => lease.key === event.conflictKey && lease.phase === 'execute')) return 'INVALID_LOCAL_RESOURCES';
   if (event.resourceLeases.some(lease => lease.phase === 'prepare')
     && (event.action.type !== 'runCli' || event.action.execution === 'host')) return 'INVALID_LOCAL_RESOURCES';
+  if (workspaceRead && (event.conflictKey !== event.workspaceId || event.resourceLeases.some(lease => lease.mode !== 'read')
+    || !event.resourceLeases.some(lease => lease.key === unconfinedEffectsKey)))
+    return 'INVALID_LOCAL_RESOURCES';
   return null;
 }
 export function hostRetryMemberAllowed(config: TeamConfig, source: Intent): boolean {
@@ -287,6 +298,7 @@ export function localEventProblem(c: TaskContext, e: TaskEvent, budget: (work: I
     const problem = localParentProblem(c, work, e.at, event.parentAttempt);
     if (problem) return problem;
     if (!e.fence || e.fence.epoch !== work.epoch || e.fence.goalVersion !== work.goalVersion) return 'STALE_FENCE';
+    if (readFinalizationReason(work, e.at)) return 'READ_FINALIZATION_REQUIRED';
   }
   switch (event.type) {
     case 'LOCAL_REQUEST':
@@ -305,7 +317,7 @@ export function localEventProblem(c: TaskContext, e: TaskEvent, budget: (work: I
       if (event.action.type === 'runCli' && repeatedCliFailures(work, event.action) >= 2) return 'CLI_REPEAT_FAILURE_LIMIT';
       if (isSavedRead(event.action) && event.workspaceId !== undefined) return 'INVALID_LOCAL_REQUEST';
       if (event.action.type === 'verifyWorkspace' && work.kind !== 'check') return 'WORKSPACE_VALIDATION_NOT_ALLOWED';
-      if (['runCli', 'verifyWorkspace'].includes(event.action.type) && !event.workspaceId) return 'WORKSPACE_REQUIRED';
+      if (['runCli', 'verifyWorkspace', 'readWorkspaceText'].includes(event.action.type) && !event.workspaceId) return 'WORKSPACE_REQUIRED';
       if (resourcePlanProblem(event)) return resourcePlanProblem(event);
       return verificationActionProblem(work, event.action, event.workspaceId);
     case 'LOCAL_REJECTED':
@@ -316,7 +328,7 @@ export function localEventProblem(c: TaskContext, e: TaskEvent, budget: (work: I
       if (problem) return problem;
       if (op.deadline !== undefined && e.at >= op.deadline) return 'WORK_EXPIRED';
       if (!event.sessionId) return 'LOCAL_SESSION_REQUIRED';
-      if (['runCli', 'verifyWorkspace'].includes(op.action.type) && !event.leaseAvailable) return 'WORKSPACE_BUSY';
+      if (['runCli', 'verifyWorkspace', 'readWorkspaceText'].includes(op.action.type) && !event.leaseAvailable) return 'WORKSPACE_BUSY';
       if (op.action.type === 'runCli' && op.action.execution === 'host' && op.approval) {
         if (op.approval.status !== 'approved') return 'HOST_APPROVAL_REQUIRED';
         if (event.at >= op.approval.expiresAt) return 'HOST_APPROVAL_EXPIRED';
@@ -418,7 +430,7 @@ function finishOperation(work: Intent, op: LocalOperation, result: LocalToolResu
       execution: 'host', ...(typeof result.data.exitCode === 'number' ? { exitCode: result.data.exitCode } : {}),
       ...(typeof result.data.truncated === 'boolean' ? { truncated: result.data.truncated } : {}),
       ...(result.data.artifact ? { artifact: result.data.artifact } : {}),
-    } } : directoryReceipt(op) ? { ok: result.ok, code: result.code, data: { persistedMetadataOperationId: op.id } } : result;
+    } } : checkpointReceipt(op) ? { ok: result.ok, code: result.code, data: { persistedMetadataOperationId: op.id } } : result;
     work.localCheckpoint.messages.push({ role: 'user', content: JSON.stringify({ type: 'local_tool_result', operationId: op.id, untrusted: true, ...checkpointResult }) });
     delete work.localCheckpoint.pendingOperationId;
   }
@@ -434,7 +446,7 @@ export function applyLocalEvent(c: TaskContext, e: TaskEvent & LocalEvent): void
         ...(e.workspaceId ? { workspaceId: e.workspaceId } : {}), ...(e.conflictKey ? { conflictKey: e.conflictKey } : {}),
         ...(e.resourceLeases ? { resourceLeases: structuredClone(e.resourceLeases) } : {}) };
       (work.localOperations ??= []).push(op);
-      work.localCheckpoint = { messages: e.messages.map(message => projectDirectoryCheckpointMessage(work, message)), nextOperation: (work.localCheckpoint?.nextOperation ?? 0) + 1, pendingOperationId: op.id };
+      work.localCheckpoint = { messages: e.messages.map(message => projectCheckpointMessage(work, message)), nextOperation: (work.localCheckpoint?.nextOperation ?? 0) + 1, pendingOperationId: op.id };
       break;
     case 'LOCAL_REJECTED':
       finishOperation(work, op!, e.result, e.at);

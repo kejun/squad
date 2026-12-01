@@ -391,7 +391,7 @@ export function safeFailureRetry(c: TaskContext, e: TaskEvent): boolean {
   if (e.type === 'WORK_FAILED' && (e.code === 'WINDOW_EXPIRED' || authorizationFailure(e.reason))) return false;
   if (e.type !== 'WORK_FAILED' || !/SKILL_SEARCH_HTTP_5|HTTP[_ ]50[234]|ECONNRESET|ETIMEDOUT|temporary|暂时|网络/.test(e.reason) || e.resultUncertain || c.stopped || c.outcome !== null) return false;
   const work = c.intents.find(w => w.id === e.intentId), window = processingWindow(c);
-  return !!work && !work.discussionId && !['cancel', 'check'].includes(work.kind) && work.replay !== 'unsafe'
+  return !!work && !work.readProgress?.finalization && !work.discussionId && !['cancel', 'check'].includes(work.kind) && work.replay !== 'unsafe'
     && !localPhysicalPending(work) && e.at < window.hardDeadline && (window.repairDeadline === undefined || e.at < window.repairDeadline)
     && window.repairUsed < window.repairLimit && c.usage.ordinary < c.config.limits.ordinary && c.usage.retries < c.config.limits.retries
     && !requestBudgetProblem(c, work);

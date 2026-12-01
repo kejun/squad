@@ -86,6 +86,7 @@ const supervisionActions: Record<string, string> = { interpreting: 'superviseInt
 function resilienceTransitions(base: MachineTransition[]): MachineTransition[] {
   const added = [
     ...rules('*', 'RECORD_ACQUISITION', [['valid', null], [null, null, 'reject']]),
+    ...rules('*', 'BEGIN_READ_FINALIZATION', [['valid', null], [null, null, 'reject']]),
     ...rules('*', 'HUMAN_GATE_DECISION', [['gateReplyExpired', 'waitingHuman'], ['gateDecisionEnds', 'ended'], ['gateDecisionHelp', 'waitingAssistance'], ['gateDecisionTask', 'running'], ['valid', null], [null, null, 'reject']]),
   ];
   const seen = new Set<string>();

@@ -1,6 +1,6 @@
 import type { LocalAction, LocalOperation, LocalToolResult } from '../local-operation.js';
 import { localEnabled, type Intent, type TaskContext } from '../types.js';
-import { acquisitionsForOperation, savedAcquisitions, type HostAcquisition } from '../resource-acquisition.js';
+import { acquisitionsForOperation, savedAcquisitions, verifiedResourceAcquisition, type HostAcquisition } from '../resource-acquisition.js';
 
 export type EvidenceStream = 'stdout' | 'stderr';
 
@@ -17,10 +17,22 @@ export interface CapturedEvidenceStream {
   chars: number;
 }
 
+export interface WorkspaceTextSnapshot {
+  sourceId: string; sourceVersion: string; path: string;
+  start: number; end: number; totalCodePoints: number;
+  sourceComplete: boolean; atSourceEnd: boolean; nextStart: number | null;
+}
+
+export function workspaceTextSnapshot(operation: EvidenceOperation): WorkspaceTextSnapshot | undefined {
+  const result = operation.result;
+  if (operation.action.type === 'readWorkspaceText' && result?.ok
+    && ['WORKSPACE_TEXT_PAGE', 'WORKSPACE_TEXT_END'].includes(result.code)) return result.data.workspaceText as WorkspaceTextSnapshot | undefined;
+}
+
 function settledSources(c: TaskContext, includeResources = false): EvidenceSource[] {
   const local: EvidenceSource[] = c.intents.flatMap(work => work.goalVersion === c.goalVersion
     ? (work.localOperations ?? []).flatMap(operation =>
-      (operation.action.type === 'runCli' || includeResources && operation.action.type === 'readSkillResource')
+      (operation.action.type === 'runCli' || operation.action.type === 'readWorkspaceText' || includeResources && operation.action.type === 'readSkillResource')
         && (operation.status === 'succeeded' || operation.status === 'failed') && operation.result
         ? [{ work, operation }] : [])
     : []);
@@ -52,6 +64,7 @@ function capturedData(operation: EvidenceOperation): Record<string, unknown> {
 }
 
 function resourceSnapshot(operation: EvidenceOperation): string | undefined {
+  if (operation.action.type === 'readWorkspaceText') return JSON.stringify(workspaceTextSnapshot(operation) ?? null);
   if (operation.action.type !== 'readSkillResource') return undefined;
   const { content, hash, skillVersion, nextOffset } = operation.result!.data;
   return JSON.stringify({ content, hash, skillVersion, skillId: operation.action.skillId, path: operation.action.path,
@@ -88,35 +101,48 @@ function sameEvidencePage(op: LocalOperation, read: EvidenceRead) {
     && op.action.stream === read.stream && op.status === 'succeeded' && op.result?.ok && op.result.code === 'EVIDENCE_PAGE';
 }
 
+function workspaceFirstPage(op: LocalOperation, read: EvidenceRead): boolean {
+  return read.stream === 'stdout' && op.id === read.sourceOperationId && op.status === 'succeeded' && !!workspaceTextSnapshot(op);
+}
+
 /** Called after source authorization. Only successful, host-saved pages establish progress. */
 export function evidencePageFeedback(c: TaskContext, work: Intent, read: EvidenceRead): LocalToolResult | undefined {
   const pages = new Map<string | undefined, LocalOperation>();
+  let initial: LocalOperation | undefined;
   for (const op of work.localOperations ?? []) {
     if (op.action.type === 'readEvidence' && op.action.cursor !== null && sameEvidencePage(op, read)) {
       pages.set(op.action.cursor, op);
     }
+    if (workspaceFirstPage(op, read)) initial = op;
   }
-  const previous = read.cursor === null ? undefined : pages.get(read.cursor);
+  const previous = read.cursor === null ? undefined : pages.get(read.cursor) ?? (read.cursor === undefined ? initial : undefined);
   if (!previous && read.cursor === undefined) return undefined;
   if (!previous && typeof read.cursor === 'string') {
     // An assigned source may carry a cursor already issued to a different work in this goal.
     const issued = c.intents.some(other => other.goalVersion === c.goalVersion && other.localOperations?.some(op =>
-      sameEvidencePage(op, read) && op.result!.data.nextCursor === read.cursor));
+      (sameEvidencePage(op, read) || workspaceFirstPage(op, read)) && op.result!.data.nextCursor === read.cursor));
     if (issued) return undefined;
   }
   let next: string | null | undefined;
+  let last: LocalOperation | undefined;
+  if (initial) pages.set(undefined, initial);
   while (next !== null && pages.has(next)) {
-    const cursor: unknown = pages.get(next)!.result!.data.nextCursor;
+    last = pages.get(next);
+    const cursor: unknown = last!.result!.data.nextCursor;
     pages.delete(next);
     if (cursor !== null && typeof cursor !== 'string') break;
     next = cursor;
   }
   const progress = { sourceOperationId: read.sourceOperationId, stream: read.stream,
     ...(next === undefined ? { startWithoutCursor: true } : { nextUnreadCursor: next }) };
-  if (previous) return { ok: true, code: 'EVIDENCE_PAGE_ALREADY_READ',
-    data: { ...previous.result!.data, ...progress, pageOperationId: previous.id } };
+  if (previous) {
+    const { capturedContentHash, offset, end, nextCursor, atSavedBoundary, atSourceEnd, sourceComplete } = previous.result!.data;
+    return { ok: true, code: 'EVIDENCE_PAGE_ALREADY_READ',
+      data: { ...progress, pageOperationId: previous.id, capturedContentHash, offset, end, nextCursor, atSavedBoundary, atSourceEnd, sourceComplete } };
+  }
   return { ok: false, code: next === null ? 'EVIDENCE_READ_COMPLETE' : 'EVIDENCE_CURSOR_INVALID',
-    data: { ...progress, atSavedBoundary: next === null } };
+    data: { ...progress, atSavedBoundary: next === null, atSourceEnd: next === null && last?.result?.data.atSourceEnd === true,
+      sourceComplete: last?.result?.data.sourceComplete === true } };
 }
 
 export function isEvidenceReadStalled(code: string | undefined) {
@@ -165,10 +191,16 @@ export function evidenceMetadata(c: TaskContext, source: EvidenceSource) {
     : data.truncated === true ? 'truncated' : data.truncated === false ? 'complete' : 'unknown';
   const acquisitions = source.acquisition ? [source.acquisition]
     : operation.action.type === 'runCli' ? acquisitionsForOperation(c, work, operation as LocalOperation) : [];
+  const workspaceText = workspaceTextSnapshot(operation);
+  const verifiedWebSource = !!source.acquisition && verifiedResourceAcquisition(source.acquisition);
+  const skillSourceEnd = sourceStatus === 'succeeded' && !!resource && data.nextOffset === null;
+  const sourceComplete = workspaceText?.sourceComplete ?? (verifiedWebSource || skillSourceEnd && (resource.offset ?? 0) === 0);
+  const atSourceEnd = workspaceText?.atSourceEnd ?? (verifiedWebSource || skillSourceEnd);
   return {
     evidenceId: operation.id, taskId: c.taskId, goalVersion: work.goalVersion, sourceWorkId: work.id,
     sourceOperationId: source.acquisition?.operationId ?? operation.id, epoch: work.epoch, sourceRole: work.kind, sourceMember: work.target,
-    historicalObservation: work.epoch !== c.epoch, status: sourceStatus, completeness,
+    historicalObservation: work.epoch !== c.epoch, status: sourceStatus, completeness, sourceComplete, atSourceEnd,
+    ...(workspaceText ? { workspaceText } : {}),
     command: { type: operation.action.type, requestHash: operation.requestHash,
       ...(operation.action.type === 'runCli' ? { invocation: capturedInvocation(data) } : {}) },
     validationInputsChanged: operation.action.type === 'runCli' && work.kind === 'check' && typeof data.validationInputsChanged === 'boolean'
