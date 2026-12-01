@@ -1151,8 +1151,9 @@ export class OpenAICompatibleAdapter implements WorkAdapter {
           try {
             result = { results: await scope.findSkills(output.query as string, requestSignal) };
           } catch (error) {
-            if (!(error instanceof WorkFailure) || error.resultUncertain
-              || !/^SKILL_SEARCH_(?:UNAVAILABLE|INVALID_RESPONSE|HTTP_[1-5][0-9]{2})$/.test(error.code ?? '')) throw error;
+            if (!(error instanceof WorkFailure) || error.resultUncertain || error.transient
+              || error.code === 'SKILL_SEARCH_HTTP_401' || error.code === 'SKILL_SEARCH_HTTP_403'
+              || !/^SKILL_SEARCH_(?:INVALID_RESPONSE|HTTP_[1-5][0-9]{2})$/.test(error.code ?? '')) throw error;
             result = { ok: false, code: error.code };
           }
           assertRequestActive();
