@@ -367,7 +367,9 @@ export class WorkRunner {
         throw new WorkFailure('TOOL_CALL_FINGERPRINT_UNAVAILABLE', false, false, undefined, 'TOOL_CALL_FINGERPRINT_UNAVAILABLE');
       }
       const callId = nextToolCallId(before);
-      const admitted = this.engine.admitToolCall(roomId, taskId, work, callId, { fingerprint, readOnly });
+      const exploratory = tool === 'web_search' || tool === 'findSkills';
+      const admitted = this.engine.admitToolCall(roomId, taskId, work, callId,
+        { fingerprint, readOnly, ...(exploratory ? { exploratory: true } : {}) });
       if (!admitted.ok || admitted.duplicate) {
         const code = admitted.duplicate ? 'TOOL_CALL_ALREADY_ADMITTED' : admitted.code;
         throw new WorkFailure(code, false, false, undefined, code);
@@ -461,7 +463,7 @@ export class WorkRunner {
         scope.authorizeAdditionalRequest(`findSkills:${++skillSearchSequence}`);
         try { return await findSkills(query, combined, this.skillSearchTransport); }
         catch (error) {
-          if (error instanceof SkillSearchFailure) throw new WorkFailure(error.code, error.transient);
+          if (error instanceof SkillSearchFailure) throw new WorkFailure(error.code, error.transient, false, undefined, error.code);
           throw error;
         }
       }, combined, result => ({ value: result, options: { kind: 'skillSearch' } }));
@@ -1040,7 +1042,9 @@ export class WorkRunner {
       case 'answer':
         event = work.kind === 'assistance'
           ? { ...base, ...presentation, type: 'RECORD_RESULT', requestId: String(work.payload.requestId), resultId: base.id, status: output.status ?? 'success', answer: output.text }
-          : { ...base, ...presentation, ...advisory, type: 'DELIVER', text: output.text, artifactIds: [] };
+          : { ...base, ...presentation, ...advisory, type: 'DELIVER', artifactIds: [],
+            text: output.status === 'failed' ? output.text.trim() || '未取得可用结果。' : output.text,
+            ...(output.status === 'partial' || output.status === 'failed' ? { incomplete: output.status } : {}) };
         break;
       case 'deliver': event = { ...base, ...presentation, ...advisory, type: 'DELIVER', text: output.text, artifactIds: output.artifactIds,
         ...(output.backgroundArtifactIds?.length ? { backgroundArtifactIds: output.backgroundArtifactIds } : {}) }; break;
@@ -1052,7 +1056,11 @@ export class WorkRunner {
           ...(candidateRevision ? { candidateRevision } : {}) };
         break;
       }
-      case 'blocked': event = { ...base, type: 'BLOCKED', reason: output.reason }; break;
+      case 'blocked':
+        event = currentWork().toolLoop?.stopReason
+          ? { ...base, type: 'DELIVER', incomplete: 'failed', text: output.reason.trim() || '工具调用已结束，未取得可用结果。', artifactIds: [] }
+          : { ...base, type: 'BLOCKED', reason: output.reason };
+        break;
       case 'askUser': event = { ...base, type: 'WAIT_USER', question: output.question }; break;
       case 'settled': event = { ...base, type: 'SETTLE', intentId: work.id }; break;
     }

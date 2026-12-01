@@ -136,14 +136,18 @@ export async function failureGuidanceAcceptance(label: string) {
   } finally { await f.close(); }
 }
 
-export async function correctedCliAcceptance() {
+export async function correctedCliAcceptance(missingArgument = false) {
   const f = await LocalFixture.create('方案师', true);
   try {
     await configureRuntime(f, [nodeEntry]); useGoal(f, 'read documents');
     const usage = f.h.context().usage.ordinary;
-    f.replies.push(failureActions.未知参数,
-      { type: 'runCli', executable: 'node', args: ['--help'] },
-      { type: 'runCli', executable: 'node', args: ['--version'] },
+    const document = `const [id] = process.argv.slice(1);
+      if (id === '--help') console.log('Usage: reader document_id');
+      else if (!id) { console.error('missing required argument: document_id'); process.exitCode = 2; }
+      else console.log('Source ' + id);`;
+    const commands = missingArgument ? [['-e', document], ['-e', document, '--', '--help'], ['-e', document, '--', 'doc-1']]
+      : [['--squad-invalid'], ['--help'], ['--version']];
+    f.replies.push(...commands.map(args => ({ type: 'runCli', executable: 'node', args })),
       { type: 'answer', text: '依据真实帮助修正后，已取得运行时版本。' });
     await f.runner().runOne(f.h.room, f.h.task);
     const work = f.h.context().intents[0]!, operations = work.localOperations!;
@@ -152,9 +156,9 @@ export async function correctedCliAcceptance() {
     assert.equal(guidance(f.requests[1]!).failures[0]!.operationId, operations[0]!.id);
     assert.equal(inventoryObservation(f.requests[0]!).cli.entries[0]!.helpArgs, undefined);
     assert.deepEqual(f.runtime.toolInventory().cli.entries[0]!.helpArgs, ['--help']);
-    assert.deepEqual(f.backend.calls.map(call => call.args), [['--squad-invalid'], ['--help'], ['--version']]);
+    assert.deepEqual(f.backend.calls.map(call => call.args), commands);
     assert(String(operations[1]!.result!.data.stdout).includes('Usage:'));
-    assert.equal(operations[2]!.result!.data.stdout, `${process.version}\n`);
+    assert.equal(operations[2]!.result!.data.stdout, missingArgument ? 'Source doc-1\n' : `${process.version}\n`);
     assert.equal(f.h.context().usage.ordinary - usage, 7, 'Four model calls and three CLI calls use the original budget');
     assert.equal(work.toolRecovery, undefined, 'CLI guidance must not consume Web recovery opportunities');
     return { operations, executions: f.backend.calls.length, ordinaryUsed: f.h.context().usage.ordinary - usage };

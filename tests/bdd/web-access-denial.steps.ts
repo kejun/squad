@@ -7,7 +7,7 @@ import { documentUrl } from '../execution-receipts-model-fixture.js';
 import { LocalFixture } from '../local-tools-fixture.js';
 import { modelResponse, type CapturedModelRequest } from '../model-regeneration-fixture.js';
 import { userMessages } from '../model-request-schema-fixture.js';
-import { assertDenialCloseout, assertRestoredDenial, oldDenialSnapshot, restoreDenialSnapshot, webDenialPages } from '../web-access-denial-model-fixture.js';
+import { assertDenialCloseout, assertRestoredDenial, legacyRejectedPages, oldDenialSnapshot, restoreDenialSnapshot, webDenialPages } from '../web-access-denial-model-fixture.js';
 import type { SpecWorld } from './steps.js';
 
 const runs = new WeakMap<SpecWorld, { f: LocalFixture; content: string; complete: boolean; requests: CapturedModelRequest[]; taskId: string }>();
@@ -84,7 +84,12 @@ Then('模型应收到「{word}」', function (this: SpecWorld, expected: string)
   }
 });
 
-Given('已保存的旧任务把拒绝访问页记录为可用正文', function (this: SpecWorld) { old.set(this, oldDenialSnapshot()); });
+Given('已保存的旧任务把「{word}」记录为可用正文', function (this: SpecWorld, label: keyof typeof legacyRejectedPages) {
+  assert(Object.hasOwn(legacyRejectedPages, label));
+  old.set(this, oldDenialSnapshot(legacyRejectedPages[label]));
+});
 When('宿主恢复旧任务并核对该网页回执', function (this: SpecWorld) { restoreDenialSnapshot(old.get(this)!); });
-Then('应从已验证来源和可读证据中排除旧拒绝页并保留原始回执', function (this: SpecWorld) { assertRestoredDenial(old.get(this)!); });
-Then('收尾综合不应重新提供另一工作已保存的拒绝页', function (this: SpecWorld) { return assertDenialCloseout(old.get(this)!); });
+Then('应识别为「{word}」，并从已验证来源和可读证据中排除旧网页', function (this: SpecWorld, status: string) {
+  assertRestoredDenial(old.get(this)!, status);
+});
+Then('收尾综合不应重新提供另一工作已保存的受阻网页', function (this: SpecWorld) { return assertDenialCloseout(old.get(this)!); });

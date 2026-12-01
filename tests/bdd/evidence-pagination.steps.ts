@@ -56,8 +56,12 @@ Then('工作应有界地报告阻塞，保留已读证据且不再执行命令',
   const f = runs.get(this)!; assertPages(f);
   assert.equal(f.requests.length, 9);
   assert.equal(JSON.parse(f.requests.at(-1)!.messages.at(-1)!.content).type, 'evidence_read_limit');
-  assert(f.h.context().trace.some(event => event.event === 'BLOCKED'));
-  assert.equal(f.h.context().candidate, null);
+  const context = f.h.context();
+  assert.match(context.reason, /仍待核验/);
+  assert.equal(context.candidate, null);
+  assert.equal(context.outcome, null);
+  assert.equal(f.h.view().phase, 'coordinating');
+  assert.equal(context.intents.filter(work => work.kind === 'facilitator' && work.status === 'pending').length, 1);
 });
 
 Given('目录已确认某个命令属于宿主环境', function(this: SpecWorld) { hostEntries.set(this, { ...hostInventoryEntry }); });

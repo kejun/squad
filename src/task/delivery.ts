@@ -4,12 +4,17 @@ import { pendingHostRetry } from '../host-retry.js';
 import { cliArtifactIds, localPhysicalPending } from '../local-operation.js';
 import { canRetryDeliveryCheck } from './budget.js';
 import { deliveryCheckEvidence } from './evidence.js';
-import { completeProblem, deliveryHandoffPending } from './facts.js';
+import { completeProblem, deliveryHandoffPending, hasOrdinary } from './facts.js';
 import { deliveryVerificationEvidence, deliveryVerificationPlan, deliveryVerificationProblem } from './verification.js';
 import { resourceAcquisitionProblem } from '../resource-acquisition.js';
 
 type Delivery = Extract<TaskEvent, { type: 'DELIVER' }>;
 type CheckResult = Extract<TaskEvent, { type: 'CHECK_RESULT' }>;
+
+export function canCoordinateIncompleteDelivery(c: TaskContext, e: Delivery): boolean {
+  return !!e.incomplete && !!e.workId && hasOrdinary(c)
+    && !c.intents.some(work => work.incompleteDeliveryRecovery && work.epoch === c.epoch && work.goalVersion === c.goalVersion);
+}
 
 export { newDeliveryCycle } from './delivery-cycle.js';
 

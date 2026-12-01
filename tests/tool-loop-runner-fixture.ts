@@ -151,7 +151,7 @@ export class ToolLoopRunnerFixture {
   }
 
   repeatDiscovery() {
-    return this.stage((_request, index) => discovery(index % 2 === 1), discovery(true), 1);
+    return this.stage((_request, index) => ({ ...discovery(index % 2 === 1), purpose: `核对候选工具，理由 ${index + 1}` }), discovery(true), 1);
   }
 
   repeatCli(kind: EffectKind) {
@@ -209,16 +209,20 @@ export class ToolLoopRunnerFixture {
     const context = h.context();
     assert.equal(work.status, 'done');
     assert.equal(work.outputRepair, undefined, 'Closeout cannot start protocol repair');
-    assert.equal(context.artifacts.length, 0, 'Invalid closeout cannot introduce artifacts');
+    assert(context.artifacts.every(artifact => artifact.id === context.resilience?.frozen?.reportArtifactId),
+      'Invalid closeout can leave a host failure report, never a model artifact');
     assert.equal(context.candidate, null, 'Invalid closeout cannot create a delivery candidate');
     assert.match(context.reason, /待核验/);
   }
 
-  assertRepeatedDiscovery(budgetAvailable = true) {
+  assertRepeatedDiscovery(budgetAvailable = true, purposes?: string[]) {
     this.assertCloseout('toolCallRepeated', budgetAvailable ? 3 : 2, budgetAvailable ? 1 : 0);
     const operations = this.operations();
     assert.equal(operations.length, 2);
     assert(operations.every(operation => operation.action.type === 'discoverHost' && operation.result?.ok));
+    const visible = userMessages(this.requests.at(-1)!).filter(item => item.type === 'local_tool_result' && item.code === 'discoverHost');
+    assert.deepEqual(visible.map(item => item.purpose), purposes
+      ?? Array<string>(budgetAvailable ? 2 : 1).fill('Use system.discoverHost for the assigned work.'));
     assert.equal(this.local.backend.calls.length, 0);
     assert.equal(this.local.h.context().usage.ordinary - this.startingOrdinary, budgetAvailable ? 3 : 2);
   }
@@ -241,8 +245,8 @@ export class ToolLoopRunnerFixture {
   }
 
   assertStalled(shape: OutputShape) {
-    // The first useful result establishes an observation before eight unchanged results.
-    const tools = shape === '空结果' ? 8 : 9;
+    // Search output is exploratory until it leads to independently verified progress.
+    const tools = 8;
     this.assertCloseout('toolCallStalled', tools + 1);
     assert.equal(this.searches.length, tools);
     assert.equal(new Set(this.searches.map(receipt => receipt.query)).size, tools);

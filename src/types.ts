@@ -104,6 +104,7 @@ export interface Intent extends Fence {
   requestCount: number;
   readProgress?: ReadProgress;
   toolLoop?: ToolLoopState;
+  incompleteDeliveryRecovery?: true;
   model?: ModelBinding;
   /** Independent, read-only discussion lane; never a primary assistance dependency. */
   discussionId?: string;
@@ -268,7 +269,7 @@ export type TaskEvent = Envelope & (
   | { type: 'BOUNDARY' }
   | { type: 'HANDOFF'; owner: string }
   | { type: 'WAIT_USER'; question: string }
-  | { type: 'DELIVER'; text: string; artifactIds: string[]; backgroundArtifactIds?: string[]; summary?: string; artifacts?: ArtifactDraft[]; deliveryFindings?: DeliveryFinding[] }
+  | { type: 'DELIVER'; text: string; artifactIds: string[]; backgroundArtifactIds?: string[]; summary?: string; artifacts?: ArtifactDraft[]; deliveryFindings?: DeliveryFinding[]; incomplete?: 'partial' | 'failed' }
   | { type: 'CHECK_RESULT'; resultId: string; candidateRevision?: string; criteriaResults?: CriterionJudgment[]; repair?: { text: string; artifacts: ArtifactDraft[] }; passed?: boolean; gaps?: string[] }
   | { type: 'STOP'; text?: string }
   | { type: 'SETTLE'; intentId: string }

@@ -111,6 +111,8 @@ npm start
 
 独立分片的工具参数修正失败后，可用已取得的材料完成一次有界续办。见[模型请求的上下文与工具修正](docs/state-diagrams.md#模型请求的上下文与工具修正)（BT_M70–M72）。
 
+模型根据调用目的和回执决定修参、换工具或收尾。负责人明确报告未完成时，任务保留已取得的材料，并按现有额度安排有限协调。见[工具调用后的决策](docs/state-diagrams.md#工具调用后的决策)（BT_L168–BT_L173）。
+
 输入理解、子 Agent 分工、归并和下游检查共享当前交付目标。角色使用已保存的范围和材料，在现有协议中约定可合并的产物。验收见 [目标与分工](docs/requirements/goal-aligned-handoffs.md)及[模型交接](docs/state-diagrams.md#围绕最终交付的模型交接)。
 
 分层摘要在宿主结算后继续推进，网页重选耗尽时带着已有成果衔接，检查员可在原检查补齐真实凭证，定时进展检查保留可领取的有效工作。验收条目见[正向推进](docs/requirements/forward-workflow.md)及[状态细图](docs/state-diagrams.md)。

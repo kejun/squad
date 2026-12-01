@@ -29,12 +29,14 @@ export async function findSkills(query: string, signal: AbortSignal, transport: 
   try { data = await response.json(); }
   catch { signal.throwIfAborted(); throw new SkillSearchFailure('SKILL_SEARCH_INVALID_RESPONSE', false); }
   signal.throwIfAborted();
-  if (!data || typeof data !== 'object' || !('skills' in data) || !Array.isArray(data.skills)) throw new Error('Invalid skill search response');
+  if (!data || typeof data !== 'object' || !('skills' in data) || !Array.isArray(data.skills))
+    throw new SkillSearchFailure('SKILL_SEARCH_INVALID_RESPONSE', false, 'Invalid skill search response');
   return data.skills.slice(0, 20).map((value: unknown) => {
-    if (!value || typeof value !== 'object') throw new Error('Invalid skill search result');
+    if (!value || typeof value !== 'object') throw new SkillSearchFailure('SKILL_SEARCH_INVALID_RESPONSE', false, 'Invalid skill search result');
     const item = value as Record<string, unknown>;
     if (typeof item.id !== 'string' || !item.id.trim() || typeof item.name !== 'string' || !item.name.trim() || typeof item.source !== 'string' || !(repositorySource.test(item.source) || domainSource.test(item.source))
-      || typeof item.installs !== 'number' || !Number.isSafeInteger(item.installs) || item.installs < 0) throw new Error('Invalid skill search result');
+      || typeof item.installs !== 'number' || !Number.isSafeInteger(item.installs) || item.installs < 0)
+      throw new SkillSearchFailure('SKILL_SEARCH_INVALID_RESPONSE', false, 'Invalid skill search result');
     return { id: item.id, name: item.name, source: item.source, installs: item.installs,
       url: `https://skills.sh/${item.source}/${encodeURIComponent(item.id.split('/').at(-1)!)}` };
   }).sort((a, b) => b.installs - a.installs);

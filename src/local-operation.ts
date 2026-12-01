@@ -6,6 +6,7 @@ import { verificationActionProblem } from './task/verification.js';
 import { readFinalizationReason } from './task/read-progress.js';
 import { repeatedCliFailures } from './cli-failure.js';
 import { unconfinedEffectsKey, type ResourceLease } from './local-resource-policy.js';
+import { savedToolCallPurpose } from './tool-call-purpose.js';
 /** Persisted child-operation contract. This module has no filesystem, process or network I/O. */
 import { localEnabled, type Intent, type TaskContext, type TaskEvent, type TeamConfig } from './types.js';
 export { localEnabled } from './types.js';
@@ -200,7 +201,7 @@ function projectCheckpointMessage(work: Intent, message: LocalMessage): LocalMes
   try {
     const receipt = JSON.parse(message.content) as Record<string, unknown>;
     if (receipt.type !== 'local_tool_result' || receipt.untrusted !== true
-      || Object.keys(receipt).some(key => !['type', 'operationId', 'untrusted', 'ok', 'code', 'data'].includes(key))) return message;
+      || Object.keys(receipt).some(key => !['type', 'operationId', 'untrusted', 'ok', 'code', 'data', 'purpose'].includes(key))) return message;
     const source = work.localOperations?.find(operation => operation.id === receipt.operationId && checkpointReceipt(operation));
     if (!source?.result || receipt.ok !== source.result.ok || receipt.code !== source.result.code
       || JSON.stringify(receipt.data) !== JSON.stringify(source.result.data)) return message;
@@ -446,7 +447,9 @@ function finishOperation(work: Intent, op: LocalOperation, result: LocalToolResu
       ...(typeof result.data.truncated === 'boolean' ? { truncated: result.data.truncated } : {}),
       ...(result.data.artifact ? { artifact: result.data.artifact } : {}),
     } } : checkpointReceipt(op) ? { ok: result.ok, code: result.code, data: { persistedMetadataOperationId: op.id } } : result;
-    work.localCheckpoint.messages.push({ role: 'user', content: JSON.stringify({ type: 'local_tool_result', operationId: op.id, untrusted: true, ...checkpointResult }) });
+    const request = work.localCheckpoint.messages.at(-1);
+    const purpose = savedToolCallPurpose(request?.role === 'assistant' ? request.content : undefined, op.action);
+    work.localCheckpoint.messages.push({ role: 'user', content: JSON.stringify({ type: 'local_tool_result', operationId: op.id, untrusted: true, ...checkpointResult, purpose }) });
     delete work.localCheckpoint.pendingOperationId;
   }
 }

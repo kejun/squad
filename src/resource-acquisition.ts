@@ -37,9 +37,10 @@ export function hostEvidenceReference(receipt: HostAcquisition): HostEvidenceRef
 type WebAcquisitionStatusInput = Pick<HostAcquisition, 'status'> & Partial<Pick<HostAcquisition, 'content' | 'complete'>>;
 
 function effectiveWebAcquisitionStatus(receipt: WebAcquisitionStatusInput): AcquisitionStatus {
-  // Older snapshots committed the received page without recognizing a denial.
-  return receipt.status === 'acquired' && receipt.complete !== false && receipt.content !== undefined && webAccessDeniedPage(receipt.content)
-    ? 'access_denied' : receipt.status;
+  // Older snapshots may have committed a denial or login page as acquired.
+  if (receipt.status !== 'acquired' || receipt.complete === false || receipt.content === undefined) return receipt.status;
+  if (authenticationPage(receipt.content)) return 'authentication_required';
+  return webAccessDeniedPage(receipt.content) ? 'access_denied' : receipt.status;
 }
 
 export function webAcquisitionError(receipt?: WebAcquisitionStatusInput) {
@@ -98,9 +99,13 @@ function receiptSnapshot(receipt: Omit<HostAcquisition, 'snapshot'>): string {
 
 /** Conservative content classification. A host verifier still owns resource matching. */
 export function authenticationPage(content: string): boolean {
-  return /<(?:title|h1)[^>]*>\s*(?:log\s*in|sign\s*in|登录|登入)(?:\s|<|[-|])/i.test(content)
+  if (/<(?:title|h1)[^>]*>\s*(?:log\s*in|sign\s*in|登录|登入)(?:\s|<|[-|])/i.test(content)
     || /<input[^>]+type\s*=\s*["']?password/i.test(content)
-    || /^\s*(?:#\s*)?(?:authentication required|login required|please (?:log|sign) in|请先登录|需要登录)(?:\b|[，。！!\s])/i.test(content);
+    || /^\s*(?:#\s*)?(?:authentication required|login required|please (?:log|sign) in|请先登录|需要登录)(?:\b|[，。！!\s])/i.test(content)) return true;
+  if (content.length > 4_096) return false;
+  const body = content.replace(/<!--[^]*?-->|<(script|style)\b[^>]*>[^]*?<\/\1\s*>/gi, '')
+    .replace(/<[^>]*>/g, ' ').replace(/&nbsp;|&#160;/gi, ' ').replace(/\s+/g, ' ').trim();
+  return /^(?:please )?(?:(?:log\s*in|sign\s*in) to (?:view|read|access) this (?:document|page|resource)|(?:登录|登入)后(?:查看|阅读|访问)(?:此|该|这篇|本)?(?:文档|页面|资源))[.!。！]?$/i.test(body);
 }
 
 /** Recognize standalone access-denial pages without classifying documentation about the error. */

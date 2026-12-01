@@ -66,8 +66,10 @@ Then('续办请求应保留稳定指令和任务前缀并记录真实缓存读�
 Given('模型先完成一个工具动作再返回一个畸形工具动作', async function (this: SpecWorld) {
   const local = await LocalFixture.create();
   locals.set(this, local);
-  local.replies.push({ type: 'discoverHost' }, { type: 'runCli', executable: 'node', args: '--version' },
-    { type: 'runCli', executable: 'node', args: ['--version'] }, { type: 'answer', text: '已验证' });
+  local.replies.push({ type: 'discoverHost' },
+    { type: 'runCli', executable: 'node', args: '--version', purpose: '核实运行时版本' },
+    { type: 'runCli', executable: 'node', args: ['--version'], purpose: '悄悄改变用途' },
+    { type: 'answer', text: '已验证' });
 });
 When('系统处理畸形动作并收到模型修正版', async function (this: SpecWorld) {
   const local = locals.get(this)!;
@@ -84,6 +86,18 @@ Then('系统只请求一次局部修正并且每个合法动作只执行一次',
   assert.deepEqual(owner.localOperations?.map(item => [item.action.type, item.status]), [['discoverHost', 'succeeded'], ['runCli', 'succeeded']]);
   assert.equal(local.backend.calls.length, 1);
   assert.equal(local.h.context().usage.retries, 1);
+});
+Then('修正只能改变无效参数，回执保留原来的调用目的', function (this: SpecWorld) {
+  const local = locals.get(this)!;
+  const repair = JSON.parse(local.requests[2]!.messages[1]!.content);
+  assert.deepEqual(repair.editableFields, ['args']);
+  assert.equal(repair.purpose, '核实运行时版本');
+  const owner = local.h.context().intents.find(work => work.kind === 'owner')!;
+  const command = owner.localOperations!.find(item => item.action.type === 'runCli')!;
+  assert.deepEqual(command.action, { type: 'runCli', executable: 'node', args: ['--version'] });
+  const receipt = userMessages(local.requests[3]!).find(item => item.operationId === command.id);
+  assert.equal(receipt?.purpose, repair.purpose);
+  assert(!JSON.stringify(local.requests[3]).includes('悄悄改变用途'));
 });
 
 Given('负责人只剩一次重试且两次返回参数列表无效的命令请求', async function (this: SpecWorld) {

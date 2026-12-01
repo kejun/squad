@@ -129,6 +129,7 @@ export const taskLifecycle = {
         DELIVER: [
           { guard: 'businessBlockedByHuman', target: 'waitingHuman', actions: 'apply' },
           { guard: 'holdingDelivery', actions: 'apply' },
+          { guard: 'deliveryNeedsCoordination', actions: 'apply' },
           { guard: 'deliveryReady', target: 'checking', actions: 'apply' },
           { guard: 'valid', target: 'ended', actions: 'apply' },
         ],

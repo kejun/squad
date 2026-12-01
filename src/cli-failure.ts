@@ -13,6 +13,7 @@ export function classifyCliFailure(operation: LocalOperation): CliFailureCategor
   if (result.code !== 'failed' || typeof result.data.exitCode !== 'number' || result.data.exitCode === 0 || result.data.signal) return undefined;
   const stderr = typeof result.data.stderr === 'string' ? result.data.stderr : '';
   if (/\b(?:unknown (?:option|flag)|unrecognized (?:option|arguments?)|unrecognised (?:option|arguments?)|bad option|invalid option)\b/i.test(stderr)) return 'arguments';
+  if (/\b(?:missing (?:a )?(?:required )?(?:argument|parameter|option)s?|the following arguments are required)\b/i.test(stderr)) return 'arguments';
   if (/\b(?:authentication required|not logged in|login required|please (?:log|sign) in|requires authentication)\b/i.test(stderr)) return 'authentication';
   if (operation.action.execution !== 'host' && /\b(?:PERM_DENIED|EPERM|EACCES|operation not permitted|permission denied|sandbox network (?:denied|denial)|ENOTFOUND localhost)\b/i.test(stderr)) return 'execution_boundary';
   return 'unknown';

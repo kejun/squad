@@ -239,6 +239,9 @@ export function permissionProblem(c: TaskContext, e: TaskEvent): string | null {
       : c.artifacts.some(a => a.id === e.artifact.id) ? 'ARTIFACT_ID_CONFLICT' : null;
     case 'DELIVER':
       if (c.trace.some(entry => entry.event === 'DELIVER' && entry.detail === e.id)) return 'DUPLICATE_RESULT';
+      if (e.incomplete !== undefined && (!['partial', 'failed'].includes(e.incomplete)
+        || !c.intents.some(work => work.id === e.workId && work.kind === 'owner' && work.target === c.owner
+          && work.replay === 'safe'))) return 'INVALID_INCOMPLETE_DELIVERY';
       return !c.deliveryCycle ? 'CHECK_PROTOCOL_CHANGED' : e.text.trim() ? null : 'NO_DELIVERY';
     case 'CHECK_RESULT':
       if (c.consumedResults.includes(e.resultId)) return 'DUPLICATE_RESULT';
