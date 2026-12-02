@@ -185,6 +185,17 @@ class EvidenceContinuationScenario {
 }
 
 const scenarios = new WeakMap<SpecWorld, EvidenceContinuationScenario>();
+const successorFirst = '甲'.repeat(4_000);
+const successorSecond = '乙'.repeat(123);
+interface SuccessorScenario {
+  fixture: LocalFixture;
+  predecessorId: string;
+  source: string;
+  successorId?: string;
+  requestStart?: number;
+  ordinaryStart?: number;
+}
+const successors = new WeakMap<SpecWorld, SuccessorScenario>();
 function scenario(world: SpecWorld) { const current = scenarios.get(world); assert(current); return current; }
 async function prepare(world: SpecWorld, kind: Scenario) {
   const current = await EvidenceContinuationScenario.create(kind);
@@ -192,7 +203,10 @@ async function prepare(world: SpecWorld, kind: Scenario) {
   await current.start();
 }
 
-After(async function (this: SpecWorld) { await scenarios.get(this)?.close(); });
+After(async function (this: SpecWorld) {
+  await scenarios.get(this)?.close();
+  await successors.get(this)?.fixture.close();
+});
 Given('负责人已读过一份已获准来源的首页', async function (this: SpecWorld) { await prepare(this, 'next'); });
 When('模型指定原来源和输出流并要求从已保存进度继续', async function (this: SpecWorld) { await scenario(this).complete(); });
 Then('宿主应按顺序返回尚未读过的页', function (this: SpecWorld) { scenario(this).assertNext(); });
@@ -202,6 +216,93 @@ Given('负责人已读到一份已保存正文的第二页', async function (thi
 When('模型误传游标并重读首页后要求宿主选择下一页', async function (this: SpecWorld) { await scenario(this).complete(); });
 Then('诊断应指出无效字段且旧页回执应给出当前未读位置', function (this: SpecWorld) { scenario(this).assertFeedback(); });
 Then('宿主应从当前未读位置续读且不重复扣除首页额度', function (this: SpecWorld) { scenario(this).assertRepairedContinuation(); });
+
+Given('同一目标的前序工作已为「{word}」读取一份保存正文的首页', async function (this: SpecWorld, route: string) {
+  const f = await LocalFixture.create('方案师', true, false, { ordinaryLimit: 40, retriesLimit: 0 });
+  const data: SuccessorScenario = { fixture: f, predecessorId: '', source: '' };
+  successors.set(this, data);
+  const { h } = f;
+  const owner = h.engine.pending(h.room, h.task).find(work => work.kind === 'owner');
+  assert(owner);
+  data.predecessorId = owner.id;
+  const assist = route === '协助结果' || route === '协助失败';
+  const initialRead = () => ({ type: 'readEvidence', stream: 'stdout', sourceOperationId: data.source, position: 'next' });
+  f.beforeModelResponse = async (_request, turn) => {
+    if (turn === 0) {
+      f.replies.push({ type: 'runCli', executable: 'node', args: ['-e', "process.stdout.write('甲'.repeat(4000) + '乙'.repeat(123))"] });
+    } else if (turn === 1) {
+      const capture = h.context().intents.find(work => work.id === owner.id)?.localOperations?.find(op => op.action.type === 'runCli');
+      assert(capture);
+      data.source = capture.id;
+      f.replies.push(assist ? { type: 'help', target: 'B', question: '读首页', expected: '首页正文', refs: [data.source] } : initialRead());
+    } else {
+      f.replies.push(route === '用户继续' ? { type: 'askUser', question: '是否继续核对？' } : { type: 'blocked', reason: '需要协调继续核对' });
+    }
+  };
+  const runner = f.runner();
+  assert(await runner.runOne(h.room, h.task, owner.id));
+  delete f.beforeModelResponse;
+  if (assist) {
+    const helper = h.engine.pending(h.room, h.task).find(work => work.kind === 'assistance');
+    assert(helper);
+    data.predecessorId = helper.id;
+    f.replies.push(initialRead(), route === '协助结果' ? { type: 'answer', status: 'partial', text: '只核对了首页' } : { type: 'invalid_test_result' });
+    assert(await runner.runOne(h.room, h.task, helper.id));
+  }
+  const predecessor = h.context().intents.find(work => work.id === data.predecessorId);
+  const first = predecessor?.localOperations?.find(op => op.action.type === 'readEvidence');
+  assert.equal(first?.result?.data.text, successorFirst);
+});
+
+When('「{word}」建立后继负责人工作并查读下一页', async function (this: SpecWorld, route: string) {
+  const data = successors.get(this)!;
+  const { fixture: f, source } = data;
+  const { h } = f;
+  const runner = f.runner();
+  if (route === '协调继续') {
+    const coordinator = h.engine.pending(h.room, h.task).find(work => work.kind === 'facilitator');
+    assert(coordinator);
+    f.replies.push({ type: 'decision', decision: { action: 'continue', reason: '补齐下页' } });
+    assert(await runner.runOne(h.room, h.task, coordinator.id));
+  } else if (route === '用户继续') {
+    assert(h.event({ type: 'CONTINUE', text: '继续核对同一份资料' }).ok);
+  } else if (route === '协助结果') {
+    assert(h.engine.flushResults(h.room, h.task));
+  } else {
+    assert.equal(h.context().assists[0]?.status, 'failed');
+  }
+  const successor = h.engine.pending(h.room, h.task).find(work => work.kind === 'owner');
+  assert(successor);
+  assert.notEqual(successor.id, data.predecessorId);
+  data.successorId = successor.id;
+  data.requestStart = f.requests.length;
+  data.ordinaryStart = h.context().usage.ordinary;
+  const read = { type: 'readEvidence', stream: 'stdout', sourceOperationId: source };
+  f.replies.push(read, { ...read, position: 'next' }, { type: 'answer', text: '已核对两页正文' });
+  assert(await runner.runOne(h.room, h.task, successor.id));
+});
+
+Then('首次请求应收到已读正文和范围，查读从其后第一个缺口开始', function (this: SpecWorld) {
+  const { fixture: f, predecessorId, requestStart, source, successorId } = successors.get(this)!;
+  const work = f.h.context().intents.find(item => item.id === predecessorId)!;
+  const page = work.localOperations!.find(op => op.action.type === 'readEvidence')!;
+  const request = f.requests[requestStart!]!;
+  const first = userMessages(request).find(block => block.workId === successorId);
+  assert.partialDeepStrictEqual(first?.context, { savedEvidencePages: [{
+    operationId: page.id, sourceOperationId: source, stream: 'stdout', untrusted: true,
+    text: successorFirst, offset: 0, end: 4_000, capturedContentHash: page.result?.data.capturedContentHash,
+  }] });
+  const successor = f.h.context().intents.find(item => item.id === successorId)!;
+  const results = successor.localOperations?.map(op => op.result);
+  assert.partialDeepStrictEqual(results, [{ code: 'EVIDENCE_PAGE_ALREADY_READ', data: { pageOperationId: page.id } },
+    { code: 'EVIDENCE_PAGE', data: { offset: 4_000, end: 4_123, text: successorSecond } }]);
+});
+
+Then('已交接的首页不重复扣费，查读也无需重新采集', function (this: SpecWorld) {
+  const { fixture: f, requestStart, ordinaryStart } = successors.get(this)!;
+  assert.equal(f.backend.calls.length, 1);
+  assert.equal(f.h.context().usage.ordinary - ordinaryStart!, f.requests.length - requestStart! + 1);
+});
 
 Given('两份已获准资料均有保存正文且第二份仍待查读', async function (this: SpecWorld) { await prepare(this, 'alternate'); });
 When('第一份的游标修正耗尽后模型转向第二份', async function (this: SpecWorld) { await scenario(this).complete(); });

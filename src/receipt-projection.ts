@@ -69,6 +69,7 @@ function localCard(operation: LocalOperation): Record<string, unknown> {
   return { type: 'local_tool_result', untrusted: true, bodyIncluded: false, operationId: operation.id,
     ok: result.ok, code: result.code, completeness: completeness(operation),
     ...(data.artifact ? { artifact: data.artifact } : {}),
+    ...(data.artifactStatus === 'CLI_ARTIFACT_UNAVAILABLE' ? { artifactStatus: data.artifactStatus } : {}),
     ...(operation.action.type === 'saveEvidenceArtifact' && data.sourceEvidence ? { sourceEvidence: data.sourceEvidence } : {}),
     ...(operation.action.type === 'readEvidence' ? { sourceOperationId: operation.action.sourceOperationId, stream: operation.action.stream,
       ...(typeof data.pageOperationId === 'string' ? { pageOperationId: data.pageOperationId } : {}),
@@ -163,8 +164,8 @@ function currentToolBody(message: Record<string, unknown>, sources: ReceiptSourc
   const op = sources.operations.find(item => item.id === message.operationId);
   if (!data || !op?.result) return undefined;
   if (op.action.type === 'runCli' && op.skillBindings?.length) {
-    const { stdout, stderr, exitCode, truncated, execution, artifact } = data;
-    return { ...message, data: { stdout, stderr, exitCode, truncated, execution, artifact } };
+    const { stdout, stderr, exitCode, truncated, execution, artifact, artifactStatus } = data;
+    return { ...message, data: { stdout, stderr, exitCode, truncated, execution, artifact, artifactStatus } };
   }
   if (op.status !== 'succeeded' || !op.result.ok) return undefined;
   if (op.action.type === 'readWorkspaceText') {

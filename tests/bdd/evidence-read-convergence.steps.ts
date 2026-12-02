@@ -38,6 +38,18 @@ When('成员连续查到尚未读取的授权范围', async function (this: Spec
 
 Then('各新增范围都应计为进展并保留下一页', function (this: SpecWorld) { fixture(this).assertIncreasingCoverage(); });
 
+Given('负责人已保存两份不同的普通命令正文且第一份正文有另一份相同回执', async function (this: SpecWorld) {
+  fixtures.set(this, await EvidenceReadConvergenceFixture.create('stdout'));
+});
+
+When('负责人依次查读两份正文的首页及第一份正文的另一回执首页', async function (this: SpecWorld) {
+  await fixture(this).continuePausedWork();
+});
+
+Then('两份正文的新增范围都应推进并重置无进展计数', function (this: SpecWorld) { fixture(this).assertDistinctStdoutCoverage(); });
+
+Then('同一快照的重复范围应累计一次无进展', function (this: SpecWorld) { fixture(this).assertDuplicateStdoutStall(); });
+
 Given('旧协助工作已生成派生文件且未明确分配证据', async function (this: SpecWorld) {
   const current = await EvidenceReadConvergenceFixture.create('legacy');
   fixtures.set(this, current);

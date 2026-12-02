@@ -106,7 +106,8 @@ export function permissionProblem(c: TaskContext, e: TaskEvent): string | null {
         if ([d.question, d.expected].some(value => typeof value !== 'string' || !value.trim())) return 'INVALID_DECISION';
         if (c.review.targets.some(target => target === c.owner || !isBot(c, target))) return 'INVALID_REVIEW_TARGET';
       }
-      if (d.action === 'assist' && [d.target, d.question, d.expected].some(v => typeof v !== 'string')) return 'INVALID_DECISION';
+      if (d.action === 'assist' && ([d.target, d.question, d.expected].some(v => typeof v !== 'string')
+        || d.refs !== undefined && !Array.isArray(d.refs))) return 'INVALID_DECISION';
       if (d.action === 'replan' && typeof d.plan !== 'string') return 'INVALID_DECISION';
       if (d.action === 'askUser' && typeof d.question !== 'string') return 'INVALID_DECISION';
       if (d.action === 'assist') return helpProblem(c, c.owner, d.target, d.question, d.expected);

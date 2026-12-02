@@ -1,7 +1,7 @@
 import type { LocalAction, LocalOperation } from '../local-operation.js';
 import { sameResourceIdentity, verifiedResourceAcquisition, type HostAcquisition } from '../resource-acquisition.js';
 import type { Intent, TaskContext } from '../types.js';
-import type { EvidenceStream } from './evidence.js';
+import { inheritedEvidencePages, workspaceTextSnapshot } from './evidence.js';
 import type { ToolLoopFinalization } from './tool-loop.js';
 
 export const readExplorationLimit = 8;
@@ -18,7 +18,6 @@ export interface ReadProgress {
   duplicateOutputs: number;
   lastAdvancedAt?: number;
   advances?: number;
-  opaqueVersions?: Partial<Record<EvidenceStream, string>>;
   scopeComplete?: true;
   finalization?: ReadFinalization;
 }
@@ -124,24 +123,20 @@ function advance(work: Intent, at: number): void {
 function assignedScopeComplete(work: Intent, operations: readonly LocalOperation[]): boolean {
   if (work.kind !== 'assistance' || !work.evidenceRefs?.length || (work.payload.resourceRequirements as unknown[] | undefined)?.length) return false;
   return work.evidenceRefs.every(ref => {
-    const pages = operations.filter(op => op.action.type === 'readEvidence' && op.action.sourceOperationId === ref && op.action.stream === 'stdout' && op.result?.code === 'EVIDENCE_PAGE');
+    const pages = operations.filter(op => (op.action.type === 'readEvidence' && op.action.sourceOperationId === ref
+      && op.action.stream === 'stdout' && op.result?.code === 'EVIDENCE_PAGE') || (op.id === ref && workspaceTextSnapshot(op)));
     const last = pages.find(op => op.result?.data.nextCursor === null);
-    if (last?.result?.data.offset === 0 && last.result.data.text === '') return true;
+    const lastPage = last?.result?.data;
+    if (lastPage?.offset === 0 && (lastPage.text ?? lastPage.stdout) === '') return true;
     const tail = last && coverage(last);
-    const workspace = (last?.result?.data.evidence as { workspaceText?: { start?: unknown } } | undefined)?.workspaceText;
+    const workspace = last && (workspaceTextSnapshot(last)
+      ?? (lastPage?.evidence as { workspaceText?: { start?: unknown } } | undefined)?.workspaceText);
     const start = nonnegative(workspace?.start) ? workspace.start : 0;
     return !!tail && reaches(pages.flatMap(op => {
       const window = coverage(op);
       return window && window.sourceVersion === tail.sourceVersion ? [window] : [];
     }), start, tail.end);
   });
-}
-
-function opaqueSource(operation: LocalOperation): boolean {
-  const data = operation.result?.data.evidence as { command?: { type?: string };
-    acquisitions?: { status?: string; complete?: boolean; verifier?: unknown; contentHash?: string }[] } | undefined;
-  return operation.action.type === 'readEvidence' && data?.command?.type !== 'readWorkspaceText'
-    && !(Array.isArray(data?.acquisitions) && data.acquisitions.some(item => item?.status === 'acquired' && item.complete && item.verifier && item.contentHash));
 }
 
 function effectObserved(operation: LocalOperation): boolean {
@@ -158,29 +153,21 @@ function repeatableOutput(operation: LocalOperation): readonly [stdout: string, 
   if (out || err) return [out, err];
 }
 
-export function observeSettledRead(work: Intent, operationId: string, at: number): void {
+export function observeSettledRead(c: TaskContext, work: Intent, operationId: string, at: number): void {
   if (!tracksReads(work) || work.readProgress?.finalization) return;
   const operations = work.localOperations ?? [];
   const current = operations.find(op => op.id === operationId);
   if (!current) return;
   const window = coverage(current);
   const read = current.action;
-  if (read.type === 'readEvidence' && work.evidenceRefs?.includes(read.sourceOperationId) && assignedScopeComplete(work, operations))
+  const assigned = read.type === 'readEvidence' && work.evidenceRefs?.includes(read.sourceOperationId);
+  const saved = window || assigned ? [...operations, ...inheritedEvidencePages(c, work)] : operations;
+  if (assigned && assignedScopeComplete(work, saved))
     readProgress(work).scopeComplete = true;
   if (window) {
-    if (read.type === 'readEvidence' && opaqueSource(current)) {
-      if (work.evidenceRefs?.includes(read.sourceOperationId)) window.sourceId = `assigned:${read.sourceOperationId}:${read.stream}`;
-      else {
-        const versions = readProgress(work).opaqueVersions ??= {};
-        const version = versions[read.stream] ??= window.sourceVersion;
-        if (version !== window.sourceVersion) return;
-      }
-    }
-    const previous = operations.flatMap(op => {
+    const previous = saved.flatMap(op => {
       if (op.id === operationId) return [];
       const prior = coverage(op);
-      if (prior && op.action.type === 'readEvidence' && work.evidenceRefs?.includes(op.action.sourceOperationId) && opaqueSource(op))
-        prior.sourceId = `assigned:${op.action.sourceOperationId}:${op.action.stream}`;
       return prior && prior.sourceId === window.sourceId && prior.sourceVersion === window.sourceVersion ? [prior] : [];
     });
     if (!reaches(previous, window.start, window.end)) advance(work, at);

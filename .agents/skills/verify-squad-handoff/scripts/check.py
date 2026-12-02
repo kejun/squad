@@ -18,14 +18,16 @@ ROOT = SKILL.parents[2]
 JAR_SHA256 = '936a262061c914694dfd669a543be24573c45d5aa0ff20a8b96b23d01e050e88'
 JAR_URL = 'https://github.com/tlaplus/tlaplus/releases/download/v1.7.4/tla2tools.jar'
 PROPERTIES = ['TypeOK', 'AtomicHandoff', 'AtMostOnce', 'StopCancelsResume']
+RESUME_OWNER = (
+    '    ownerWithEvidenceHandoff(c, e, { requestId: h.id, resultId: e.resultId, status: e.status, answer, artifactIds,\n'
+    '      ...(h.reason ? { reason: h.reason } : {}) }, predecessor);'
+)
 CONTROLS = {
     'drop-marker': ('AtomicHandoff', 'src/task/assistance.ts',
                     'if (recorded) recorded.consumed = true;',
                     'if (recorded) recorded.consumed = false;'),
     'double-resume': ('AtMostOnce', 'src/task/assistance.ts',
-                     '    owner(c, e, { requestId: h.id, resultId: e.resultId, status: e.status, answer, artifactIds, ...(h.reason ? { reason: h.reason } : {}) });',
-                     '    owner(c, e, { requestId: h.id, resultId: e.resultId, status: e.status, answer, artifactIds, ...(h.reason ? { reason: h.reason } : {}) });\n'
-                     '    owner(c, e, { requestId: h.id, resultId: e.resultId, status: e.status, answer, artifactIds, ...(h.reason ? { reason: h.reason } : {}) });'),
+                     RESUME_OWNER, f'{RESUME_OWNER}\n{RESUME_OWNER}'),
     'skip-cancel': ('StopCancelsResume', 'src/task/operations.ts',
                    "if (item.status === 'pending') item.status = 'cancelled';",
                    "if (item.status === 'pending' && item.kind !== 'owner') item.status = 'cancelled';"),

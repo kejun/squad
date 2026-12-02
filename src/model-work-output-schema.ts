@@ -46,9 +46,11 @@ const groupAnswer: Schema = {
 };
 const presentationFields = { summary: nonempty, artifacts, deliveryFindings };
 const colleague: Schema = { ...nonempty, description: 'Use the exact ID of a configured member other than the current owner.' };
+const assistanceRefs: Schema = { ...stringList,
+  description: 'For an assistance assignment, list the IDs from context.evidenceIndex for saved receipts the member must read. Include them even if the question mentions them.' };
 const decision: Schema = {
   ...closedObject({ action: { enum: ['continue', 'assist', 'review', 'replan', 'askUser', 'finish'] }, reason: nonempty,
-    target: colleague, question: nonempty, expected: nonempty, plan: nonempty }, ['action', 'reason']),
+    target: colleague, question: nonempty, expected: nonempty, plan: nonempty, refs: assistanceRefs }, ['action', 'reason']),
   allOf: [
     { if: { properties: { action: { const: 'assist' } } }, then: { required: ['target'] } },
     { if: { properties: { action: { enum: ['assist', 'review', 'askUser'] } } }, then: { required: ['question'] } },
@@ -68,7 +70,7 @@ const schemas: Record<WorkOutput['type'], Schema> = {
     then: { properties: { clarification: string } },
   } }, ['spec']),
   answer: { ...response('answer', { text: string, status: answerStatus, ...presentationFields }, ['text']), ...answerTextWhenUsable },
-  help: response('help', { target: colleague, question: nonempty, expected: nonempty, refs: stringList }, ['target', 'question', 'expected']),
+  help: response('help', { target: colleague, question: nonempty, expected: nonempty, refs: assistanceRefs }, ['target', 'question', 'expected']),
   deliver: response('deliver', { text: nonempty, artifactIds: stringList, backgroundArtifactIds: stringList, ...presentationFields }, ['text', 'artifactIds']),
   blocked: response('blocked', { reason: nonempty }, ['reason']),
   askUser: response('askUser', { question: nonempty }, ['question']),

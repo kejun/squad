@@ -138,8 +138,43 @@ export function verifyCliArtifactModel(scenario: 'failed' | 'deliver' | 'stopped
   }
 }
 
+function verifyAssistanceCliArtifact(hasFile: boolean) {
+  const m = new LocalModel();
+  const requestId = 'process-source';
+  assert(m.send({ type: 'HELP', workId: m.work.id, fence: m.work, caller: 'A', target: 'B', requestId,
+    question: '处理材料', expected: '提供结果' }).ok);
+  const assistance = m.c.intents.find(work => work.kind === 'assistance');
+  assert(assistance);
+  assert(m.send({ type: 'CLAIM', intentId: assistance.id }).ok);
+  m.work = m.c.intents.find(work => work.id === assistance.id)!;
+  const request = m.request({ type: 'runCli', executable: 'pandoc', args: ['share.md'], artifactPath: pageName });
+  assert(request.ok, request.code);
+  assert(m.claim().ok);
+  assert(m.started().ok);
+  const answer = '源材料结论';
+  assert(m.result(hasFile ? { artifact: { path: pageName, content: page, sha256: pageHash } } : {
+    result: { ok: true, code: 'succeeded', data: { stdout: answer, artifactStatus: 'CLI_ARTIFACT_UNAVAILABLE' } },
+  }).ok);
+  const artifactIds = m.c.artifacts.map(item => item.id);
+  assert.equal(artifactIds.length, hasFile ? 1 : 0);
+  if (hasFile) assert.deepEqual(m.c.artifacts.map(({ author, content }) => ({ author, content })), [{ author: 'B', content: page }]);
+  else assert.equal(m.c.intents.find(work => work.id === assistance.id)?.localOperations?.[0]?.result?.data.stdout, answer);
+  const result = { requestId, resultId: 'processed-source', status: 'success', answer };
+  assert(m.send({ ...result, type: 'RECORD_RESULT', workId: m.work.id, fence: m.work }).ok);
+  assert(m.send({ ...result, type: 'HELP_RESULT' }).ok);
+  const owner = m.c.intents.find(work => work.kind === 'owner' && work.status === 'pending');
+  assert(owner);
+  assert.equal(owner.payload.answer, answer);
+  assert.deepEqual(owner.payload.artifactIds, artifactIds);
+  assert(m.send({ type: 'CLAIM', intentId: owner.id }).ok);
+  assert(m.send({ type: 'DELIVER', workId: owner.id, fence: owner, text: answer, artifactIds }).ok);
+  assert.deepEqual(m.c.intents.find(work => work.kind === 'check')?.payload.artifacts, m.c.artifacts);
+}
+
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   for (const scenario of ['failed', 'deliver', 'stopped', 'reconcile'] as const) verifyCliArtifactModel(scenario);
+  verifyAssistanceCliArtifact(true);
+  verifyAssistanceCliArtifact(false);
   const model = prepareFileRequirement('把本地 Markdown 分享稿转成 HTML，把生成的网页文件附在群消息里。');
   submitFileConclusion(model, [{ name: '分享稿.md', content: '# 另一份可用文件' }]);
   assertFileConclusion(model.c, ['分享稿.md'], 'HTML 文件');
@@ -149,5 +184,5 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
     ['将已保存网页替换为当前修订', '发布新稿并保留旧网页'], ['更新后的新目标', '仅发布结论']] as const) {
     const flow = new CliArtifactContinuation(); flow.submit(continuation); flow.verify(result);
   }
-  console.log('BT_A67–BT_A69、BT_A75–BT_A76: verified persisted taskMachine attachment and result boundaries');
+  console.log('BT_A67–BT_A69、BT_A75–BT_A76、BT_A78–BT_A79: verified persisted taskMachine attachment and result boundaries');
 }

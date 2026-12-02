@@ -137,9 +137,9 @@ function handoff(m: LocalModel, requestId: string) {
   assert.equal(manual.readProgress?.finalization, undefined);
 }
 
-// True new continuations renew the per-work allowance. A modified opaque capture does not.
+// A new saved range or capture renews the allowance. A duplicate capture only advances on an unread range.
 {
-  const m = model(); delegate(m);
+  const m = model();
   command(m, 'first-capture', 'reader', 'a'.repeat(8001));
   const first = page(m, 'first-page', 'first-capture');
   assert.equal(current(m).readProgress!.reservations, 0);
@@ -152,11 +152,33 @@ function handoff(m: LocalModel, requestId: string) {
   m.at += 10;
   command(m, 'replacement-capture', 'reader', 'b'.repeat(8001));
   page(m, 'replacement-page', 'replacement-capture');
-  assert(current(m).readProgress!.lastAdvancedAt! < m.at);
+  assert.equal(current(m).readProgress!.lastAdvancedAt, m.at);
+  assert.equal(current(m).readProgress!.advances, 3);
+  m.at += 10;
+  command(m, 'duplicate-capture', 'again', 'b'.repeat(8001));
+  const duplicate = page(m, 'duplicate-page', 'duplicate-capture');
+  assert(duplicate.ok);
+  assert.equal(current(m).readProgress!.advances, 3);
+  page(m, 'duplicate-new-page', 'duplicate-capture', String(duplicate.data.nextCursor));
+  assert.equal(current(m).readProgress!.advances, 4);
   const reservationCount = current(m).readProgress!.reservations;
   for (let i = reservationCount; i < readExplorationLimit; i++) assert(reserve(m).ok);
   assert.equal(reserve(m).code, 'READ_FINALIZATION_REQUIRED');
   assert.equal(readFinalizationReason(current(m), m.at), 'coverageStalled');
+}
+
+// An authorized handed-off page contributes to coverage without advancing the new work.
+{
+  const m = model();
+  command(m, 'handoff-capture', 'reader', 'a'.repeat(4_001));
+  const initial = page(m, 'handoff-first-page', 'handoff-capture');
+  delegate(m, ['handoff-capture']);
+  command(m, 'repeated-capture', 'again', 'a'.repeat(4_001));
+  assert(page(m, 'repeated-first-page', 'repeated-capture').ok);
+  assert.equal(current(m).readProgress?.advances, undefined);
+  assert(page(m, 'handoff-last-page', 'handoff-capture', String(initial.data.nextCursor)).ok);
+  assert.equal(current(m).readProgress?.advances, 1);
+  assert.equal(readFinalizationReason(current(m), m.at), 'coverageComplete');
 }
 
 // Workspace capture age schedules a durable close while keeping ordinary scheduler custody intact.
@@ -194,15 +216,16 @@ function handoff(m: LocalModel, requestId: string) {
   assert(m.send({ ...base, type: 'LOCAL_REQUEST', namespace: 'c'.repeat(64), requestHash: 'a'.repeat(64),
     action: { type: 'readWorkspaceText', path, start: 8000 }, messages: [], workspaceId, ...plan }).ok);
   assert(m.send({ ...base, type: 'LOCAL_CLAIM', sessionId: operationId, leaseAvailable: true }).ok);
-  settlePageOperation(m, operationId, workspaceTextReceipt(operationId, '末尾', {
-    sourceId: 'a'.repeat(64), sourceVersion: 'b'.repeat(64), path, start: 8000, end: 8002, totalCodePoints: 8002,
+  const firstPage = workspaceTextReceipt(operationId, 'a'.repeat(4_000) + '末尾', {
+    sourceId: 'a'.repeat(64), sourceVersion: 'b'.repeat(64), path, start: 8_000, end: 12_002, totalCodePoints: 12_002,
     sourceComplete: false, atSourceEnd: true, nextStart: null,
-  }));
+  });
+  settlePageOperation(m, operationId, firstPage);
   delegate(m, [operationId]);
-  const saved = page(m, 'suffix-page', operationId);
+  const saved = page(m, 'suffix-page', operationId, String(firstPage.data.nextCursor));
   assert.equal(saved.data.sourceComplete, false);
   assert.equal(saved.data.atSourceEnd, true);
-  assert.equal((saved.data.coverage as { start: number }).start, 8000);
+  assert.equal((saved.data.coverage as { start: number }).start, 12_000);
   assert.equal(readFinalizationReason(current(m), m.at), 'coverageComplete');
 }
 

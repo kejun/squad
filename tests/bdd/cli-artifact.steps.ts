@@ -116,6 +116,73 @@ Then('群内不应出现该网页的产物入口', function (this: SpecWorld) {
   assert(!context.artifacts.some(item => item.name === pageName));
 });
 
+Given('负责人安排协助者在共享工作区处理材料', async function (this: SpecWorld) {
+  const fixture = await LocalFixture.create('方案师', true);
+  fixtures.set(this, fixture);
+  await writeFile(join(fixture.source, 'share.md'), '# 团队\n');
+  fixture.replies.push({ type: 'help', requestId: 'process-source', target: 'B',
+    question: '处理项目材料', expected: '可用结果', refs: [] });
+  assert(await fixture.runner().runOne(fixture.h.room, fixture.h.task));
+  assert(fixture.h.engine.pending(fixture.h.room, fixture.h.task).some(work => work.kind === 'assistance' && work.target === 'B'));
+});
+
+When('协助者的获准命令生成声明的文件并提交答复', async function (this: SpecWorld) {
+  const fixture = fixtures.get(this)!;
+  fixture.replies.push(convert(), { type: 'answer', text: '网页已生成' });
+  assert(await fixture.runner().runOne(fixture.h.room, fixture.h.task));
+  assert(fixture.h.engine.flushResults(fixture.h.room, fixture.h.task));
+});
+
+Then('负责人应取得协助者原样保存的文件并可将其提交独立检查', async function (this: SpecWorld) {
+  const fixture = fixtures.get(this)!;
+  const context = fixture.h.context();
+  const saved = context.artifacts.find(item => item.name === pageName);
+  assert(saved);
+  assert.equal(saved.author, 'B');
+  assert.equal(saved.content, page);
+  assert.deepEqual(context.assists[0]!.artifactIds, [saved.id]);
+  const helper = context.intents.find(work => work.kind === 'assistance');
+  const receipt = helper?.localOperations?.[0]?.result;
+  assert.deepEqual(receipt?.data.artifact, { id: saved.id, name: pageName, sha256: pageHash });
+  const owner = fixture.h.engine.pending(fixture.h.room, fixture.h.task).find(work => work.kind === 'owner');
+  assert(owner);
+  fixture.beforeModelResponse = async request => {
+    const input = JSON.parse(request.messages[1]!.content);
+    assert.deepEqual(input.context.artifactIds, [saved.id]);
+    fixture.replies.push({ type: 'deliver', text: '网页已生成', artifactIds: input.context.artifactIds });
+  };
+  assert(await fixture.runner().runOne(fixture.h.room, fixture.h.task, owner.id));
+  assert.deepEqual(fixture.h.context().intents.find(work => work.kind === 'check')?.payload.artifacts, [saved]);
+  assert.equal(fixture.backend.calls.length, 1);
+});
+
+When('协助者的获准命令只返回正文而未写入声明的文件', async function (this: SpecWorld) {
+  const fixture = fixtures.get(this)!;
+  fixture.replies.push(convert("process.stdout.write(require('node:fs').readFileSync('share.md', 'utf8'));"));
+  fixture.beforeModelResponse = async request => {
+    const receipt = request.messages.filter(message => message.role === 'user').map(message => JSON.parse(message.content))
+      .find(message => message.type === 'local_tool_result');
+    if (!receipt) return;
+    assert.equal(receipt.ok, true);
+    assert.equal(receipt.data.artifactStatus, 'CLI_ARTIFACT_UNAVAILABLE');
+    assert.equal(receipt.data.stdout, '# 团队\n');
+    fixture.replies.push({ type: 'answer', text: receipt.data.stdout.trim() });
+  };
+  assert(await fixture.runner().runOne(fixture.h.room, fixture.h.task));
+  assert(fixture.h.engine.flushResults(fixture.h.room, fixture.h.task));
+});
+
+Then('负责人应取得基于该正文的协助答复且没有虚假附件', function (this: SpecWorld) {
+  const fixture = fixtures.get(this)!;
+  const context = fixture.h.context();
+  const owner = context.intents.find(work => work.kind === 'owner' && work.status === 'pending');
+  assert.equal(owner?.payload.answer, '# 团队');
+  assert.deepEqual(owner?.payload.artifactIds, []);
+  assert.equal(context.assists[0]?.status, 'success');
+  assert.deepEqual(context.artifacts, []);
+  assert.equal(fixture.backend.calls.length, 1);
+});
+
 Given('用户直接提出{string}且主笔已准备好结论', async function (this: SpecWorld, text: string) {
   const fixture = new InputIntentFixture({ ...intentConfig(), deliveryReport: 'summary' });
   fileRequests.set(this, { fixture, files: [], text: fileConclusion });

@@ -1,6 +1,8 @@
 import type { LocalAction, LocalOperation, LocalToolResult } from '../local-operation.js';
 import { localEnabled, type Intent, type TaskContext } from '../types.js';
 import { acquisitionsForOperation, savedAcquisitions, verifiedResourceAcquisition, webAcquisitionError, type HostAcquisition } from '../resource-acquisition.js';
+import { savedContextTextLimit } from '../budget-defaults.js';
+import { savedPageCodePoints } from '../saved-page.js';
 
 export type EvidenceStream = 'stdout' | 'stderr';
 
@@ -94,6 +96,58 @@ export function evidenceSource(c: TaskContext, work: Intent, id: string): Eviden
   return settledSources(c).find(source => source.operation.id === id && canSeeEvidence(c, work, source));
 }
 
+export function previousEvidenceOwner(c: TaskContext): Intent | undefined {
+  return [...c.intents].reverse().find(work => work.kind === 'owner' && !work.discussionId && work.goalVersion === c.goalVersion
+    && (work.status === 'done' || work.status === 'cancelled'));
+}
+
+function pageSourceId(operation: LocalOperation): string | undefined {
+  const { action, result } = operation;
+  if (operation.status !== 'succeeded' || !result?.ok) return;
+  if (action.type === 'readEvidence' && result.code === 'EVIDENCE_PAGE' && typeof result.data.text === 'string')
+    return action.sourceOperationId;
+  if (workspaceTextSnapshot(operation) && typeof result.data.stdout === 'string') return operation.id;
+}
+
+export function savedEvidencePageForModel(operation: LocalOperation) {
+  const { action, result } = operation;
+  const sourceOperationId = pageSourceId(operation);
+  if (!sourceOperationId || !result) return;
+  const { text, stdout, offset, end, nextCursor, atSavedBoundary, atSourceEnd, sourceComplete, capturedContentHash, coverage } = result.data;
+  const body = action.type === 'readEvidence' ? String(text) : Array.from(String(stdout)).slice(0, savedPageCodePoints).join('');
+  return { type: 'saved_evidence_page', untrusted: true, operationId: operation.id, sourceOperationId,
+    stream: action.type === 'readEvidence' ? action.stream : 'stdout', text: body, offset, end, nextCursor,
+    atSavedBoundary, atSourceEnd, sourceComplete, capturedContentHash, coverage };
+}
+
+function resolveHandoffPages(c: TaskContext, work: Intent, pageIds: ReadonlySet<string>): LocalOperation[] {
+  if (!pageIds.size || !localEnabled(c.config, work.target)) return [];
+  const authorized = new Set(settledSources(c).filter(source => canSeeEvidence(c, work, source)).map(source => source.operation.id));
+  return c.intents.flatMap(predecessor => predecessor.goalVersion === work.goalVersion
+    ? (predecessor.localOperations ?? []).filter(op => {
+      const sourceId = pageIds.has(op.id) ? pageSourceId(op) : undefined;
+      return sourceId !== undefined && authorized.has(sourceId);
+    }) : []);
+}
+
+export function inheritEvidencePages(c: TaskContext, work: Intent, ...predecessors: (Intent | undefined)[]): void {
+  const pageIds = new Set(predecessors.flatMap(predecessor => predecessor?.goalVersion === work.goalVersion
+    ? [...(predecessor.inheritedEvidencePageIds ?? []), ...(predecessor.localOperations ?? []).map(op => op.id)] : []));
+  let remaining = savedContextTextLimit - 2;
+  const inherited: string[] = [];
+  for (const page of resolveHandoffPages(c, work, pageIds)) {
+    const size = JSON.stringify(savedEvidencePageForModel(page)).length + (inherited.length ? 1 : 0);
+    if (size > remaining) break;
+    inherited.push(page.id);
+    remaining -= size;
+  }
+  if (inherited.length) work.inheritedEvidencePageIds = inherited;
+}
+
+export function inheritedEvidencePages(c: TaskContext, work: Intent): LocalOperation[] {
+  return resolveHandoffPages(c, work, new Set(work.inheritedEvidencePageIds));
+}
+
 type EvidenceRead = Extract<LocalAction, { type: 'readEvidence' }>;
 
 /** Resolve a Web request identity only for the existing read authority. Canonical identities take precedence. */
@@ -133,7 +187,7 @@ function workspaceFirstPage(op: LocalOperation, read: EvidenceRead): boolean {
 export function evidencePageFeedback(c: TaskContext, work: Intent, read: EvidenceRead): LocalToolResult | undefined {
   const pages = new Map<string | undefined, LocalOperation>();
   let initial: LocalOperation | undefined;
-  for (const op of work.localOperations ?? []) {
+  for (const op of [...inheritedEvidencePages(c, work), ...(work.localOperations ?? [])]) {
     if (op.action.type === 'readEvidence' && op.action.cursor !== null && sameEvidencePage(op, read)) {
       pages.set(op.action.cursor, op);
     }

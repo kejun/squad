@@ -8,7 +8,7 @@ import { hostSessionActive, revokeHostSession } from '../host-session.js';
 import { artifactSourceMetadata, type BoardEntry, type Decision, type Intent, type TaskContext, type TaskEvent } from '../types.js';
 import { permissionProblem } from './policy.js';
 import { canRetireDiscussionWork, capabilities, completeProblem, discussionActive, fence, fresh, hasOrdinary, inflight, ok, recoveryIssue, reject } from './facts.js';
-import { cancelWork, coordinate, continueOwner, finish, finishDeliveryCheck, finishIncompleteDelivery, intent, message, owner, publishDelivery, release, saveReports } from './operations.js';
+import { cancelWork, coordinate, continueOwner, finish, finishDeliveryCheck, finishIncompleteDelivery, intent, message, owner, ownerWithEvidenceHandoff, publishDelivery, release, saveReports } from './operations.js';
 import { applyLocalEvent, cancelLocalOperations, cliArtifactIds, localEnabled, localParentProblem, localPhysicalPending, localAwaitingApproval, localRecoveryBlocked, recoverLocalOperations, type LocalEvent } from '../local-operation.js';
 import { acceptDiscussion, discussionFailed, planDiscussion, startDiscussion } from './discussion.js';
 import { acceptHelpResult, advanceReview, cancelUnclaimedReplacedReview, helpTools, refreshReviewFailures, requestReview, resetReviewAtBoundary, savedHelpResult, settleReplacedReviewHelp, startHelp } from './assistance.js';
@@ -32,7 +32,7 @@ import { savedEvidenceArtifactSource } from './evidence-artifact.js';
 function saveCliArtifact(c: TaskContext, event: TaskEvent & LocalEvent, work: Intent): TaskEvent & LocalEvent {
   if (event.type !== 'LOCAL_RESULT' && event.type !== 'LOCAL_RECONCILE' || !event.artifact || !event.result) return event;
   if (c.stopped || c.outcome !== null || localRecoveryBlocked(c) || work.epoch !== c.epoch || work.goalVersion !== c.goalVersion
-    || work.kind !== 'owner' || work.target !== c.owner || !['inflight', 'uncertain'].includes(work.status)
+    || !['inflight', 'uncertain'].includes(work.status)
     || !localEnabled(c.config, work.target) || !work.localOperations?.some(op => op.id === event.operationId && ['running', 'uncertain'].includes(op.status))) return event;
   const { path, content, sha256 } = event.artifact;
   const name = path.split('/').at(-1)!;
@@ -109,7 +109,7 @@ export function reduce(original: TaskContext, e: TaskEvent): TaskContext {
     if (work && work.epoch === c.epoch && work.goalVersion === c.goalVersion && !c.stopped && c.outcome === null) {
       if (local.type === 'LOCAL_REQUEST') activateReadProgress(work, e.at, local.action);
       if (local.type === 'LOCAL_CLAIM') reserveReadExploration(work);
-      if (local.type === 'LOCAL_RESULT' && local.settled && local.effectsKnown) observeSettledRead(work, local.operationId, e.at);
+      if (local.type === 'LOCAL_RESULT' && local.settled && local.effectsKnown) observeSettledRead(c, work, local.operationId, e.at);
     }
     if (c.resilience?.frozen && work) {
       cancelLocalOperations(work);
@@ -183,7 +183,8 @@ export function reduce(original: TaskContext, e: TaskEvent): TaskContext {
     case 'RECORD_RESULT': {
       const h = c.assists.find(h => h.id === e.requestId)!;
       const failed = e.status === 'failed' || e.status === 'timeout';
-      const artifactIds = failed ? [] : saveReports(c, e, e.answer, h.target, e.artifacts);
+      const work = c.intents.find(item => item.id === e.workId && item.kind === 'assistance' && item.payload.requestId === h.id);
+      const artifactIds = failed ? [] : [...cliArtifactIds(work), ...saveReports(c, e, e.answer, h.target, e.artifacts)];
       h.status = 'answered';
       if (failed) h.reason = e.answer;
       c.results.push({ requestId: e.requestId, resultId: e.resultId, status: e.status, answer: failed ? '' : e.answer, consumed: false, artifactIds,
@@ -231,7 +232,7 @@ export function reduce(original: TaskContext, e: TaskEvent): TaskContext {
         advanceReview(c, e);
       }
       if (d.action === 'continue') continueOwner(c, e, d.reason);
-      if (d.action === 'assist') startHelp(c, e, `${c.taskId}:help:${c.nextSeq++}`, d.target, d.question, d.expected, [], true);
+      if (d.action === 'assist') startHelp(c, e, `${c.taskId}:help:${c.nextSeq++}`, d.target, d.question, d.expected, d.refs ?? [], true);
       if (d.action === 'replan') {
         c.usage.replans++; c.localSkillVersions = [];
         c.board.push({ id: `${c.taskId}:plan:${c.usage.replans}`, kind: 'opinion', author: 'facilitator', text: d.plan, sources: [], verified: false, revision: 1, goalVersion: c.goalVersion });
@@ -303,7 +304,7 @@ export function reduce(original: TaskContext, e: TaskEvent): TaskContext {
       c.trace.push({ event: 'OWNERSHIP_HANDOFF', at: e.at, detail: JSON.stringify({ from, to: e.owner, ...fence(c),
         boardRefs: c.board.map(entry => entry.id), artifactRefs: c.artifacts.map(artifact => artifact.id) }) });
       message(c, e, 'facilitator', `任务从 ${from} 交接给 ${e.owner}`, 'notice');
-      owner(c, e, { handoff: true, boardRefs: c.board.map(b => b.id) }); break;
+      ownerWithEvidenceHandoff(c, e, { handoff: true, boardRefs: c.board.map(b => b.id) }); break;
     }
     case 'DELIVER': {
       if (e.incomplete === 'failed') {
@@ -494,7 +495,7 @@ export function reduce(original: TaskContext, e: TaskEvent): TaskContext {
       for (const h of c.assists) if (['pending', 'running', 'answered'].includes(h.status)) h.status = 'cancelled';
       if (c.review && ['pending', 'reviewing', 'cancelled'].includes(c.review.status)) {
         requestReview(c, e.id, c.review.request, c.review.targets, c.review.parallel === true); c.candidate = null;
-      } else owner(c, e, { continued: true });
+      } else ownerWithEvidenceHandoff(c, e, { continued: true });
       break;
     case 'TICK': c.processedSignals.push(e.id); coordinate(c, e, 'No evidenced progress by deadline'); break;
     case 'ACTIVITY': break;
@@ -655,7 +656,7 @@ export function reduce(original: TaskContext, e: TaskEvent): TaskContext {
           if (h.reviewId && h.reviewId === c.review?.id) advanceReview(c, e, h);
           else if (!settleReplacedReviewHelp(c, e, h)) {
             for (const note of c.inputs) note.applied = true;
-            owner(c, e, { requestId: h.id, status: 'failed', answer: '', artifactIds: [], reason: failureReason });
+            ownerWithEvidenceHandoff(c, e, { requestId: h.id, status: 'failed', answer: '', artifactIds: [], reason: failureReason }, work);
           }
         }
       }
