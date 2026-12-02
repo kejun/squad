@@ -255,10 +255,16 @@ export function evidencePageFeedback(c: TaskContext, work: Intent, read: Evidenc
 
 /** Other already saved material can still move the work forward after a source-local protocol fault. */
 export function unreadEvidenceAlternative(c: TaskContext, work: Intent, excluded: string): EvidenceRead | undefined {
-  for (const source of settledSources(c)) {
+  const sources = settledSources(c);
+  const stalled = sources.find(source => source.operation.id === excluded && canSeeEvidence(c, work, source));
+  const coveredBody = stalled?.operation.action.type === 'runCli' && evidencePageFeedback(c, work, {
+    type: 'readEvidence', sourceOperationId: excluded, stream: 'stdout', cursor: null,
+  })?.data.nextUnreadCursor === null ? stalled.operation.result?.data.stdout : undefined;
+  for (const source of sources) {
     const { operation } = source;
+    const stdout = operation.result?.data.stdout;
     if (operation.id === excluded || !canSeeEvidence(c, work, source) || operation.status !== 'succeeded'
-      || typeof operation.result?.data.stdout !== 'string' || !operation.result.data.stdout.length) continue;
+      || typeof stdout !== 'string' || !stdout.length || operation.action.type === 'runCli' && stdout === coveredBody) continue;
     const read = { type: 'readEvidence', sourceOperationId: operation.id, stream: 'stdout' } as const;
     const progress = evidencePageFeedback(c, work, { ...read, cursor: null });
     if (progress?.data.nextUnreadCursor !== null) return { ...read, position: 'next' };

@@ -97,7 +97,7 @@
     "src/task/discussion.ts": "c98e4c970620d6e7b3a785d3d4ef8fa6706f176e5071efcf299f2aad90fae596",
     "src/task/hierarchical-summary.ts": "1e65c93ab601090850f3cdf28e17db4dcec001e171435e1461b08c3fe66264b4",
     "src/task/document-read.ts": "6e679b8eb44c952cd4a6cc79999098edd0a2b66f6a459ac6d7c80b09c3675e84",
-    "src/task/evidence.ts": "86e03d8b79b740c48de46866c06bbb5209a90468995a3ff5a1fbc8be92db9e59",
+    "src/task/evidence.ts": "c4e82bc8058c8a79d9a85d961ba053ed3438fb8e27b9d5272a7b883a15d12cb4",
     "src/task/evidence-artifact.ts": "008e624ae0ff8d088cec9812bdedca00a807dfe13acc0e42ab60292f1e5497d1",
     "src/task/execution-memory.ts": "665089d03bda16dbf9b84408bc0c3526322dc4427fc3fb75fc99656c36d6be96",
     "src/task/execution.machine.ts": "9f5d0c5936dd9bdf85872788794d31a8936cdc3023242b465558a8753ce1c1ea",

@@ -145,7 +145,11 @@ export class DocumentAttempts {
       return { type: 'deliver', text: '已核实固定文档。', artifactIds: [] };
     } }, () => f.h.now, globalThis.fetch, undefined, f.runtime, observe) : f.runner(undefined, observe);
     await runner.runOne(f.h.room, f.h.task, w.id);
-    if (mode === 'revoked') assert(revoked);
+    if (mode === 'revoked') {
+      assert(revoked);
+      assert(!f.requests.some(request => request.messages.some(message => message.content.includes('"type":"evidence_read_recovery"'))),
+        'The earlier receipt of the same fully read command body cannot provide another source');
+    }
   }
   assertResult(expectedStarts = this.exact ? 1 : unverifiedReadLimit) {
     const { f } = this, w = f.h.context().intents[0]!;
