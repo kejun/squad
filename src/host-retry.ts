@@ -74,7 +74,7 @@ export function hostRetryProblem(c: TaskContext, sourceWorkId: string, sourceOpe
   if (op.hostRetryIntentId) return 'HOST_RETRY_ALREADY_REQUESTED';
   if (work.kind === 'check' || work.discussionId || op.isolated) return 'HOST_RETRY_ISOLATED_SOURCE';
   if (!op.workspaceId) return 'WORKSPACE_REQUIRED';
-  if (!['owner', 'assistance', 'facilitator', 'check'].includes(work.kind)) return 'LOCAL_TOOLS_NOT_ALLOWED';
+  if (!['owner', 'assistance', 'facilitator'].includes(work.kind)) return 'LOCAL_TOOLS_NOT_ALLOWED';
   if (!localEnabled(c.config, c.owner) || !hostRetryMemberAllowed(c.config, work)) return 'LOCAL_TOOLS_DISABLED';
   if (!c.config.bots.some(bot => bot.id === c.owner)) return 'OWNER_UNAVAILABLE';
   if (c.intents.some(w => w.status === 'uncertain' || localPhysicalPending(w)

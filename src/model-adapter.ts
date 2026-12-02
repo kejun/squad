@@ -541,7 +541,7 @@ export class OpenAICompatibleAdapter implements WorkAdapter {
     if (key && /[\r\n]/.test(key)) throw new WorkFailure('Invalid model credentials');
     const remaining = work.deadline === null ? this.config.limits.workTimeoutMs : work.deadline - (this.options.clock ?? Date.now)();
     if (remaining <= 0) throw new WorkFailure('Model work deadline exceeded', false, false, undefined, 'WORK_TIMEOUT');
-    const deadline = AbortSignal.timeout(Math.min(remaining, 2_147_483_647));
+    const deadline = AbortSignal.timeout(Math.min(remaining, maximumTimeoutMs));
     const workSignal = AbortSignal.any([signal, deadline]);
     const assertWorkActive = () => {
       signal.throwIfAborted();
@@ -1029,7 +1029,7 @@ export class OpenAICompatibleAdapter implements WorkAdapter {
             output = plan.action;
           } else if (builtin) output = normalizeUnusedSkillId({ ...output.inputs as Record<string, unknown>, type: builtin });
         }
-        if ((finishEvidence || finalizingPartition) && !allowed.includes(output.type as WorkOutput['type']))
+        if (finalizingPartition && !allowed.includes(output.type as WorkOutput['type']))
           throw new OutputValidationError('invalid_type', allowedTypeRequirements(allowed));
         if (materials && output.type === 'check') {
           if (!validWorkOutput(output) || output.type !== 'check')

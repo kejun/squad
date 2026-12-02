@@ -15,7 +15,7 @@ type Material = { source: AggregationSource; target: string; textDraft?: { event
 
 const encoder = new TextEncoder();
 const bytes = (value: unknown) => encoder.encode(typeof value === 'string' ? value : JSON.stringify(value)).length;
-export const groupResultBytes = savedPageCodePoints;
+export const groupResultBytes = 4_000;
 export const validGroupResult = (text: string): boolean => !!text.trim() && bytes(JSON.stringify(text)) - 2 <= groupResultBytes;
 
 function inputBudget(service: ModelService | undefined, limit: number): number {

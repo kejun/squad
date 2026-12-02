@@ -1,4 +1,5 @@
 import type { TaskContext } from '../types.js';
+import { maximumMapPartitions } from '../budget-defaults.js';
 import { processingWindow, workInCleanup } from './resilience.js';
 
 export function mapQueueWindowDeadline(c: TaskContext): number {
@@ -15,7 +16,7 @@ export function availableMapReduceMembers(c: TaskContext) {
 
 /** Reserve downstream requests plus any not-yet-charged interpretation request. */
 export function mapReduceCapacity(c: TaskContext, reservedOrdinary = 0, downstreamRequests = 2): number {
-  return Math.max(0, Math.min(availableMapReduceMembers(c).length ? 8 : 0,
+  return Math.max(0, Math.min(availableMapReduceMembers(c).length ? maximumMapPartitions : 0,
     c.config.limits.assists - c.usage.assists,
     c.config.limits.ordinary - c.usage.ordinary - reservedOrdinary - downstreamRequests));
 }

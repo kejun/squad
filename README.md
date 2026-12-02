@@ -53,7 +53,7 @@ npm start
 
 打开 http://127.0.0.1:4318 。`WEB_PORT` 可修改 API/生产服务端口（默认 `4318`），`WEB_DATABASE` 可指定独立数据库路径（默认 `team.sqlite`）。开发代理跟随 `WEB_PORT`。服务仅监听本机回环地址，适合本地使用。
 
-`npm start` 与开发宿主由独立进程守卫管理。宿主退出、启动不就绪或健康探测持续失败时，守卫会终止旧宿主并退避重启；明确停止守卫后不再重启。任务默认自动处理窗口为3小时，监督修复最多2次、修复窗口30秒，关闭宽限5秒，可在 `TeamConfig.resilience` 配置。普通重试和重启保留原截止时间；窗口到期保存 `WINDOW_EXPIRED` 并请求用户明确授权新窗口，不能当作网络临时故障重试或静默结束。已有必需人类请求保持待答，答复后仍须单独授权续窗。用户明确结束、停止或有限修复耗尽时，把可信成果、未核实材料、跳过项和未决效果写成固定的部分交付报告。
+`npm start` 与开发宿主由独立进程守卫管理。宿主退出、启动不就绪或健康探测持续失败时，守卫会终止旧宿主并退避重启。明确停止守卫后，自动重启也结束。任务通用策略的缺省值为 3 小时总窗口、最多 2 次监督修复、30 秒修复窗口和 5 秒关闭宽限。仓库的 `team.config.ts` 将总窗口和修复次数设为各自的支持上限。可在 `TeamConfig.resilience` 配置这些值。普通重试和重启保留原截止时间。窗口到期时，独立的到期流程保存 `WINDOW_EXPIRED` 并请求用户明确授权新窗口。已有必需人类请求保持待答，答复后仍须单独授权续窗。用户明确结束、停止或有限修复耗尽时，系统把可信成果、未核实材料、跳过项和未决效果写入固定的部分交付报告。
 
 ## 本地技能与 CLI
 
@@ -357,7 +357,7 @@ CLOUDFLARE_API_TOKEN=你的API令牌
 
 ## 第三方模型配置
 
-模型服务统一在项目根目录的 `.env` 中配置，启动时自动读取，无需修改 TypeScript。成功响应默认最多读取实际解压后的 8 MiB；可设置正整数字节数 `MODEL_MAX_RESPONSE_BYTES`，各角色也支持同后缀覆盖（如 `CHECK_MODEL_MAX_RESPONSE_BYTES`），或在 `ModelService.maxResponseBytes` 配置。它独立于 `maxTokens`，超限会取消读取，明确报错并停止自动重试；不得将部分结果视为交付。先复制示例文件：
+模型服务统一在项目根目录的 `.env` 中配置，启动时自动读取。成功响应按实际解压后的字节数计量。环境配置未指定上限时使用最大安全整数。直接构造 `ModelService` 且省略 `maxResponseBytes` 时，适配器使用 8 MiB。可通过 `MODEL_MAX_RESPONSE_BYTES` 设置正整数字节数，各角色也支持同后缀覆盖，例如 `CHECK_MODEL_MAX_RESPONSE_BYTES`。响应字节上限独立于 `maxTokens`。超限会取消读取、明确报错，并按失败结算。先复制示例文件：
 
 ```sh
 cp .env.example .env
@@ -401,7 +401,7 @@ CHECK_MODEL_NAME=YOUR_CHECK_MODEL
 | `JSON_MODE` | `B_MODEL_JSON_MODE=false` | 是否发送 JSON 输出格式参数 |
 | `TEMPERATURE` | `MODEL_TEMPERATURE=0.2` | 温度 |
 | `MAX_TOKENS` | `MODEL_MAX_TOKENS=8192` | 单次输出 Token 上限；未设置时为 384000 |
-| `MAX_RESPONSE_BYTES` | `CHECK_MODEL_MAX_RESPONSE_BYTES=8388608` | 成功响应实际解压后字节上限，默认 8 MiB；超限取消并明确失败 |
+| `MAX_RESPONSE_BYTES` | `CHECK_MODEL_MAX_RESPONSE_BYTES=8388608` | 成功响应实际解压后的字节上限。超限时取消读取并报告失败 |
 | `CONTEXT_WINDOW_TOKENS` | `CHECK_MODEL_CONTEXT_WINDOW_TOKENS=131072` | 可选。完成检查发送固定材料前，按该模型上下文容量做保守预检 |
 | `EXTRA_BODY` | `MODEL_EXTRA_BODY={"enable_thinking":false}` | 供应商扩展 JSON 参数 |
 
@@ -409,7 +409,7 @@ CHECK_MODEL_NAME=YOUR_CHECK_MODEL
 
 未设置 `MAX_TOKENS` 时，每个模型的输出额度都是 384000。实际请求保留原始模型 ID，因此 `deepseek-v4.1-flash` 与 `deepseek-ai/DeepSeek-V4.1-Flash` 都会带上这份额度。显式 `MAX_TOKENS` 优先；`EXTRA_BODY` 里的 `max_tokens` 或 `max_completion_tokens` 会代替自动 `max_tokens`。
 
-非流式请求保持 `stream: false`。`MODEL_HEADERS_TIMEOUT_MS` 与 `MODEL_BODY_TIMEOUT_MS` 控制等待响应头和响应体的时间，未设置时均为 2147483647 毫秒，避免客户端在 Node fetch 默认的 300 秒响应头时限处中断长生成。这两个值不是模型签名的一部分。更短的工作期限和用户停止仍会取消请求。
+非流式请求使用 `stream: false`。`MODEL_HEADERS_TIMEOUT_MS` 控制等待响应头的时长，非流式供应商可能在生成结束后才发送响应头。`MODEL_BODY_TIMEOUT_MS` 控制接收响应体时连续无数据的最长等待时间。环境变量未设置时，两者均为 2,147,483,647 毫秒。部署时按实测生成耗时和可接受的等待时长显式配置。对于实测耗时约 110 秒的月报，可先用 `MODEL_HEADERS_TIMEOUT_MS=300000` 和 `MODEL_BODY_TIMEOUT_MS=60000` 验证。收尾综合沿用这两项配置。更短的工作期限和用户停止仍可取消请求。
 
 希望减少思考带来的延迟时，可显式设置 `MODEL_EXTRA_BODY={"enable_thinking":false}`，也支持各角色的同名后缀。默认不添加该参数；是否降低延迟、是否仍返回 reasoning 由提供商实现决定，不能据此保证完全关闭思考。
 

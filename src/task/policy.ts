@@ -66,7 +66,6 @@ export function permissionProblem(c: TaskContext, e: TaskEvent): string | null {
       const work = c.intents.find(item => item.id === e.workId);
       if (!e.workId || !e.fence || !work?.discussionId) return 'DISCUSSION_WORK_REQUIRED';
       if (!discussionActive(c) || work.discussionId !== c.discussion!.id || e.discussionId !== work.discussionId) return 'STALE_DISCUSSION';
-      if (work.deadline !== null && e.at >= work.deadline) return 'WORK_EXPIRED';
       if (e.type === 'DISCUSSION_PLAN') return work.kind === 'facilitator' && c.discussion!.status === 'planning'
         && e.decision?.action === 'review' && [e.decision.question, e.decision.expected, e.decision.reason].every(value => typeof value === 'string' && value.trim()) ? null : 'INVALID_DISCUSSION_PLAN';
       return ((work.kind === 'assistance' && c.discussion!.status === 'collecting') || (work.kind === 'discussionSummary' && c.discussion!.status === 'summarizing'))
@@ -77,7 +76,6 @@ export function permissionProblem(c: TaskContext, e: TaskEvent): string | null {
       const input = c.inputAnalyses?.find(input => input.id === e.inputId);
       const work = c.intents.find(work => work.id === e.workId);
       if (!input || input.status !== 'inflight' || input.workId !== e.workId || work?.kind !== 'interpretation') return 'UNKNOWN_INPUT_ANALYSIS';
-      if (work.deadline !== null && e.at >= work.deadline) return 'WORK_EXPIRED';
       if (!validInputIntent(e.spec, input.action, work.payload.references as InputReference[])) return 'INVALID_INPUT_INTENT';
       return null;
     }

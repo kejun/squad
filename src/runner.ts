@@ -1,10 +1,11 @@
 import { resolveSkillInvocation, withLegacyCatalogPins, type ResidentCatalog, type SkillDescription, type SkillInvocation } from './skill-gateway.js';
 import { createHash, randomUUID } from 'node:crypto';
+import { maximumTimeoutMs } from './budget-defaults.js';
 import { deliveryObservations, initialModelRequestId, publishObservation, type ExecutionObservation, type MeasurementSink, type ModelObservation } from './measurement.js';
 import { readSavedArtifact, readSavedEvidence } from './evidence-reader.js';
 import { deliveryCheckEvidence, deliveryEvidence, evidenceIndex, inheritedEvidencePages, savedEvidencePageForModel,
   selectEvidenceReadPosition, unreadEvidenceAlternative } from './task/evidence.js';
-import { readFinalizationReason, readStallMs, type ReadFinalization } from './task/read-progress.js';
+import { readFinalizationReason, readStallDeadline, type ReadFinalization } from './task/read-progress.js';
 import { nextToolCallId } from './task/tool-loop.js';
 import { recoverableWebFailure } from './task/tool-recovery.js';
 import { toolLoopInputKey, toolLoopOutput } from './tool-loop-fingerprint.js';
@@ -263,7 +264,7 @@ export class WorkRunner {
     let timer: ReturnType<typeof setTimeout> | undefined;
     try {
       await Promise.race([Promise.allSettled([...this.executions.values()]),
-        new Promise<void>(resolve => { timer = setTimeout(resolve, Math.min(graceMs, 2_147_483_647)); })]);
+        new Promise<void>(resolve => { timer = setTimeout(resolve, Math.min(graceMs, maximumTimeoutMs)); })]);
       return { settled: this.executions.size === 0, pending: this.executions.size };
     } finally { if (timer) clearTimeout(timer); }
   }
@@ -441,8 +442,8 @@ export class WorkRunner {
       report(observation);
     }, readFinalization: () => beginReadCloseout(), beginReadFinalization: () => beginReadCloseout('evidenceProtocol'),
     readProgressDeadline: () => {
-      const progress = currentWork().readProgress;
-      return progress?.lastAdvancedAt === undefined || progress.finalization ? undefined : progress.lastAdvancedAt + readStallMs;
+      const member = currentWork();
+      return member.readProgress?.finalization ? undefined : readStallDeadline(member);
     }, authorizeAdditionalRequest: (requestId, purpose) => {
       controller.signal.throwIfAborted();
       const response = send({ type: 'CONSUME', intentId: work.id, id: `request:${work.id}:${work.attempt}:${requestId}`, at: this.clock(),
@@ -674,7 +675,7 @@ export class WorkRunner {
         const retryDeadline = currentWork().localOperations?.find(op => op.id === operationId)?.deadline;
         const remaining = Math.min(work.deadline ?? Infinity, retryDeadline ?? Infinity) - this.clock();
         const maxWait = Number.isFinite(remaining) ? remaining : this.engine.config.limits.workTimeoutMs;
-        const signal = AbortSignal.any([controller.signal, externalSignal, AbortSignal.timeout(Math.max(1, Math.min(maxWait, 2_147_483_647)))]);
+        const signal = AbortSignal.any([controller.signal, externalSignal, AbortSignal.timeout(Math.max(1, Math.min(maxWait, maximumTimeoutMs)))]);
         const expireRetry = () => {
           const response = send({ type: 'LOCAL_RETRY_EXPIRED', id: `host-retry-expiry:${operationId}`, at: this.clock(), intentId: work.id, operationId });
           if (!response.ok) throw new WorkFailure(response.code);
@@ -702,7 +703,7 @@ export class WorkRunner {
           const approvalKey = `approval:${operationId}`, approvalGeneration = runtime.workspaceGeneration(approvalKey);
           if (op.status === 'awaitingApproval' && op.approval) {
             const until = Math.max(1, op.approval.expiresAt - this.clock());
-            try { await runtime.waitForWorkspace(approvalKey, approvalGeneration, AbortSignal.any([signal, AbortSignal.timeout(Math.min(until, 2_147_483_647))])); }
+            try { await runtime.waitForWorkspace(approvalKey, approvalGeneration, AbortSignal.any([signal, AbortSignal.timeout(Math.min(until, maximumTimeoutMs))])); }
             catch (error) {
               if (retryDeadline !== undefined && this.clock() >= retryDeadline && !controller.signal.aborted && !externalSignal.aborted) continue;
               if (signal.aborted) throw error;
@@ -725,7 +726,7 @@ export class WorkRunner {
           }
           const due = op.attempt === 0 ? scope.readProgressDeadline?.() : undefined;
           const waitSignal = due === undefined ? signal
-            : AbortSignal.any([signal, AbortSignal.timeout(Math.max(0, Math.min(due - this.clock(), 2_147_483_647)))]);
+            : AbortSignal.any([signal, AbortSignal.timeout(Math.max(0, Math.min(due - this.clock(), maximumTimeoutMs)))]);
           try { await runtime.waitForWorkspace(waitKey!, generation, waitSignal); }
           catch (error) {
             if (retryDeadline !== undefined && this.clock() >= retryDeadline && !controller.signal.aborted && !externalSignal.aborted) continue;

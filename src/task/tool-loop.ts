@@ -23,7 +23,9 @@ export interface ToolLoopState {
   stopReason?: ToolLoopFinalization;
 }
 
-const historyLimit = 8;
+const maxPatternPeriod = 4;
+const historyLimit = 2 * maxPatternPeriod;
+const noProgressLimit = 8;
 const sha256 = /^[a-f0-9]{64}$/;
 const digest = (value: unknown): value is string => typeof value === 'string' && sha256.test(value);
 const record = (value: unknown): value is Record<string, unknown> => !!value && typeof value === 'object' && !Array.isArray(value);
@@ -106,7 +108,7 @@ function recurrence(history: readonly ToolLoopRecord[]): ToolLoopFinalization | 
   const limit = latest.readOnly ? 2 : 3;
   if (settled.length >= limit && settled.slice(-limit).every(item => item.call.fingerprint === latest.fingerprint
     && item.call.readOnly === latest.readOnly && !item.observation?.managedFailure)) return 'toolCallRepeated';
-  for (let period = 2; period <= 4 && settled.length >= period * 2; period++) {
+  for (let period = 2; period <= maxPatternPeriod && settled.length >= period * 2; period++) {
     const recent = settled.slice(-period * 2);
     const pattern = recent.slice(0, period);
     if (new Set(pattern.map(item => item.call.fingerprint)).size <= 1) continue;
@@ -121,7 +123,7 @@ function recurrence(history: readonly ToolLoopRecord[]): ToolLoopFinalization | 
 function append(state: ToolLoopState, item: ToolLoopRecord): void {
   state.history.push(item);
   if (state.history.length > historyLimit) state.history.shift();
-  if (state.noProgress >= historyLimit) state.stopReason ??= 'toolCallStalled';
+  if (state.noProgress >= noProgressLimit) state.stopReason ??= 'toolCallStalled';
 }
 
 export function applyToolLoopEvent(work: Intent, e: TaskEvent & ToolLoopEvent): void {

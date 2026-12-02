@@ -1,6 +1,6 @@
 import { maximumTimeoutMs } from './budget-defaults.js';
 import { prepareCliStdin, type PreparedCliStdin } from './local-stdin.js';
-import { repeatedCliFailures } from './cli-failure.js';
+import { knownCliFailureLimit, repeatedCliFailures } from './cli-failure.js';
 import { discoverHostCapabilities } from './host-capabilities.js';
 import { CliCatalogError, requiredHostCliReason, type CliCatalogEntry } from './cli-catalog.js';
 import type { CliDescriptionInput } from './cli-discovery-usage.js';
@@ -25,7 +25,7 @@ import { chmod, copyFile, lstat, mkdir, open, readFile, readdir, realpath, rm, s
 import { dirname, isAbsolute, join, relative, resolve } from 'node:path';
 import type { Intent, TaskContext, TeamConfig } from './types.js';
 import { attachCapturedEvidence, workspaceTextReceipt } from './evidence-reader.js';
-import { cliArtifactMaxBytes, hostReadAuthorization, type CapturedCliArtifact, type HostApproval, type HostCommandPlan, type LocalOperation, type LocalStartedMetadata, type LocalToolResult, type SkillBinding } from './local-operation.js';
+import { cliArtifactMaxBytes, hostApprovalLifetimeMs, hostReadAuthorization, type CapturedCliArtifact, type HostApproval, type HostCommandPlan, type LocalOperation, type LocalStartedMetadata, type LocalToolResult, type SkillBinding } from './local-operation.js';
 import { digest, LocalToolError, within, type RegistryOptions, type SkillPage } from './local-skills.js';
 import type { ResidentCatalog } from './skill-gateway.js';
 import { CliJournal, cliSearchPath, executableObservation, hostCliEnvironment, hostIdentity, identityAlive, minimalCliEnvironment, processIdentity, resolveExecutable, runProcess, SandboxCliBackend, type CliBackend, type CliCompletion } from './local-cli.js';
@@ -532,7 +532,7 @@ export class LocalRuntime {
       const environmentHash = digest(JSON.stringify(Object.entries(env).sort(([a], [b]) => a.localeCompare(b))));
       if (action.stdin) stdin = await prepareCliStdin(workspace.path, action.stdin, this.options.dataRoot, signal);
       invocation = { executable, args, cwd, execution: host ? 'host' : 'sandbox', environmentHash, ...(stdin ? { stdin: stdin.plan } : {}) };
-      if (stdin && repeatedCliFailures(work, action, { ...stdin.plan, environmentHash }) >= 2) throw new LocalToolError('CLI_REPEAT_FAILURE_LIMIT');
+      if (stdin && repeatedCliFailures(work, action, { ...stdin.plan, environmentHash }) >= knownCliFailureLimit) throw new LocalToolError('CLI_REPEAT_FAILURE_LIMIT');
       let hostRead: LocalStartedMetadata['hostRead'];
       if (host) {
         const executableHash = await executableDigest(executable, signal);
@@ -560,7 +560,8 @@ export class LocalRuntime {
           const commandDigest = digest(JSON.stringify({ plan, action, requestHash: op.requestHash, workId: work.id, epoch: work.epoch, goalVersion: work.goalVersion }));
           const now = (this.options.clock ?? Date.now)();
           if (!op.approval) {
-            const approval: HostApproval = { id: randomUUID(), digest: commandDigest, plan, status: 'pending', expiresAt: Math.min(now + 600_000, work.deadline ?? Infinity, op.deadline ?? Infinity) };
+            const approval: HostApproval = { id: randomUUID(), digest: commandDigest, plan, status: 'pending',
+              expiresAt: Math.min(now + hostApprovalLifetimeMs, work.deadline ?? Infinity, op.deadline ?? Infinity) };
             const prepared = { result: { ok: false, code: 'HOST_APPROVAL_REQUIRED', data: {} }, settled: true, effectsKnown: true };
             await this.journal.write({ operationId: op.id, sessionId, phase: 'settled', completion: prepared });
             finishPreparation();

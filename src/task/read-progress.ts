@@ -56,6 +56,11 @@ export function countReadOperation(work: Intent): void {
     progress.operationsWithoutProgress = (progress.operationsWithoutProgress ?? 0) + 1;
 }
 
+export function readStallDeadline(work: Intent): number | undefined {
+  const lastAdvancedAt = work.readProgress?.lastAdvancedAt;
+  return lastAdvancedAt === undefined ? undefined : lastAdvancedAt + readStallMs;
+}
+
 export function readFinalizationReason(work: Intent, at: number): ReadFinalizationReason | undefined {
   const progress = work.readProgress;
   if (progress?.finalization) return progress.finalization.reason;
@@ -64,7 +69,8 @@ export function readFinalizationReason(work: Intent, at: number): ReadFinalizati
   if (!progress) return;
   if (progress.duplicateOutputs >= 2) return 'duplicateRead';
   if ((progress.operationsWithoutProgress ?? 0) >= readExplorationLimit) return 'coverageStalled';
-  if (progress.lastAdvancedAt !== undefined && at >= progress.lastAdvancedAt + readStallMs) return 'deadline';
+  const deadline = readStallDeadline(work);
+  if (deadline !== undefined && at >= deadline) return 'deadline';
 }
 
 export function beginReadFinalization(work: Intent, at: number, protocolFailure?: 'evidenceProtocol'): void {
@@ -75,8 +81,7 @@ export function beginReadFinalization(work: Intent, at: number, protocolFailure?
 export function readProgressWake(work: Intent, at: number): number | undefined {
   if (work.status !== 'inflight' || work.readProgress?.finalization) return;
   if (readFinalizationReason(work, at)) return at;
-  const advanced = work.readProgress?.lastAdvancedAt;
-  return advanced === undefined ? undefined : advanced + readStallMs;
+  return readStallDeadline(work);
 }
 
 interface Coverage { sourceId: string; sourceVersion: string; start: number; end: number }

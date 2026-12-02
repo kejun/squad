@@ -4,7 +4,7 @@ import { hostSessionMatches } from './host-session.js';
 import { evidencePageFeedback, evidenceSource, selectEvidenceReadPosition, type EvidenceStream } from './task/evidence.js';
 import { verificationActionProblem } from './task/verification.js';
 import { countReadOperation, readFinalizationReason } from './task/read-progress.js';
-import { repeatedCliFailures } from './cli-failure.js';
+import { knownCliFailureLimit, repeatedCliFailures } from './cli-failure.js';
 import { unconfinedEffectsKey, type ResourceLease } from './local-resource-policy.js';
 import { savedToolCallPurpose } from './tool-call-purpose.js';
 /** Persisted child-operation contract. This module has no filesystem, process or network I/O. */
@@ -40,6 +40,7 @@ export interface HostApproval {
   id: string; digest: string; plan: HostCommandPlan; expiresAt: number; sessionGrantId?: string;
   status: 'pending' | 'approved' | 'denied' | 'expired';
 }
+export const hostApprovalLifetimeMs = 10 * 60_000;
 interface HostReadVerification { verifier: string; binding: string }
 export interface HostReadAuthorization extends HostReadVerification {
   kind: 'registered_read';
@@ -325,12 +326,11 @@ export function localEventProblem(c: TaskContext, e: TaskEvent, budget: (work: I
         return 'EVIDENCE_ARTIFACT_NOT_ALLOWED';
       if (work.payload.resultAggregation === 'group' && event.action.type !== 'readArtifact') return 'AGGREGATION_READ_ONLY';
       if (localUnsettled(work)) return 'LOCAL_OPERATION_PENDING';
-      if (event.action.type === 'runCli' && repeatedCliFailures(work, event.action) >= 2) return 'CLI_REPEAT_FAILURE_LIMIT';
+      if (event.action.type === 'runCli' && repeatedCliFailures(work, event.action) >= knownCliFailureLimit) return 'CLI_REPEAT_FAILURE_LIMIT';
       if (isSavedRead(event.action) && event.workspaceId !== undefined) return 'INVALID_LOCAL_REQUEST';
       if (event.action.type === 'verifyWorkspace' && work.kind !== 'check') return 'WORKSPACE_VALIDATION_NOT_ALLOWED';
       if (['runCli', 'verifyWorkspace', 'readWorkspaceText'].includes(event.action.type) && !event.workspaceId) return 'WORKSPACE_REQUIRED';
-      if (resourcePlanProblem(event)) return resourcePlanProblem(event);
-      return verificationActionProblem(work, event.action, event.workspaceId);
+      return resourcePlanProblem(event) ?? verificationActionProblem(work, event.action, event.workspaceId);
     case 'LOCAL_REJECTED':
       return op?.status === 'queued' && op.parentAttempt === event.parentAttempt && event.result?.ok === false ? null : 'LOCAL_NOT_QUEUED';
     case 'LOCAL_CLAIM': {
@@ -356,7 +356,8 @@ export function localEventProblem(c: TaskContext, e: TaskEvent, budget: (work: I
         || op.action.type !== 'runCli' || op.action.execution !== 'host') return 'HOST_APPROVAL_NOT_PREPARABLE';
       const a = event.approval, p = a?.plan;
       if (!a || a.sessionGrantId !== undefined || a.status !== 'pending' || typeof a.id !== 'string' || !a.id || a.id.length > 512 || !/^[a-f0-9]{64}$/.test(a.digest)
-        || !Number.isSafeInteger(a.expiresAt) || a.expiresAt <= e.at || a.expiresAt > e.at + 600_000 || work.deadline !== null && a.expiresAt > work.deadline || op.deadline !== undefined && a.expiresAt > op.deadline
+        || !Number.isSafeInteger(a.expiresAt) || a.expiresAt <= e.at || a.expiresAt > e.at + hostApprovalLifetimeMs
+        || work.deadline !== null && a.expiresAt > work.deadline || op.deadline !== undefined && a.expiresAt > op.deadline
         || !p || !validLocalAction({ type: 'runCli', executable: p.executable, args: p.args, cwd: p.cwd })
         || (op.action.stdin === undefined ? p.stdin !== undefined : !p.stdin || p.stdin.path !== op.action.stdin.path
           || Object.keys(p.stdin).some(key => !['path', 'sha256', 'bytes'].includes(key))

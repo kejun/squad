@@ -43,7 +43,7 @@ const controls = [
     anchor: 'if (expected && expected.cliSnapshot !== saved.cliSnapshot) return undefined;',
     replacement: '// Negative control: do not bind actual input identity.', args: model, oracle: 'assertChangedInputEvidenceRejected' },
   { name: 'unlimited-identical-input-failures', file: 'src/local-runtime.ts',
-    anchor: "if (stdin && repeatedCliFailures(work, action, { ...stdin.plan, environmentHash }) >= 2) throw new LocalToolError('CLI_REPEAT_FAILURE_LIMIT');",
+    anchor: "if (stdin && repeatedCliFailures(work, action, { ...stdin.plan, environmentHash }) >= knownCliFailureLimit) throw new LocalToolError('CLI_REPEAT_FAILURE_LIMIT');",
     replacement: '// Negative control: do not limit known repeated input failures.', args: bdd('@BT_Y152'), oracle: 'CliInputEvidenceAcceptance.assertRepeat' },
   { name: 'expanded-fixed-check-stdin', file: 'src/task/verification.ts',
     anchor: ' && action.stdin === undefined;', replacement: ';', args: model, oracle: 'assertFixedCheckRejectsAddedStdin' },
