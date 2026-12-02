@@ -17,9 +17,10 @@ import type { ArtifactReference, ArtifactSource, ArtifactSourceMetadata } from '
 import type { HostAcquisition } from './resource-acquisition.js';
 import { collectExecutionMemory, rememberFinishedExecution, taskExecutionMemory } from './execution-memory.js';
 import type { ToolInventorySnapshot } from './tool-inventory.js';
-import { processingWindow, progressCoordinationAllowed, resiliencePolicy, taskHumanGate } from './task/resilience.js';
+import { processingWindow, progressCoordinationAllowed, resiliencePolicy, taskHumanGate, windowExpired } from './task/resilience.js';
 import { handoffReady, nextTaskWake, pendingWork, readFinalizationWake, windowExpiryUnobserved } from './task/scheduling.js';
 import { permissionProblem } from './task/policy.js';
+import { canonicalEvidenceRead } from './task/evidence.js';
 import type { ToolLoopCall, ToolLoopObservation } from './task/tool-loop.js';
 import type { DeletionIntent, SavedRoomDeletion } from './room-deletion.machine.js';
 import { runtimeCleanupPlan } from './runtime-ownership.js';
@@ -62,6 +63,8 @@ export class TeamEngine {
   private storageFault = false;
   private readonly instanceId = randomUUID();
   private pendingObservations: DebugFrame[] | null = null;
+  private readonly toolAdmissionWaiters = new Map<string, Set<(context: TaskContext) => void>>();
+  private pendingTaskUpdates: Map<string, TaskContext> | undefined;
   private observationTransaction: string | null = null;
   get healthy(): boolean { return !this.storageFault; }
   constructor(readonly store: Store, readonly config: TeamConfig, private readonly clock: () => number = Date.now,
@@ -99,6 +102,7 @@ export class TeamEngine {
     }
     else if (activate && !tx.room.activeTaskId) tx.room.activeTaskId = id;
     tx.setSchedule?.(id, this.schedule(snapshot, tx.room));
+    this.pendingTaskUpdates?.set(id, snapshot.context);
   }
 
   private startNextQueuedTask(tx: Transaction) {
@@ -113,6 +117,9 @@ export class TeamEngine {
   private transact<T>(roomId: string, fn: (tx: Transaction) => T, proof?: DeletionSettlementProof): T {
     if (this.storageFault) throw new Error('Storage fault: reopen engine before dispatching more work');
     const observations: DebugFrame[] = [];
+    const waiters = this.toolAdmissionWaiters.get(roomId);
+    const updates = waiters?.size ? new Map<string, TaskContext>() : undefined;
+    this.pendingTaskUpdates = updates;
     this.pendingObservations = this.observe ? observations : null;
     this.observationTransaction = this.observe ? randomUUID() : null;
     let result: T;
@@ -129,13 +136,49 @@ export class TeamEngine {
       if (!(error instanceof RoomDeletionError)) this.storageFault = true;
       throw error;
     }
-    finally { this.pendingObservations = null; this.observationTransaction = null; }
+    finally { this.pendingObservations = null; this.observationTransaction = null; this.pendingTaskUpdates = undefined; }
+    if (waiters && updates) for (const context of updates.values()) for (const notify of waiters) notify(context);
     // The commit already succeeded. Observer failures cannot poison the engine or its receipt.
     for (const observation of observations) {
       try { this.observe?.(roomId, observation); } catch { /* The next read supplies the current baseline. */ }
     }
     return result;
   }
+  /** Observe committed changes only. A wakeup grants no permission to execute the tool. */
+  async waitForToolAdmissionGate(roomId: string, taskId: string, work: Pick<Intent, 'id' | 'attempt' | 'epoch' | 'goalVersion'>,
+    signal: AbortSignal): Promise<boolean> {
+    signal.throwIfAborted();
+    const liveAttempt = (context: TaskContext) => {
+      const current = context.intents.find(item => item.id === work.id);
+      const at = this.clock();
+      return !context.stopped && context.outcome === null && work.epoch === context.epoch && work.goalVersion === context.goalVersion
+        && current?.status === 'inflight' && current.attempt === work.attempt && !windowExpired(context, at)
+        && (current.deadline === null || at < current.deadline);
+    };
+    const context = this.view(roomId, taskId)?.context;
+    if (!context || !liveAttempt(context)) return false;
+    if (!taskHumanGate(context)) return true;
+    const waiters = this.toolAdmissionWaiters.get(roomId) ?? new Set<(context: TaskContext) => void>();
+    this.toolAdmissionWaiters.set(roomId, waiters);
+    return new Promise((resolveWait, rejectWait) => {
+      const remove = () => {
+        waiters.delete(notify);
+        if (!waiters.size) this.toolAdmissionWaiters.delete(roomId);
+        signal.removeEventListener('abort', abort);
+      };
+      const abort = () => { remove(); rejectWait(signal.reason); };
+      const notify = (updated: TaskContext) => {
+        if (updated.taskId !== taskId) return;
+        const live = liveAttempt(updated);
+        if (live && taskHumanGate(updated)) return;
+        remove();
+        resolveWait(live);
+      };
+      waiters.add(notify);
+      signal.addEventListener('abort', abort, { once: true });
+    });
+  }
+
   roomDeletion(roomId: string): SavedRoomDeletion | undefined {
     return 'readDeletion' in this.store ? deletionStore(this.store).readDeletion(roomId) : undefined;
   }
@@ -524,9 +567,11 @@ export class TeamEngine {
     return this.send(roomId, taskId, { type: 'REVOKE_HOST_SESSION', id: commandId, at: this.clock(), grantId,
       fence: { epoch: c.epoch, goalVersion: c.goalVersion } });
   }
-  requestLocal(roomId: string, taskId: string, intentId: string, parentAttempt: number, action: LocalAction, messages: LocalMessage[], workspaceId?: string, resources?: LocalResourcePolicy, gatewayBinding?: GatewayBinding): LocalOperation {
-    const work = this.view(roomId, taskId)?.context.intents.find(i => i.id === intentId);
-    if (!work) throw new Error('UNKNOWN_WORK');
+  requestLocal(roomId: string, taskId: string, intentId: string, parentAttempt: number, requested: LocalAction, messages: LocalMessage[], workspaceId?: string, resources?: LocalResourcePolicy, gatewayBinding?: GatewayBinding): LocalOperation {
+    const context = this.view(roomId, taskId)?.context;
+    const work = context?.intents.find(i => i.id === intentId);
+    if (!context || !work) throw new Error('UNKNOWN_WORK');
+    const action = requested.type === 'readEvidence' ? canonicalEvidenceRead(context, work, requested) : requested;
     const operationId = `${intentId}:local:${work.localCheckpoint?.nextOperation ?? 0}`;
     const requestHash = fingerprint({ action, ...(gatewayBinding ? { gatewayBinding } : {}), workspaceId: workspaceId ?? null, namespace: this.localNamespace(roomId, taskId), ...(resources ? { resources } : {}) });
     // A rejected action creates no operation. A different action at that slot needs its own receipt.

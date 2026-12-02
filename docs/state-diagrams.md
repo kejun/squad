@@ -1452,6 +1452,8 @@ stateDiagram-v2
 发现回执是资料，不改变调度权限。停止、过期、旧目标、禁用成员及恢复兼容性均由已有模型守卫处理；重启后无启动日志可按既有只读操作恢复规则重新领取。发现无需工作区租约，且与 listSkills 相同不消耗执行额度。模型层先以真实 taskMachine 的持久化往返验证以上边界，再接入文件系统和提示词。
 ## 并行分片生命周期
 
+已耗尽网页工具重选的分片沿用[真实分片结算与归并路径](implementation/partition-tool-recovery.md)，符合已有材料的条件时保存部分结果和原因（BT_Y260–Y262）。
+
 类型：真实 XState 的上下文生命周期，复用 discussion 并行执行通道；所有者为 src/task/reducer.ts、src/task/map-reduce.ts 与 src/task/discussion.ts。顶层仍为 running，不新增虚构状态。验收 BT_Q01–BT_Q06。
 
 ```mermaid
@@ -2396,7 +2398,7 @@ stateDiagram-v2
 | 独立 roomDeletionMachine：删除屏障、全历史清单、逐项清理、核对与无正文墓碑；内存与文件模式的网页和任务记录同库 | [安全删除](implementation/kej-114-deletion.md)，BT_X01–X27 |
 | 网页投影：明确人类门、固定版本下载、确认删除/进度/重试/缓存退休 | [网页恢复](implementation/kej-113-114-ui.md)，BT_Y81–Y101、BT_Y107 |
 | 独立进程监督模型与可信路由：健康检测、终止宽限、退避重启、当前任务身份与授权传递 | [宿主守卫](implementation/kej-113-host.md)，BT_Z100–Z106、BT_Z108 |
-| taskMachine权限门context：宿主批准期限与固定任务窗口独立，沉默不代答 | [宿主授权门](implementation/host-approval-gates.md)，BT_Y102–Y106 |
+| taskMachine权限门context：宿主批准期限与固定任务窗口独立，已领取分片的工具准入等待已提交的明确决定 | [宿主授权门](implementation/host-approval-gates.md)，BT_Y102–Y106、BT_Y242–Y245 |
 | 配置恢复门context：不兼容执行配置只接受可执行的跳过/停止，内容包与独立清理保留 | [配置恢复门](implementation/configuration-recovery-gate.md)，BT_Y108–Y110 |
 
 #### 固定处理窗口与独立清理
@@ -2625,6 +2627,8 @@ flowchart LR
 单分片试用复用现有工作意图和队列。只有同一条确定适用的路线等待首个回执。条件未知或作用域不同的分片按普通调度推进。外部读取通过原工作意图、领取、额度、宿主审批和结果核对流程执行。文档级反证只限制该文档并阻止本批从该次试用推广，共享条件需要独立反证才会停用。反馈绑定当前路线版本、回执和尝试。停止仍保留已结算反证，旧轮次和迟到结果沿用现有隔离。固定版本分片保留原结果、回执和发布身份。发布与后台写入各自提交，重启可重放，房间删除随会话清除。
 
 ### 执行证据分页与收尾
+
+网页请求 ID 唯一映射到授权范围内的当前证据时，在保存查读指纹前转换为规范回执。见[查读身份处理图](requirements/evidence-operation-alias.md#查读意图处理图)（BT_L174–L175）。
 
 对 11:00:11 以 `partial` 结束的事件，用户记录了 108 次模型请求、32 次宿主命令和 14 个工作意图。原始非法参数未留存。主分支 `d89183a` 的最小复现分别得到协助者读取自身来源时的 `EVIDENCE_UNAVAILABLE`、末页回传 `null` 时的 `cursor` 字段错误，以及重复首页的两次普通额度扣减。宿主批准、沙箱 DNS 和内网网页的 `resource_mismatch` 沿用各自的执行边界。
 

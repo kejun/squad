@@ -124,7 +124,7 @@ function canReevaluate(c: TaskContext, at: number): MapPartitionRun | undefined 
   if (!plan?.queue || plan.resultAggregation || c.stopped || c.outcome !== null || round!.epoch !== c.epoch || round!.goalVersion !== c.goalVersion
     || round!.status === 'cancelled' || c.usage.retries >= c.config.limits.retries
     || c.intents.some(work => work.discussionId === round!.id && work.kind === 'discussionSummary' && work.status === 'inflight')) return undefined;
-  return plan.queue.find(part => ['failed', 'partial', 'timeout'].includes(part.status)
+  return plan.queue.find(part => part.reason !== 'TOOL_RECOVERY_EXHAUSTED' && ['failed', 'partial', 'timeout'].includes(part.status)
     && at < partitionDeadline(c, part, c.intents.find(work => work.id === part.workId))
     && !c.intents.some(work => work.id === part.workId && (work.replay === 'unsafe' || localPhysicalPending(work)))
     && c.config.bots.some(bot => bot.id !== c.owner && !!newPartitionMethod(c, part, bot.id)) && queueBudget(c, 1));
@@ -256,9 +256,11 @@ export function recordMapResult(c: TaskContext, e: TaskEvent, work: Intent, resu
   round.results.push({ ...result, id, partitionId: part.partitionId, attempt: part.attempt, workId: work.id });
   part.status = result.status === 'success' ? 'succeeded' : result.status;
   delete part.reason;
-  if (result.reason) part.reason = result.reason;
+  const recoveryExhausted = e.type === 'WORK_FAILED' && e.code === 'TOOL_RECOVERY_EXHAUSTED';
+  if (recoveryExhausted) part.reason = 'TOOL_RECOVERY_EXHAUSTED';
+  else if (result.reason) part.reason = result.reason;
   part.resultRef = id;
-  if (transient && current(c) && part.attempt < 2 && e.at < partitionDeadline(c, part, work)
+  if (transient && !recoveryExhausted && current(c) && part.attempt < 2 && e.at < partitionDeadline(c, part, work)
     && c.usage.retries < c.config.limits.retries && queueBudget(c, 1) && !localPhysicalPending(work)) {
     part.status = 'queued'; delete part.workId; delete part.target; delete part.resultRef;
     c.usage.retries++;

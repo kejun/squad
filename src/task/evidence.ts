@@ -96,8 +96,23 @@ export function evidenceSource(c: TaskContext, work: Intent, id: string): Eviden
 
 type EvidenceRead = Extract<LocalAction, { type: 'readEvidence' }>;
 
+/** Resolve a Web request identity only for the existing read authority. Canonical identities take precedence. */
+export function canonicalEvidenceRead(c: TaskContext, work: Intent, read: EvidenceRead): EvidenceRead {
+  const id = read.sourceOperationId;
+  if (c.intents.some(source => source.goalVersion === c.goalVersion && (source.localOperations?.some(op => op.id === id)
+    || source.hostAcquisitions?.some(receipt => receipt.id === id)))) return read;
+  const matches = savedAcquisitions(c).filter(receipt => receipt.source === 'webFetch' && receipt.operationId === id);
+  if (matches.length !== 1) return read;
+  const receipt = matches[0]!;
+  const source = c.intents.find(item => item.id === receipt.workId);
+  if (receipt.epoch !== c.epoch || !source || !canReadSourceWork(c, work, source, receipt.id)
+    || !['acquired', 'incomplete'].includes(receipt.status) || webAcquisitionError(receipt)) return read;
+  return { ...read, sourceOperationId: receipt.id };
+}
+
 /** The reducer freezes the first unread position using only authorized, saved pages. */
-export function selectEvidenceReadPosition(c: TaskContext, work: Intent, read: EvidenceRead): EvidenceRead {
+export function selectEvidenceReadPosition(c: TaskContext, work: Intent, requested: EvidenceRead): EvidenceRead {
+  const read = canonicalEvidenceRead(c, work, requested);
   if (read.position !== 'next' || !evidenceSource(c, work, read.sourceOperationId)) return read;
   const { position: _position, ...action } = read;
   const progress = evidencePageFeedback(c, work, { ...action, cursor: null });
