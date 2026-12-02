@@ -711,7 +711,7 @@ export function reduce(original: TaskContext, e: TaskEvent): TaskContext {
         if (localPhysicalPending(work) || work.replay === 'unsafe') { work.status = 'uncertain'; c.reason = 'Reconcile uncertain external result'; }
         else if (isBoundedCheck(work) && deliveryInterruptionPending(c)) release(c, work.id);
         else {
-          if (isBoundedCheck(work) && work.requestCount > 0 && !hasDeliveryRetryPermit(c, work)) reserveDeliveryRetry(c, work);
+          if (isBoundedCheck(work) && !webRecoveryExhausted(work) && work.requestCount > 0 && !hasDeliveryRetryPermit(c, work)) reserveDeliveryRetry(c, work);
           work.status = 'pending';
           if (work.kind === 'interpretation') c.inputAnalyses!.find(input => input.workId === work.id)!.status = 'pending';
         }

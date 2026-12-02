@@ -72,6 +72,27 @@ export function modelRecoveryExhaustedRestart() {
   assert.equal(m.c.outcome, 'partial');
   return m;
 }
+export function modelRecoveryExhaustedCheckRestart(checks: number) {
+  const m = new LocalModel(input => { input.config.limits.checks = checks; });
+  assert(m.send({ type: 'DELIVER', workId: m.work.id, fence: m.work, attempt: m.work.attempt, text: '等待检查的候选', artifactIds: [] }).ok);
+  const check = m.c.intents.find(work => work.kind === 'check' && work.status === 'pending')!;
+  assert(m.send({ type: 'CLAIM', intentId: check.id }).ok);
+  m.work = m.c.intents.find(work => work.id === check.id)!;
+  assert(recordFailure(m, consumeWeb(m, 1, route)).ok);
+  assert(recordFailure(m, consumeWeb(m, 2, route)).ok);
+  assert(recordFailure(m, consumeWeb(m, 3, route)).ok);
+  const usage = structuredClone(m.c.usage);
+  assert(m.send({ type: 'RECOVER', config: m.c.config }).ok);
+  assert(m.send({ type: 'CLAIM', intentId: m.work.id }).ok);
+  const reclaimed = m.c.intents.find(work => work.id === check.id)!;
+  assert.equal(reclaimed.attempt, 2);
+  assert.equal(m.send({ type: 'CONSUME', intentId: reclaimed.id, fence: reclaimed, attempt: reclaimed.attempt }).code, 'TOOL_RECOVERY_EXHAUSTED');
+  assert(m.send({ type: 'WORK_FAILED', intentId: reclaimed.id, fence: reclaimed, attempt: reclaimed.attempt,
+    code: 'TOOL_RECOVERY_EXHAUSTED', transient: false, reason: '已保存网页路线耗尽' }).ok);
+  assert.deepEqual(m.c.usage, usage);
+  assert.equal(m.c.intents.find(work => work.id === check.id)?.status, 'done');
+  return m;
+}
 export function modelRecoveryFailureWithNoBudget() {
   const m = recoveryModel(), id = consumeWeb(m, 1, route), usage = structuredClone(m.c.usage);
   m.c.config.limits.ordinary = m.c.usage.ordinary;
@@ -151,8 +172,9 @@ export function modelRecoveryReservation({ m, work, id } = preparedRecoveryReser
 export function toolRecoveryModelGate() {
   modelRecoveryAllowed(); modelRecoveryBound(); modelRecoveryRestart(); modelRecoveryReservation();
   modelRecoveryIndependentRoutes(); modelRecoveryFailureWithNoBudget(); modelRecoveryExhaustedRestart();
+  modelRecoveryExhaustedCheckRestart(3); modelRecoveryExhaustedCheckRestart(12);
   for (const boundary of Object.keys(boundaryCodes)) modelRecoveryBoundary(boundary);
-  return { paths: 14, persistence: 'each public event' };
+  return { paths: 16, persistence: 'each public event' };
 }
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href)
   console.log(JSON.stringify(toolRecoveryModelGate()));

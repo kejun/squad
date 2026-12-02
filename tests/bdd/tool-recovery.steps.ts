@@ -1,11 +1,13 @@
 import assert from 'node:assert/strict';
 import { Given, When, Then } from '@cucumber/cucumber';
 import { webRecoveryAcceptance, webRecoveryResumeAcceptance, type RecoveryCase } from '../tool-recovery-acceptance.js';
-import { modelRecoveryBound, modelRecoveryExhaustedRestart, modelRecoveryFailureWithNoBudget, modelRecoveryIndependentRoutes, modelRecoveryRestart, modelRecoveryBoundary, modelRecoveryReservation, preparedRecoveryFeedback, preparedRecoveryReservation } from '../tool-recovery-model-fixture.js';
-import { webExhaustedRestartAcceptance, webFailureAtBudgetAcceptance } from '../web-read-acceptance.js';
+import { modelRecoveryBound, modelRecoveryExhaustedCheckRestart, modelRecoveryExhaustedRestart, modelRecoveryFailureWithNoBudget, modelRecoveryIndependentRoutes, modelRecoveryRestart, modelRecoveryBoundary, modelRecoveryReservation, preparedRecoveryFeedback, preparedRecoveryReservation } from '../tool-recovery-model-fixture.js';
+import { prepareWebExhaustedRestart, webExhaustedRestartAcceptance, webFailureAtBudgetAcceptance } from '../web-read-acceptance.js';
 import type { SpecWorld } from './steps.js';
 const states = new WeakMap<SpecWorld, { role?: string; boundary?: string; scenario?: RecoveryCase; feedback?: ReturnType<typeof preparedRecoveryFeedback>; reserved?: ReturnType<typeof preparedRecoveryReservation>; result?: Awaited<ReturnType<typeof webRecoveryAcceptance>>; model?: ReturnType<typeof modelRecoveryRestart>; reservation?: ReturnType<typeof modelRecoveryReservation>;
   noBudget?: Awaited<ReturnType<typeof webFailureAtBudgetAcceptance>>;
+  checkLimit?: number;
+  recovering?: ReturnType<typeof prepareWebExhaustedRestart>;
   recovered?: Awaited<ReturnType<typeof webExhaustedRestartAcceptance>> }>();
 const state = (world: SpecWorld) => { let value = states.get(world); if (!value) { value = {}; states.set(world, value); } return value; };
 Given('{string}首先选择不适用的网页读取工具且仍有执行额度', function (this: SpecWorld, role: string) { state(this).role = role; state(this).scenario = 'fallback'; });
@@ -105,20 +107,28 @@ Then('应冻结包含阶段成果和工具失败原因的部分交付', function
   assert(!model.c.intents.some(work => work.kind === 'facilitator' && work.status === 'pending'));
 });
 
-Given('同一网页路线的最终确定失败已保存且工作尚未结算', function (this: SpecWorld) { state(this).model = modelRecoveryBound(); });
+Given('{string}同一网页路线的最终确定失败已保存且工作尚未结算', function (this: SpecWorld, role: string) {
+  const context = state(this);
+  if (role !== '负责人') context.checkLimit = role === '检查额度用完的检查员' ? 3 : 12;
+  context.recovering = prepareWebExhaustedRestart(context.checkLimit);
+});
 When('服务重启并恢复该工作', async function (this: SpecWorld) {
-  modelRecoveryExhaustedRestart();
-  state(this).recovered = await webExhaustedRestartAcceptance();
+  const context = state(this);
+  if (context.checkLimit === undefined) modelRecoveryExhaustedRestart();
+  else modelRecoveryExhaustedCheckRestart(context.checkLimit);
+  context.recovered = await webExhaustedRestartAcceptance(context.recovering!);
 });
 Then('应根据已保存的失败结算工作并保留已有资料', function (this: SpecWorld) {
   const { after, workId } = state(this).recovered!;
   assert.equal(after.intents.find(item => item.id === workId)?.status, 'done');
-  assert.match(after.reason, /WEB_TOOL_UNSUPPORTED_RESOURCE/);
+  assert([after.reason, ...after.messages.map(message => message.text)].some(text => text.includes('WEB_TOOL_UNSUPPORTED_RESOURCE')));
   assert(after.artifacts.some(item => item.id === 'prior' && item.content === '已确认的材料'));
 });
 Then('不应扣除新的额度或发出模型和网页请求', function (this: SpecWorld) {
   const { before, after, modelRequests, physical } = state(this).recovered!;
-  assert.equal(after.usage.ordinary, before);
+  assert.equal(after.usage.ordinary, before.ordinary);
+  assert.equal(after.usage.checks, before.checks);
+  assert.equal(after.usage.retries, before.retries);
   assert.equal(modelRequests, 0);
   assert.equal(physical, 0);
 });

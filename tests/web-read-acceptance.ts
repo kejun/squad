@@ -95,9 +95,14 @@ export async function webFailureAtBudgetAcceptance() {
   return { modelRequests: model.requests.length, physical: fixture.calls.length, context: harness.context() };
 }
 
-export async function webExhaustedRestartAcceptance() {
-  const config = webModelConfig(), fixture = webFixture(), harness = new Harness(config);
-  const work = harness.claim('owner');
+export function prepareWebExhaustedRestart(checks?: number) {
+  const config = webModelConfig(), fixture = webFixture();
+  if (checks !== undefined) config.limits.checks = checks;
+  const harness = new Harness(config);
+  const owner = harness.claim('owner');
+  if (checks !== undefined) assert(harness.event({ type: 'DELIVER', workId: owner.id, attempt: owner.attempt,
+    fence: owner, text: '待检查的阶段成果', artifactIds: [] }).ok);
+  const work = checks === undefined ? owner : harness.claim('check');
   const event = (body: Record<string, unknown>) => harness.event({ ...body, intentId: work.id, fence: work, attempt: work.attempt } as never);
   const webRoute = 'a'.repeat(64);
   for (const number of [1, 2, 3]) {
@@ -107,7 +112,11 @@ export async function webExhaustedRestartAcceptance() {
     assert(event({ type: 'RECORD_TOOL_FAILURE', requestId, tool: 'web_fetch', code: 'WEB_TOOL_UNSUPPORTED_RESOURCE' }).ok);
   }
   assert(harness.event({ type: 'ARTIFACT', artifact: { id: 'prior', name: '已有资料.md', content: '已确认的材料' } }).ok);
-  const before = harness.context().usage.ordinary;
+  const before = structuredClone(harness.context().usage);
+  return { config, fixture, harness, work, before };
+}
+
+export async function webExhaustedRestartAcceptance({ config, fixture, harness, work, before }: ReturnType<typeof prepareWebExhaustedRestart>) {
   harness.reopen();
   const model = scriptedModel(config, []);
   const runner = new WorkRunner(harness.engine, model.adapter, () => harness.now, undefined, fixture.tools);
