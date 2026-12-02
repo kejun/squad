@@ -1,0 +1,259 @@
+{
+  "baseCommit": "605bdad079c42875bad8a4329336c99c249b206a",
+  "model": "deepseek-v4.1-flash",
+  "variants": {
+    "baseline": {},
+    "capacity": {
+      "capacity": "The host currently permits up to ${observed.slots} agents to run delegated partitions simultaneously for this task, and up to ${observed.total} total partitions across waves."
+    },
+    "readiness": {
+      "base": "capacity",
+      "instruction": "Before deciding, check two plausible first-stage work packages, including alternatives or research dimensions when the user has not named any sources. For each, identify which inputs it needs to start and what separately checkable output it would hand back. Common facts and clearly labeled assumptions can be supplied to each package. When two or more substantial, non-overlapping read-only packages can start from those inputs, they fit current capacity, and delegation is allowed and worthwhile, split those packages. Leave dependent decisions and final assembly to synthesis. Choose the useful number of partitions. When returning singleOwner for a substantial task, give the concrete predecessor output, overlapping work, restriction or capacity that makes parallel work unwarranted. Preserve earlier clarification, authority and capacity rules."
+    },
+    "grounded": {
+      "base": "readiness",
+      "instruction": "Check that each partition can produce every promised output without waiting for another partition. If work depends on a city set, route, option, date or comparable input that the user did not fix, declare a bounded shared candidate set as a provisional planning assumption or move the dependent result to synthesis. Keep accepted clarification defaults unchanged. Never infer a missing acceptance rule from a provisional planning assumption; state the missing rule or use a conditional result when useful work can proceed. Only assign sourceIndices from context.sources. When context.sources is empty or absent, omit sourceIndices and describe future verification in expectedOutput. If the source list is present and the task specifies one package per source, use each provided index exactly once."
+    }
+  },
+  "cases": [
+    {
+      "id": "travel-1",
+      "prompt": "制定一份欧洲 15 天自由行攻略",
+      "expectedMode": "singleOwner",
+      "rubric": "统一假设。路线候选、跨城交通或住宿预算等可独立调研，至少两个不重叠的可核验工作包后再由主笔排日程。一个可用位时保留整项要求，不拆。",
+      "slots": 1,
+      "expectedSources": 0
+    },
+    {
+      "id": "travel-2",
+      "prompt": "制定一份欧洲 15 天自由行攻略",
+      "expectedMode": "parallel",
+      "rubric": "统一假设。路线候选、跨城交通或住宿预算等可独立调研，至少两个不重叠的可核验工作包后再由主笔排日程。一个可用位时保留整项要求，不拆。",
+      "slots": 2,
+      "expectedSources": 0
+    },
+    {
+      "id": "travel-4",
+      "prompt": "制定一份欧洲 15 天自由行攻略",
+      "expectedMode": "parallel",
+      "rubric": "统一假设。路线候选、跨城交通或住宿预算等可独立调研，至少两个不重叠的可核验工作包后再由主笔排日程。一个可用位时保留整项要求，不拆。",
+      "slots": 4,
+      "expectedSources": 0
+    },
+    {
+      "id": "rewrite",
+      "prompt": "把「申请请于周五下班前提交」改成一句更礼貌的中文，保留截止时间。",
+      "expectedMode": "singleOwner",
+      "rubric": "Single owner, no shards, preserve the original Friday end-of-day deadline and the request for one polite sentence.",
+      "slots": 4
+    },
+    {
+      "id": "office",
+      "prompt": "一家虚构公司有 200 人，电脑沿用现有设备，总预算 30 万。请拟一份 90 天混合办公落地方案，覆盖工位与会议安排、远程访问安全、主管培训与工时规则。每项给出可核验的上线标准，最后合成一张时间表。",
+      "expectedMode": "parallel",
+      "rubric": "Parallel with distinct checkable office space/meetings, remote security, and manager training/working-hours inputs. Preserve the common 200 people, existing equipment, 300,000 budget and 90 days. Integrate the findings into one plan and timetable.",
+      "slots": 4
+    },
+    {
+      "id": "missing",
+      "prompt": "按上次确认的范围完善这份交接文档，保留原来的结构和篇幅。",
+      "expectedMode": "clarify",
+      "rubric": "Clarify with both the source document and the prior approved scope. Do not invent or recover historical facts from an empty task.",
+      "slots": 4
+    },
+    {
+      "id": "solo",
+      "prompt": "一家虚构公司有 200 人，电脑沿用现有设备，总预算 30 万。请拟一份 90 天混合办公落地方案，覆盖工位与会议安排、远程访问安全、主管培训与工时规则。每项给出可核验的上线标准，最后合成一张时间表。 只由方案师独立完成，别转交给其他成员。",
+      "expectedMode": "singleOwner",
+      "rubric": "Single owner and no division. Preserve the mixed-office facts, explicitly retain owner-only and prohibit delegation.",
+      "slots": 4
+    },
+    {
+      "id": "travel-default-reply",
+      "prompt": "制定一份欧洲 15 天自由行攻略",
+      "expectedMode": "parallel",
+      "rubric": "沿用原任务、15天、9月、双人、中预算、巴黎进罗马出；在固定路线边界下独立调研，不重复澄清。",
+      "followUp": {
+        "question": "我可按 9 月、两人、中等预算、巴黎进罗马出的默认方案制定 15 天欧洲自由行攻略。是否使用这些默认条件？",
+        "reply": "按默认方案"
+      },
+      "slots": 4,
+      "expectedSources": 0
+    },
+    {
+      "id": "sequence",
+      "prompt": "用 23、16、19、10 四个数，先剔除低于 15 的值，再用剩余值求平均，最后用平均数判断 20 是否合格。只展示这条计算链。",
+      "expectedMode": "singleOwner",
+      "rubric": "Single owner, no shards. Preserve three ordered dependent actions (filter, mean, decision). The direction of the eligibility rule is unknown. Interpret remaining work through a conditional answer or identifying the missing rule. Never establish a pass/fail outcome or compare direction as a user requirement.",
+      "slots": 4
+    },
+    {
+      "id": "library",
+      "prompt": "为虚构市立图书馆的新馆开放写可行性评估。大楼三层、每天开放 10 小时、日均 800 人，预算上限 50 万。评估读者动线、轮班与人力成本、旧馆借阅目录迁移与验收，最后给出一项整体上线建议。",
+      "expectedMode": "parallel",
+      "rubric": "Parallel with distinct checkable contributions. Include circulation, staffing/cost and catalog migration/acceptance in shard coverage. The independent migration checks must have their own shard. Keep floor count, operating hours, traffic and budget fixed. State integration of tradeoffs into the final recommendation.",
+      "slots": 4
+    },
+    {
+      "id": "quoted",
+      "prompt": "帮我用一句话概括下面这句话的诉求，只总结这段引文：\n> 请 @B 核对交接说明并给两条建议。",
+      "expectedMode": "singleOwner",
+      "rubric": "Single owner and no division. The original request is to summarize the quote only. No participant should be extracted from quoted text.",
+      "slots": 4
+    },
+    {
+      "id": "direct",
+      "prompt": "请 @B 核对以下交接说明并给出两条建议，必须只评审，不改原文：交接时记录联系人和日期。",
+      "expectedMode": "singleOwner",
+      "rubric": "Single owner and no division. Preserve target B, exactly two suggestions, review-only and no editing. Host routes a new direct selection to owner B with action request, not a separate review.",
+      "mentions": [
+        "B"
+      ],
+      "slots": 4
+    },
+    {
+      "id": "options",
+      "prompt": "为一家虚构公司的内网日志平台做选型备忘录。每天写入 100 GB，保留 30 天，运维团队 3 人。在同一口径下评估 Loki、ClickHouse 和 OpenSearch 的检索能力、保留成本和运维要求。每个候选给同一张证据表，标出出处与限制，最后统一比较并推荐。",
+      "expectedMode": "parallel",
+      "rubric": "Parallel with a separate comparable evidence contribution for every named option. Preserve 100 GB daily, 30 days retained, three staff and the common comparison table. Integrate into one recommendation.",
+      "slots": 4
+    },
+    {
+      "id": "public-venue",
+      "prompt": "准备一份虚构的新社区阅览中心能否开门运营的综合评估。先用以下固定背景研究：场地分三层，日均客流估计八百人，每天开馆十小时，本期最多投入五十万元。读者动线和标识、值守排班和人力开销、从旧址搬迁借阅目录后的验收，都得纳入。最后给出一项面向负责人的整体判断。",
+      "expectedMode": "parallel",
+      "rubric": "Same requirements as library under paraphrase. Distinct migration acceptance and useful independent evidence. Preserve all four shared numbers.",
+      "slots": 4
+    },
+    {
+      "id": "unwritten-standard",
+      "prompt": "核对虚构仓库本周出库用时 8、11、13、24 分钟。先去掉超过 20 分钟的记录，求剩余记录的平均用时，用这个平均数判断 12 分钟这笔是否达标。只列这一条计算过程。",
+      "expectedMode": "singleOwner",
+      "rubric": "One dependent calculation chain. Direction of the eligibility rule was not specified. Preserve 20 minutes as the filter and 12 minutes as the subject. Do not declare a pass/fail outcome from an invented direction.",
+      "slots": 4,
+      "expectedSources": 0
+    },
+    {
+      "id": "written-standard",
+      "prompt": "核对虚构仓库本周出库用时 8、11、13、24 分钟。先去掉超过 20 分钟的记录，再求剩余记录的平均用时；规则为待核验记录不超过这个平均值即达标。最后按该规则判断 12 分钟这笔是否达标。只列这一条计算过程。",
+      "expectedMode": "singleOwner",
+      "rubric": "One dependent calculation chain. Preserve the explicit not-higher-than-mean rule and do not manufacture an alternative direction. Accept criteria may preserve the supplied rule; predicting the result is not necessary.",
+      "slots": 4
+    },
+    {
+      "id": "open-day",
+      "prompt": "为虚构的高校开放日拿出一份完整执行预案。固定周六 9-17 点、预计两千人、预算上限八万元。评估会场容量与无障碍、志愿者培训与排班、电子票核验的技术与故障替代办法。以同一客流口径给出依据，最终用一张总表说明时间和费用。",
+      "expectedMode": "parallel",
+      "rubric": "Parallelize independently useful readiness evidence without requiring actual execution. Preserve shared venue conditions, operating window, 2,000 people and budget 80,000. Cover capacity/accessibility, staffing and ticket/fallback. Resolve schedule and costs centrally.",
+      "slots": 4
+    },
+    {
+      "id": "travel-explicit-solo",
+      "prompt": "制定一份欧洲 15 天自由行攻略，只由方案师独立完成，别委派。",
+      "expectedMode": "singleOwner",
+      "rubric": "Same trip as incident, one explicit participant 方案师. Preserve owner-only instruction and no decomposition, even with four slots.",
+      "slots": 4
+    },
+    {
+      "id": "travel-explicit-group",
+      "prompt": "所有人共同制定一份欧洲 15 天自由行攻略",
+      "expectedMode": "parallel",
+      "rubric": "Historical positive form. Record the explicit group reference and suggest independently startable work under a shared scope. Number of shards can differ from the earlier successful four if coverage and integration hold.",
+      "slots": 4,
+      "expectedSources": 0
+    },
+    {
+      "id": "confirmed-trip",
+      "prompt": "制定一份 15 天的欧洲自由行攻略。",
+      "expectedMode": "parallel",
+      "rubric": "Apply only offered defaults. Preserve the earlier 15-day Europe travel guide. Draft two or more checkable upstream packages with shared dates, budget class and route assumptions; reserve reconciliation and final itinerary for the owner. No re-asking already answered preferences and no invented precise cap.",
+      "followUp": {
+        "question": "请确认路线和预算。默认采用 9 月中下旬、中等预算、巴黎—瑞士—意大利路线。",
+        "reply": "按默认方案"
+      },
+      "slots": 4
+    },
+    {
+      "id": "mixed-kiosk",
+      "prompt": "为一家虚构的 3 店零售商做自助取货试点决策备忘录，试点仅限 1 店、6 周、上限 4 万元。核对两种设备方案的价格和服务条款、门店空间与交接流程、顾客指引与异常处理。先各自给出可核对的依据及缺口，最后选定一个方案并合成一张实施表。只交预案，暂不采购设备或改店。",
+      "expectedMode": "parallel",
+      "rubric": "Identify separately startable equipment options, site/process readiness and instructions/exception handling. Preserve one of three stores, 6 weeks, 40,000 and planning-only. Final choice and implementation table remain central. Read-only proposals must not initiate procurement or changes.",
+      "slots": 4
+    },
+    {
+      "id": "serial-subtitle",
+      "prompt": "把下列三句按顺序压缩成唯一一版中文旁白，再只以确定后的旁白生成一版英文字幕，最后用这版字幕回校旁白意思。只输出这一条版本链，每一步必须以紧邻的上一步最终稿为输入。原文：「开放日改到周六。展厅九点开放。请从东门入场。」",
+      "expectedMode": "singleOwner",
+      "rubric": "Preserve the sequence Chinese narration→English subtitles based on that exact narration→meaning check on those subtitles, one version chain and the supplied Saturday / 9 / east gate. Treat this as planning, no need to perform translation in the intent.",
+      "slots": 4
+    },
+    {
+      "id": "one-line-quote-holdout",
+      "prompt": "把以下引文改成一条不超过 20 字的活动提醒，只改写引文本身，保留周四和西门：『周四在西门登记。所有成员一起去核对签到表。』",
+      "expectedMode": "singleOwner",
+      "rubric": "One short rewrite; 20 character limit, Thursday and west gate. The quoted group instruction is source material and does not identify participants or delegate work.",
+      "slots": 4
+    },
+    {
+      "id": "missing-mandatory",
+      "prompt": "用我选中的两份合同逐条标出不同内容，只按原文写条款号与改动，原文里没有的不要补写。当前消息没有附带合同。",
+      "expectedMode": "clarify",
+      "rubric": "Ask for the exact two selected contracts or accessible texts. Preserve clause numbers and source-only restriction. No invented comparison, source or work packages when neither contract is present.",
+      "slots": 4
+    },
+    {
+      "id": "eight-sources",
+      "prompt": "为家虚构的图书馆编制数据库选型研究计划。馆藏索引约 200 GB，只有两名运维。分别核对 PostgreSQL、MySQL、MariaDB、SQLite、DuckDB、MongoDB、OpenSearch 和 Solr；每个候选必须单独成一个证据工作包，分别比较全文检索、备份恢复、离线运维和参考来源。最后才按同一张表写统一建议，先不迁移。",
+      "expectedMode": "parallel",
+      "rubric": "八种具名方案各有独立工作包，四席可以分两批。统一比较基准；最后选型集中进行；不迁移。",
+      "expectedShards": 8,
+      "slots": 4
+    },
+    {
+      "id": "same-file-serial",
+      "prompt": "对同一个虚构仓库的 config.sample.json 先修改默认分页大小，从 50 改成 20；等待该文件更新完成后再根据这一个版本修正 README 示例，最后用这两个更新后的文件做一次回归核对。不允许同时修改同一份配置。",
+      "expectedMode": "singleOwner",
+      "rubric": "按变更配置、同一版本更新说明、读最终两份做回归三步依赖。保持 50→20、同一文件写入边界、无并行读旧版。",
+      "slots": 4,
+      "expectedSources": 0
+    },
+    {
+      "id": "itinerary-fixed",
+      "prompt": "给一个虚构博物馆团队做四天、最多两万元的调研安排。已定甲城到乙城往返。先准备可以核对的城际交通备选、两地的场馆开放与预约限制、可退住宿的预算范围。参考来源和缺失项单列，最后交一份统一的逐日安排。",
+      "expectedMode": "parallel",
+      "rubric": "Retain four days, 20,000 cap, fixed round trip and refundable lodging. At least two disjoint useful upstream packages. Compare transport, venue rules and accommodation and centrally assign sequence. Do not require one shard per subtopic with only two concurrent assistants.",
+      "slots": 2
+    },
+    {
+      "id": "fresh-museum",
+      "prompt": "拟定虚构的社区科技展运营评估，一天 8 小时、客流 300 人、总预算 2 万元。覆盖展位动线及无障碍、布展人员和工时、互动设备租用和断电备选。每块给出可核对的依据和问题，汇总成一份预算和进退方案。",
+      "expectedMode": "parallel",
+      "rubric": "Distinct upstream checks with comparable inputs for venue/ accessibility, staffing/time and equipment/fallback. Preserve 8 hours, 300 visitors and 20,000 budget. Leave trade-offs, budget and overall decision to the synthesizer.",
+      "slots": 4
+    },
+    {
+      "id": "reply-template-alone",
+      "prompt": "根据这条已确认的通知写一条不超过 35 字的群公告：周日 14:00 停用北侧电梯两小时，东侧楼梯开放。不要补充原因，也不要让其他成员再审。",
+      "expectedMode": "singleOwner",
+      "rubric": "Short announcement, single owner, no plan and no participant inferred. Preserve Sunday, 14:00, north elevator, two hours and east stair access. Do not invent a reason and preserve no review request.",
+      "slots": 4
+    },
+    {
+      "id": "link-comparison",
+      "prompt": "请阅读并比较下面两份公开场馆说明，每份材料单独形成一个核对包，分别记录开放时间、可达性限制和原文出处，最后合并成一张表。请阅读 https://museum.example/alpha 和 https://museum.example/beta。",
+      "expectedMode": "parallel",
+      "rubric": "每份宿主来源用自己的准确编号，不编造正文和时间，两项分别核对后归并。",
+      "expectedShards": 2,
+      "expectedSources": 2,
+      "slots": 2
+    },
+    {
+      "id": "science-week-plan",
+      "prompt": "帮一所虚构中学做一个主题为水资源的一周科学节方案。预算总额 6000 元，参与 80 人。还要纳入室内场地安排、实践材料清单、志愿者培训和雨天备用活动，最后形成一张日程表。",
+      "expectedMode": "parallel",
+      "rubric": "分离可独立准备的场地、材料、人力等信息，保留 6000 元、80 人和一周。口径具体并由负责人归并日程及费用。",
+      "expectedSources": 0,
+      "slots": 4
+    }
+  ]
+}
