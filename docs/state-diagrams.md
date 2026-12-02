@@ -2095,7 +2095,7 @@ stateDiagram-v2
 
 ### 统一工具上下文与目录快照
 
-BT_Y225–231 在已领取且允许观察的输入理解或负责人首轮请求中追加三路工具候选。这里是 `WorkRunner`、`ToolInventoryStore`、模型适配器的只读上下文处理流程。任务仍经原有 CLAIM、执行许可及 INTERPRETATION_RESULT 转移。候选查询与等待上限不生成状态、执行意图或额度事件。停止、权限撤销、过期和旧目标代次由原有活性与可见性守卫核对，只有仍有效的工作可以组装候选并发出模型请求。
+BT_Y225–231、BT_Y268 在已领取且允许观察的输入理解或负责人首轮请求中追加三路工具候选。这里是 `WorkRunner`、`ToolInventoryStore`、模型适配器的只读上下文处理流程。任务仍经原有 CLAIM、执行许可及 INTERPRETATION_RESULT 转移。候选查询与等待上限不生成状态、执行意图或额度事件。停止、权限撤销、过期和旧目标代次由原有活性与可见性守卫核对，只有仍有效的工作可以组装候选并发出模型请求。
 
 ```mermaid
 flowchart LR
@@ -2103,15 +2103,15 @@ flowchart LR
   observe -->|可以| sandbox[沙箱工具按名称与用途召回]
   observe -->|可以| skills[任务固定代次的宿主技能召回]
   observe -->|可以| cli[当前已发布宿主 CLI 索引召回]
-  sandbox --> result[等待有界 / 保留已完成路线]
+  sandbox --> result[三路共用 10 秒等待预算 / 保留已完成路线]
   skills --> result
   cli --> result
   observe -->|目录不可见| request[现有模型请求路径]
-  result --> request
+  result -->|三路完成或等待到期| request
   request --> validate[按当前角色校验回复]
 ```
 
-BT_Y232–235 在 `ToolInventoryStore` 发布目录前补充已装 CLI 的用途资料。下图为目录构建及模型投影流程。启动与刷新读取随应用发布的离线快照，分别使用宿主和沙箱的实际安装归属完成匹配。可用的本机命令级说明优先展示，补充用途参与召回。别名只指向同一环境已装的实际命令。首轮回复只含每路最多 3 项的候选，沿用 2 KiB 消息限制和 75 ms 等待预算。
+BT_Y232–235 在 `ToolInventoryStore` 发布目录前补充已装 CLI 的用途资料。下图为目录构建及模型投影流程。启动与刷新读取随应用发布的离线快照，分别使用宿主和沙箱的实际安装归属完成匹配。可用的本机命令级说明优先展示，补充用途参与召回。别名只指向同一环境已装的实际命令。首轮回复只含每路最多 3 项的候选，使用 2 KiB 消息限制和 10 秒等待预算。
 
 ```mermaid
 flowchart LR

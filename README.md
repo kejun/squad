@@ -138,7 +138,7 @@ npm start
 
 应用启动时扫描宿主全局技能。输入理解和可选择技能的成员在任务前缀中看到全部名称与描述。任务固定目录代次，成员可通过统一入口选择说明或已注册脚本。见[目录与 gateway 约定](docs/requirements/resident-skill-gateway.md)。
 
-输入理解和首次负责人规划同时召回沙箱工具、宿主技能和宿主 CLI。候选用于规划。注册的宿主文档读取器可通过路径、文件指纹和任务目标核验后直接运行。见[三路工具发现](docs/requirements/intent-tool-discovery.md)和[宿主只读规则](docs/requirements/verified-host-reads.md)。
+输入理解和首次负责人规划同时召回沙箱工具、宿主技能和宿主 CLI。三路共用 10 秒等待预算，齐备时立即继续，到期时使用已取得的候选。候选用于规划。注册的宿主文档读取器可通过路径、文件指纹和任务目标核验后直接运行。见[三路工具发现](docs/requirements/intent-tool-discovery.md)和[宿主只读规则](docs/requirements/verified-host-reads.md)。
 
 离线 Clidex 快照补充两种环境中已核对安装归属的 CLI 用途。模型可用 `system.describeCli` 按实际命令和环境读取有限用法示例与来源。见[离线 CLI 资料](docs/requirements/clidex-cli-catalog.md)（BT_Y232–BT_Y235）。
 

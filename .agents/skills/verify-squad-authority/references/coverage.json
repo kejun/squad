@@ -121,7 +121,7 @@
     "tests/local-model-fixture.ts": "ac44e4f22646c3a01ca091d8a405e0b593cd455005fd0586b5f46a133024667f",
     "src/catalog-bm25.ts": "2707c6242d45ece8d367ceccf2fbb3d5c6d7f2d625807d4b9160483559b95390",
     "src/catalog-bm25-worker.ts": "2159a69346168ac97568f57540c807b55807e959dda8831dd94d7e22479781ae",
-    "src/planning-tool-discovery.ts": "18ea50d7a705efbfa4c9a08610a9305e5933d025b200415180546574d92f7df5"
+    "src/planning-tool-discovery.ts": "71114735a1b08f179c8515af2533c4e4809964deb64f49f1f34643e925f665e0"
   },
   "maintenanceReviews": [
     {

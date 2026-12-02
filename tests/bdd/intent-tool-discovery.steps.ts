@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { setTimeout as delay } from 'node:timers/promises';
 import { After, Given, Then, When } from '@cucumber/cucumber';
 import type { CliCatalogEntry } from '../../src/cli-catalog.js';
 import { LocalRuntime } from '../../src/local-runtime.js';
@@ -30,6 +31,7 @@ interface Request { messages: { role: string; content: string }[] }
 interface Fixture {
   root: string; runtime: LocalRuntime; service: WebService; room: string; task?: string;
   requests: Request[]; status: { executions: number }; disabledSkills?: boolean;
+  firstRequestAt: Promise<number>;
   waitForSkill?: Promise<void>; releaseSkill?: () => void;
 }
 
@@ -44,6 +46,8 @@ const planning = (request: Request): (PlanningDiscovery & { type: string; untrus
 async function setup(world: SpecWorld, entries = catalog, sandbox = true, analysis = true, localTools = true): Promise<Fixture> {
   const root = await mkdtemp(join(tmpdir(), 'squad-intent-discovery-'));
   const requests: Request[] = [];
+  let recordFirstRequest!: (at: number) => void;
+  const firstRequestAt = new Promise<number>(resolve => { recordFirstRequest = resolve; });
   const status = { executions: 0 };
   try {
     const skills = join(root, 'skills');
@@ -60,6 +64,7 @@ async function setup(world: SpecWorld, entries = catalog, sandbox = true, analys
       const adapter = new OpenAICompatibleAdapter(config, { transport: async (_url, init) => {
         const request = JSON.parse(String(init?.body)) as Request;
         requests.push(request);
+        if (requests.length === 1) recordFirstRequest(performance.now());
         const data = fixtureWorkInput(request).context;
         const output = kind(request) === 'interpretation'
           ? { type: 'interpretation', spec: parsedIntent('request', { objective: (data.input as { rawText: string }).rawText,
@@ -72,7 +77,7 @@ async function setup(world: SpecWorld, entries = catalog, sandbox = true, analys
       }, undefined, false, runtime);
       try {
         await service.ready();
-        const f: Fixture = { root, runtime, service, room: service.createRoom().id, requests, status };
+        const f: Fixture = { root, runtime, service, room: service.createRoom().id, requests, status, firstRequestAt };
         fixtures.set(world, f);
         return f;
       } catch (error) { await service.close(); throw error; }
@@ -160,6 +165,16 @@ Given('三路可用工具中「{word}」无法提供候选', async function (thi
   const f = await setup(this, catalog, lane !== '沙箱不可用');
   if (lane === '宿主技能超时') { f.disabledSkills = true; holdCatalog(f); }
 });
+When('用户提交档案处理请求并等待首轮召回结束', { timeout: 15_000 }, async function (this: SpecWorld) {
+  const f = fixture(this), submittedAt = performance.now();
+  submit(f);
+  if (f.disabledSkills) {
+    const elapsed = await f.firstRequestAt - submittedAt;
+    assert(elapsed >= 9_950, `Tool discovery ended before its 10-second budget: ${Math.round(elapsed)} ms`);
+    f.releaseSkill?.();
+  }
+  await complete(f);
+});
 Then('该路应标明不可用且其他两路候选仍出现在首轮', function (this: SpecWorld) {
   const f = fixture(this), plan = planning(f.requests[0]!)!;
   assert.equal(plan.hostCli.candidates[0]?.command, 'z-ocr');
@@ -208,6 +223,14 @@ Then('两路候选应分别提供命令所属环境的用途并隐藏定义和�
   for (const excluded of ['/private/', '--fixture-help-only', 'helpArgs', 'scripts/run.mjs']) assert(!JSON.stringify(plan).includes(excluded));
 });
 Given('三路可用工具中宿主技能暂未返回', async function (this: SpecWorld) { holdCatalog(await setup(this)); });
+When('宿主技能在首轮召回开始一秒后返回', async function (this: SpecWorld) {
+  const f = fixture(this);
+  submit(f);
+  await f.waitForSkill;
+  await delay(1_000);
+  f.releaseSkill?.();
+  await complete(f);
+});
 When('用户在工具发现完成前停止任务', async function (this: SpecWorld) {
   const f = fixture(this);
   submit(f);
