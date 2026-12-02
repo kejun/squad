@@ -10,7 +10,7 @@ stateDiagram-v2
     state "待人工核对" as Uncertain
     state "归并或原负责人处理" as Merge
 
-    Active --> Active: RECORD_TOOL_FAILURE [可获原额度的重选反馈] / 记录确定错误
+    Active --> Active: RECORD_TOOL_FAILURE [已获准请求的确定失败] / 记录错误与路线，按该路线判定耗尽
     Active --> Partial: WORK_FAILED [可信重选耗尽且有当前分片、当前尝试的可信已保存正文] / 记录已知来源、正文摘录、失败原因和缺口
     Active --> Failed: WORK_FAILED [重选耗尽且无合格当前正文，或工作期限已到] / 复用原结算原因
     Active --> Uncertain: WORK_FAILED [副作用结果未知] / 保留原待核对状态
@@ -23,7 +23,7 @@ stateDiagram-v2
 
 ## 对应与验证
 
-原偏差是 `WORK_FAILED` 将已验证回执与失败原因一起丢在分片结算之外。使用原有的已验证回执选择、`partial` 状态和值域修正结算。分片继续交给现有队列与归并者。结算不改变 `RECORD_TOOL_FAILURE` 的两次反馈规则、工具许可或预留额度。队列的终止原因与详情原因分别保留，现有非耗尽原因仍可进入新方法重评。
+原偏差是 `WORK_FAILED` 将已验证回执与失败原因一起丢在分片结算之外。使用原有的已验证回执选择、`partial` 状态和值域修正结算。分片继续交给现有队列与归并者。同一网页路线两次失败后仍可反馈，第三次确定失败会保存并结算。工具许可和预留额度沿用既有规则。队列的终止原因与详情原因分别保留，现有非耗尽原因仍可进入新方法重评。
 
 - 真实 XState。执行 `node --import tsx tests/partition-tool-recovery-model.fixture.ts`，每个事件作持久化快照往返，八条路径通过。正向轨迹保留两条当前正文与原回执身份，归并看到同一部分结果。反向轨迹验证无正文、登录页、来自其他分片或旧尝试的正文、已过期工作、迟到回传及待核对副作用。
 - 直接场景。执行 `env TSX_TSCONFIG_PATH=tests/bdd/tsconfig.json node --import tsx node_modules/@cucumber/cucumber/bin/cucumber.js features/51_tool_recovery.feature --import 'tests/bdd/*.ts' --format summary`，26 个用例通过。正向接线使用实际 WorkRunner 和 OpenAI 兼容适配器，分别经过 MemoryStore 和 SQLite，模型与网页传输均使用受控响应。只执行两次有效读和三次故障读，既有归并保留来源，未新增重选或同分片重派。

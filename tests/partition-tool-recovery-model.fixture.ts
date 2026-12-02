@@ -15,7 +15,7 @@ function exhaustAllowedRecovery(model: ResilientPartitionModel, work: Intent) {
     assert(model.send(consume).ok);
     const feedback = model.send({ type: 'RECORD_TOOL_FAILURE', intentId: work.id, requestId, tool: 'web_fetch',
       code: 'WEB_TOOL_UNSUPPORTED_RESOURCE', attempt: work.attempt, fence: work });
-    assert.equal(feedback.code, index === 12 ? 'TOOL_RECOVERY_EXHAUSTED' : 'OK');
+    assert(feedback.ok, feedback.code);
   }
 }
 

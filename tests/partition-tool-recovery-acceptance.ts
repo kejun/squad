@@ -10,12 +10,8 @@ const readings = [
   ['https://docs.fixture.example/saved-rail.md', '可核对的铁路路线'],
   ['https://docs.fixture.example/saved-station.md', '可核对的车站时段'],
 ] as const;
-const misses = [
-  'https://docs.fixture.example/missing-rail.md',
-  'https://docs.fixture.example/missing-station.md',
-  'https://docs.fixture.example/missing-route.md',
-];
-const tools = [...readings.map(([url]) => url), ...misses];
+const missedRoute = 'https://docs.fixture.example/missing-rail.md';
+const tools = [...readings.map(([url]) => url), missedRoute, missedRoute, missedRoute];
 
 /** Only provider and webpage transport are scripted, using production adapter, admission and persistence. */
 export class PartitionToolRecoveryAcceptance extends MapReduceFixture {
@@ -53,7 +49,7 @@ export class PartitionToolRecoveryAcceptance extends MapReduceFixture {
       this.fetched.push(address);
       const content = readings.find(([resource]) => resource === address)?.[1];
       if (content) return new Response(content, { headers: { 'content-type': 'text/markdown' } });
-      assert(misses.includes(address));
+      assert.equal(address, missedRoute);
       throw new WorkFailure('web_fetch_unsupported_resource');
     } });
     this.runner = new WorkRunner(this.engine, this.adapter, () => this.now, undefined, web);
@@ -105,7 +101,7 @@ export class PartitionToolRecoveryAcceptance extends MapReduceFixture {
     assert.equal(this.modelTurns, 5);
     assert.equal(this.context().usage.ordinary, this.waitedUsage.ordinary + 1, 'Only the real last tool is charged after its model response');
     assert.equal(this.context().usage.retries, this.waitedUsage.retries);
-    assert.equal(this.sourceWork().toolRecovery?.failures.length, 2);
+    assert.equal(this.sourceWork().toolRecovery?.failures.length, 3);
     const [peer] = this.pending('assistance');
     assert(peer && peer.id !== this.sourceWork().id && peer.payload.partitionAttempt === 1);
     assert(await this.runner.runOne(this.room, this.task, peer.id));

@@ -18,7 +18,7 @@ import { evidenceCloseoutOutput, validWorkOutput, WorkFailure, type WorkAdapter,
 import { validateConfig, type ArtifactSource, type DiscussionRound, type InputAnalysis, type InputReference, type Intent, type ModelOutputIssue, type ModelService, type TeamConfig } from './types.js';
 import { inputIntentProblems } from './input-intent.js';
 import { validArtifactDrafts, validSummary } from './presentation.js';
-import { validWebFetchInput, validWebSearchInput, webFetchInputProblems, webSearchInputProblems } from './web-tools.js';
+import { webFetchInputProblems, webSearchInputProblems, type WebFetchToolInput, type WebSearchToolInput } from './web-tools.js';
 import { recoverableWebFailure } from './task/tool-recovery.js';
 import { webAcquisitionError, type HostEvidenceReference } from './resource-acquisition.js';
 import { sharedAgentBehavior } from './agent-behavior.js';
@@ -1091,24 +1091,31 @@ export class OpenAICompatibleAdapter implements WorkAdapter {
           const toolType = output.type;
           let text: string;
           let hostEvidence: HostEvidenceReference | undefined;
+          let savedWindow: { offset: number; nextOffset: number | null; totalChars: number } | undefined;
           try {
             if (output.type === 'web_search') {
               if (!canSearchWeb) throw new WorkFailure('WEB_TOOLS_NOT_ALLOWED');
               const fields = ['query', 'limit'];
               const invalid = webSearchInputProblems(output);
               if (Object.keys(output).some(key => key !== 'type' && !fields.includes(key))) invalid.push('additionalProperties');
-              if (invalid.length || !validWebSearchInput(output)) throw new ToolActionValidationError(toolType, invalid, output, fields);
+              if (invalid.length) throw new ToolActionValidationError(toolType, invalid, output, fields);
               protocol(true);
-              text = (await scope.webSearch({ query: output.query, ...(output.limit === undefined ? {} : { limit: output.limit }) }, workSignal)).text;
+              const { query, limit } = output as unknown as WebSearchToolInput;
+              text = (await scope.webSearch({ query, ...(limit === undefined ? {} : { limit }) }, workSignal)).text;
             } else {
               if (!canFetchWeb) throw new WorkFailure('WEB_TOOLS_NOT_ALLOWED');
               const fields = ['url', 'offset', 'format'];
               const invalid = webFetchInputProblems(output);
               if (Object.keys(output).some(key => key !== 'type' && !fields.includes(key))) invalid.push('additionalProperties');
-              if (invalid.length || !validWebFetchInput(output)) throw new ToolActionValidationError(toolType, invalid, output, fields);
+              if (invalid.length) throw new ToolActionValidationError(toolType, invalid, output, fields);
               protocol(true);
-              const fetched = await scope.webFetch({ url: output.url, ...(output.offset === undefined ? {} : { offset: output.offset }), ...(output.format === undefined ? {} : { format: output.format }) }, workSignal);
+              const { url, offset, format } = output as unknown as WebFetchToolInput;
+              const fetched = await scope.webFetch({ url, ...(offset === undefined ? {} : { offset }), ...(format === undefined ? {} : { format }) }, workSignal);
               text = fetched.text; hostEvidence = fetched.hostEvidence;
+              if (fetched.savedPage) {
+                const { offset, nextOffset, totalChars } = fetched.output;
+                savedWindow = { offset, nextOffset, totalChars };
+              }
             }
           } catch (error) {
             assertWorkActive();
@@ -1123,7 +1130,7 @@ export class OpenAICompatibleAdapter implements WorkAdapter {
           const result = sourceError ? { ok: false, code: sourceError, acquired: false,
             instruction: 'Use an authorized reader configured for the exact requested resource. This Web response did not provide the requested source.' } : { text };
           messages.push({ role: 'assistant', content }, receipt({
-            type: `${toolType}_result`, untrusted: true, ...result, ...(hostEvidence ? { hostEvidence } : {}),
+            type: `${toolType}_result`, untrusted: true, ...result, ...(hostEvidence ? { hostEvidence } : {}), ...(savedWindow ? { savedWindow } : {}),
           }));
           continue;
         }

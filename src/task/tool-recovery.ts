@@ -1,12 +1,23 @@
 import { localPhysicalPending, localRecoveryBlocked } from '../local-operation.js';
 import { savedAcquisitions, verifiedResourceAcquisition } from '../resource-acquisition.js';
 import { toolFailureCodes, type Intent, type TaskContext, type TaskEvent, type ToolFailureCode, type WebToolKind } from '../types.js';
-import { requestBudgetProblem } from './budget.js';
 import { discussionActive } from './facts.js';
 import { taskHumanGate, windowExpired } from './resilience.js';
 
 type Failure = Extract<TaskEvent, { type: 'RECORD_TOOL_FAILURE' }>;
-const failureLimit = 2;
+const recoveryFeedbackLimit = 2;
+
+function webRequest(c: TaskContext, requestId: string) {
+  return c.trace.find(entry => entry.event === 'CONSUME' && entry.detail === requestId);
+}
+
+/** A route has at most two feedback turns. The next settled failure is still a durable fact. */
+export function webRecoveryExhausted(work: Intent): boolean {
+  const failures = work.toolRecovery?.failures;
+  if (!failures || failures.length <= recoveryFeedbackLimit) return false;
+  const latest = failures.at(-1)!;
+  return failures.filter(item => item.webRoute === latest.webRoute).length > recoveryFeedbackLimit;
+}
 const knownFailures: Record<string, ToolFailureCode> = {
   WEB_TOOLS_NOT_CONFIGURED: 'WEB_TOOL_CONFIGURATION_UNAVAILABLE',
   WEB_TOOLS_ENV_UNAVAILABLE: 'WEB_TOOL_CONFIGURATION_UNAVAILABLE',
@@ -17,6 +28,7 @@ const knownFailures: Record<string, ToolFailureCode> = {
   web_fetch_unsupported_content_type: 'WEB_TOOL_UNSUPPORTED_RESOURCE',
   web_fetch_too_large: 'WEB_TOOL_UNSUPPORTED_RESOURCE',
   web_fetch_too_many_redirects: 'WEB_TOOL_UNSUPPORTED_RESOURCE',
+  web_fetch_disallowed_redirect: 'WEB_TOOL_UNSUPPORTED_RESOURCE',
   web_fetch_timeout: 'WEB_TOOL_TIMEOUT', web_search_timeout: 'WEB_TOOL_TIMEOUT',
   web_fetch_conversion_failed: 'WEB_TOOL_CONVERSION_FAILED',
   web_fetch_http_error: 'WEB_TOOL_HTTP_ERROR',
@@ -54,16 +66,19 @@ export function toolFailureProblem(c: TaskContext, e: Failure): string | null {
   if ((work.payload.capabilities as Record<string, unknown> | undefined)?.[capability] === false) return 'WEB_TOOLS_NOT_ALLOWED';
   const prefix = `request:${work.id}:${work.attempt}:${e.tool}:`;
   if (typeof e.requestId !== 'string' || !e.requestId.startsWith(prefix) || !/^[1-9][0-9]{0,8}$/.test(e.requestId.slice(prefix.length))
-    || !c.trace.some(entry => entry.event === 'CONSUME' && entry.detail === e.requestId)) return 'TOOL_FAILURE_REQUEST_REQUIRED';
+    || !webRequest(c, e.requestId)) return 'TOOL_FAILURE_REQUEST_REQUIRED';
+  if (work.hostAcquisitions?.some(receipt => receipt.operationId === e.requestId)) return 'TOOL_FAILURE_REQUEST_ALREADY_SETTLED';
   const failures = work.toolRecovery?.failures ?? [];
   if (failures.some(item => item.requestId === e.requestId)) return 'DUPLICATE_TOOL_FAILURE';
-  if (failures.length >= failureLimit) return 'TOOL_RECOVERY_EXHAUSTED';
-  return requestBudgetProblem(c, work);
+  if (webRecoveryExhausted(work)) return 'TOOL_RECOVERY_EXHAUSTED';
+  return null;
 }
 
 export function recordToolFailure(c: TaskContext, e: Failure): void {
   const work = c.intents.find(item => item.id === e.intentId)!;
-  (work.toolRecovery ??= { failures: [] }).failures.push({ requestId: e.requestId, tool: e.tool, code: e.code, attempt: work.attempt, at: e.at });
+  const webRoute = webRequest(c, e.requestId)?.webRoute;
+  (work.toolRecovery ??= { failures: [] }).failures.push({ requestId: e.requestId, tool: e.tool, code: e.code,
+    attempt: work.attempt, at: e.at, ...(webRoute ? { webRoute } : {}) });
 }
 
 export function ownerWebRecoveryExhausted(c: TaskContext, e: TaskEvent): boolean {
@@ -71,15 +86,16 @@ export function ownerWebRecoveryExhausted(c: TaskContext, e: TaskEvent): boolean
     || windowExpired(c, e.at) || taskHumanGate(c)) return false;
   const work = c.intents.find(item => item.id === e.intentId);
   return work?.kind === 'owner' && work.status === 'inflight' && work.replay !== 'unsafe'
-    && (work.deadline === null || e.at < work.deadline) && work.toolRecovery?.failures.length === failureLimit;
+    && (work.deadline === null || e.at < work.deadline) && webRecoveryExhausted(work);
 }
 
-/** Only this attempt's verified receipts can turn a known exhaustion into a partial partition result. */
+/** Preserve verified receipts from the attempt that exhausted its route, including after re-claim. */
 export function partitionWebRecoveryReceipts(c: TaskContext, e: TaskEvent, work: Intent) {
   if (e.type !== 'WORK_FAILED' || e.code !== 'TOOL_RECOVERY_EXHAUSTED' || e.resultUncertain || work.replay === 'unsafe'
     || work.status !== 'inflight' || e.attempt !== work.attempt || e.fence?.epoch !== work.epoch || e.fence.goalVersion !== work.goalVersion
     || c.stopped || c.outcome !== null || c.resilience?.frozen || taskHumanGate(c)
-    || work.toolRecovery?.failures.length !== failureLimit) return [];
-  return savedAcquisitions(c, work.id).filter(receipt => receipt.epoch === c.epoch && receipt.attempt === work.attempt
+    || !webRecoveryExhausted(work)) return [];
+  const failedAttempt = work.toolRecovery!.failures.at(-1)!.attempt;
+  return savedAcquisitions(c, work.id).filter(receipt => receipt.epoch === c.epoch && receipt.attempt === failedAttempt
     && receipt.at <= e.at && verifiedResourceAcquisition(receipt));
 }

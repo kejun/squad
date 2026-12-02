@@ -22,7 +22,7 @@ import { applyHostRetry, cancelHostRetries, claimHostRetryOwner, expireHostRetry
 import { deliveryEvidence } from './evidence.js';
 import { deliveryVerificationPlan } from './verification.js';
 import { preserveSourceReference } from '../input-intent.js';
-import { ownerWebRecoveryExhausted, recordToolFailure } from './tool-recovery.js';
+import { ownerWebRecoveryExhausted, recordToolFailure, webRecoveryExhausted } from './tool-recovery.js';
 import { ensureResilience, openHumanGate, decideHumanGate, executionNotStarted, freezeIncomplete, taskHumanGate, directTaskGate, answerTaskGate, syncLocalApprovalGate, recordApprovalExplanation, requiredHumanFailure, modelServiceFailureCode, authorizationFailure,
   windowExpired, requestNewWindow, archiveFrozen, beginManualContinuation, replaceProcessingWindow, adoptCleanup, settleCleanup, resiliencePolicy, processingWindow, safeFailureRetry, requeueSafeWork, settleRepairCoordination } from './resilience.js';
 import { recordAcquisition, resourceAcquisitionProblem } from '../resource-acquisition.js';
@@ -101,7 +101,7 @@ export function reduce(original: TaskContext, e: TaskEvent): TaskContext {
   ok(c); c.lastActivityAt = e.at;
   ensureResilience(c);
   if (e !== received) c.lateResults.push(received);
-  c.trace.push({ event: e.type, detail: e.id, at: e.at });
+  c.trace.push({ event: e.type, detail: e.id, at: e.at, ...(e.type === 'CONSUME' && e.webRoute ? { webRoute: e.webRoute } : {}) });
   if (e.type.startsWith('LOCAL_')) {
     const local = e as TaskEvent & LocalEvent;
     const work = c.intents.find(item => item.id === local.intentId);
@@ -537,7 +537,7 @@ export function reduce(original: TaskContext, e: TaskEvent): TaskContext {
       retireToolLoopAdmission(work);
       if (!isBoundedCheck(work)) work.requestCount = 0;
       activateReadProgress(work, e.at);
-      if (!claimHostRetryOwner(c, work, previousRequests) && work.bucket !== 'none' && !isBoundedCheck(work) && !work.readProgress?.finalization) c.usage[work.bucket]++;
+      if (!claimHostRetryOwner(c, work, previousRequests) && work.bucket !== 'none' && !isBoundedCheck(work) && !work.readProgress?.finalization && !webRecoveryExhausted(work)) c.usage[work.bucket]++;
       if (work.kind === 'interpretation') {
         c.inputAnalyses!.find(input => input.workId === work.id)!.status = 'inflight';
         if (typeof work.payload.maxPartitions === 'number') {

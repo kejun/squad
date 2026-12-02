@@ -8,6 +8,7 @@ import type { CliUsageMetadata } from './cli-catalog.js';
 export interface ReceiptSources {
   operations: readonly LocalOperation[];
   acquisitions: readonly HostAcquisition[];
+  assignedWebAcquisitions?: readonly HostAcquisition[];
   unavailableEvidenceIds?: readonly string[];
 }
 
@@ -113,7 +114,8 @@ function windowIdentity(receipt: HostAcquisition): { offset?: number; totalChars
 function webCard(message: Record<string, unknown>, sources: ReceiptSources, latest = false): Record<string, unknown> | undefined {
   const host = record(message.hostEvidence);
   const evidenceId = typeof host?.evidenceId === 'string' ? host.evidenceId : typeof host?.acquisitionId === 'string' ? host.acquisitionId : undefined;
-  const receipt = evidenceId ? sources.acquisitions.find(item => item.id === evidenceId && item.source === 'webFetch') : undefined;
+  const matches = (item: HostAcquisition) => item.id === evidenceId && item.source === 'webFetch';
+  const receipt = evidenceId ? sources.acquisitions.find(matches) ?? sources.assignedWebAcquisitions?.find(matches) : undefined;
   if (!receipt) return undefined;
   const rejected = webAcquisitionError(receipt);
   if (latest && !rejected) return undefined;
@@ -121,10 +123,14 @@ function webCard(message: Record<string, unknown>, sources: ReceiptSources, late
   if (rejected) return { type: 'web_fetch_result', untrusted: true, bodyIncluded: false, ok: false, code: rejected,
     acquired: false, hostEvidence, status: hostEvidence.status,
     ...(latest && message.code === rejected && typeof message.instruction === 'string' ? { instruction: message.instruction } : {}) };
+  const savedWindow = record(message.savedWindow);
+  const offset = wholeNumber(savedWindow?.offset), nextOffset = savedWindow?.nextOffset === null ? null : wholeNumber(savedWindow?.nextOffset);
+  const window = offset !== undefined && nextOffset !== undefined && savedWindow?.totalChars === receipt.content.length
+    ? { offset, nextOffset, totalChars: receipt.content.length } : windowIdentity(receipt);
   return { type: 'web_fetch_result', untrusted: true, bodyIncluded: false, ok: receipt.status === 'acquired',
     code: typeof message.code === 'string' ? message.code : 'WEB_FETCH_RESULT',
     hostEvidence, status: receipt.status, complete: receipt.complete, contentHash: receipt.contentHash,
-    ...windowIdentity(receipt) };
+    ...window };
 }
 
 function receiptCard(message: Record<string, unknown>, sources: ReceiptSources): Record<string, unknown> | undefined {

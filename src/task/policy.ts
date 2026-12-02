@@ -10,7 +10,7 @@ import { validInputIntent } from '../input-intent.js';
 import { assistanceRetryProblem, helpProblem, reviewWasReplaced } from './assistance.js';
 import { hostRetryProblem } from '../host-retry.js';
 import { legacyTerminalConfig, taskProtocolChanged } from './protocol.js';
-import { toolFailureProblem } from './tool-recovery.js';
+import { toolFailureProblem, webRecoveryExhausted } from './tool-recovery.js';
 import { mapClaimDeadline } from './map-queue.js';
 import { readFinalizationReason } from './read-progress.js';
 import { toolLoopEventProblem } from './tool-loop.js';
@@ -129,7 +129,7 @@ export function permissionProblem(c: TaskContext, e: TaskEvent): string | null {
       if (deadline !== null && e.at >= deadline) return 'WORK_EXPIRED';
       if (i.kind === 'tool' && !c.config.bots.find(b => b.id === i.target)?.tools.includes(String(i.payload.tool))) return 'TOOL_PERMISSION';
       if (i.kind === 'check' && !isBoundedCheck(i)) return 'CHECK_PROTOCOL_CHANGED';
-      if (i.readProgress?.finalization) return null;
+      if (i.readProgress?.finalization || webRecoveryExhausted(i)) return null;
       // Recovery can reuse the claim only until the batch has authorized its first model request.
       if (c.hostRetryBatch?.workId === i.id && c.hostRetryBatch.ownerClaimed && i.requestCount === 0) return null;
       return requestBudgetProblem(c, i);
@@ -179,6 +179,9 @@ export function permissionProblem(c: TaskContext, e: TaskEvent): string | null {
       if (!i || i.status !== 'inflight' || i.bucket === 'none') return 'WORK_NOT_INFLIGHT';
       if (i.epoch !== c.epoch || i.goalVersion !== c.goalVersion) return 'STALE_WORK';
       if (i.deadline !== null && e.at >= i.deadline) return 'WORK_EXPIRED';
+      if (webRecoveryExhausted(i)) return 'TOOL_RECOVERY_EXHAUSTED';
+      if (e.webRoute !== undefined && (!['web_search', 'web_fetch'].includes(e.capability ?? '')
+        || typeof e.webRoute !== 'string' || !/^[a-f0-9]{64}$/.test(e.webRoute))) return 'INVALID_WEB_TOOL_ROUTE';
       if (e.readFinalization) {
         const finalization = i.readProgress?.finalization;
         if (!e.fence || e.attempt !== i.attempt || c.outcome !== null || e.capability || !finalization
@@ -193,6 +196,8 @@ export function permissionProblem(c: TaskContext, e: TaskEvent): string | null {
         if (i.payload.resultAggregation === 'group') return 'AGGREGATION_READ_ONLY';
         if (!['owner', 'assistance', 'facilitator', 'check'].includes(i.kind)) return 'WEB_TOOLS_NOT_ALLOWED';
         if (c.config.webTools?.enabled === false) return 'WEB_TOOLS_DISABLED';
+        const capability = e.capability === 'web_fetch' ? 'webFetch' : 'webSearch';
+        if ((i.payload.capabilities as Record<string, unknown> | undefined)?.[capability] === false) return 'WEB_TOOLS_NOT_ALLOWED';
       }
       if (i.kind === 'check') {
         if (!isBoundedCheck(i)) return 'CHECK_PROTOCOL_CHANGED';

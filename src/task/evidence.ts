@@ -1,9 +1,10 @@
 import type { LocalAction, LocalOperation, LocalToolResult } from '../local-operation.js';
 import { localEnabled, type Intent, type TaskContext } from '../types.js';
-import { acquisitionsForOperation, savedAcquisitions, verifiedResourceAcquisition, webAcquisitionError, type HostAcquisition } from '../resource-acquisition.js';
+import { acquisitionsForOperation, resourceIdentity, savedAcquisitions, sameResourceIdentity, verifiedResourceAcquisition, webAcquisitionError, type HostAcquisition } from '../resource-acquisition.js';
 import { savedContextTextLimit } from '../budget-defaults.js';
 import { savedPageCodePoints } from '../saved-page.js';
 import { cliOutputTruncated, cliTruncationFlags } from '../cli-output.js';
+import type { WebFetchToolOutput } from '../web-tools.js';
 
 export type EvidenceStream = 'stdout' | 'stderr';
 
@@ -150,6 +151,34 @@ export function inheritedEvidencePages(c: TaskContext, work: Intent): LocalOpera
 }
 
 type EvidenceRead = Extract<LocalAction, { type: 'readEvidence' }>;
+
+interface SavedWebCapture {
+  receipt: HostAcquisition;
+  output: WebFetchToolOutput;
+  pageChars: number | undefined;
+}
+
+/** Match the active work or a specific assigned source, preferring the active work's latest reading. */
+export function savedWebCapture(c: TaskContext, work: Intent, url: string, format: 'auto' | 'raw'): SavedWebCapture | undefined {
+  const resource = resourceIdentity({ kind: 'url', url });
+  if (!resource) return;
+  const matches = savedAcquisitions(c).filter(receipt => receipt.source === 'webFetch' && receipt.epoch === c.epoch
+    && sameResourceIdentity(receipt.requestedResource, resource));
+  const current = matches.filter(receipt => receipt.workId === work.id);
+  const assigned = matches.filter(receipt => work.evidenceRefs?.includes(receipt.id));
+  for (const receipt of [...current.reverse(), ...assigned.reverse()]) {
+    const source = c.intents.find(item => item.id === receipt.workId);
+    if (!source || !canReadSourceWork(c, work, source, receipt.id)) continue;
+    let snapshot: { input?: { format?: string }; output?: WebFetchToolOutput; hostCapture?: { pageChars?: number } };
+    try { snapshot = JSON.parse(receipt.sourceSnapshot); } catch { continue; }
+    if (!snapshot?.input || (snapshot.input.format ?? 'auto') !== format) continue;
+    if (!verifiedResourceAcquisition(receipt)) return;
+    const output = snapshot.output;
+    if (!output || output.totalChars !== receipt.content.length || !Number.isSafeInteger(output.offset)
+      || !(output.nextOffset === null || Number.isSafeInteger(output.nextOffset))) return;
+    return { receipt, output, pageChars: snapshot.hostCapture?.pageChars };
+  }
+}
 
 /** Resolve a Web request identity only for the existing read authority. Canonical identities take precedence. */
 export function canonicalEvidenceRead(c: TaskContext, work: Intent, read: EvidenceRead): EvidenceRead {

@@ -4,11 +4,11 @@ import { maximumTimeoutMs } from './budget-defaults.js';
 import { cliOutputTruncated } from './cli-output.js';
 import { deliveryObservations, initialModelRequestId, publishObservation, type ExecutionObservation, type MeasurementSink, type ModelObservation } from './measurement.js';
 import { readSavedArtifact, readSavedEvidence } from './evidence-reader.js';
-import { deliveryCheckEvidence, deliveryEvidence, evidenceIndex, inheritedEvidencePages, savedEvidencePageForModel,
+import { canReadSourceWork, deliveryCheckEvidence, deliveryEvidence, evidenceIndex, inheritedEvidencePages, savedEvidencePageForModel, savedWebCapture,
   selectEvidenceReadPosition, unreadEvidenceAlternative } from './task/evidence.js';
 import { evidencePageStallLimit, readFinalizationReason, readStallDeadline, type ReadFinalization, type ReadProgress } from './task/read-progress.js';
 import { nextToolCallId } from './task/tool-loop.js';
-import { recoverableWebFailure } from './task/tool-recovery.js';
+import { recoverableWebFailure, webRecoveryExhausted } from './task/tool-recovery.js';
 import { toolLoopInputKey, toolLoopOutput } from './tool-loop-fingerprint.js';
 import { sharedToolKnowledge } from './task/tool-knowledge.js';
 import { windowExpired } from './task/resilience.js';
@@ -34,7 +34,7 @@ import type { Artifact, ArtifactDraft, Candidate, Decision, DeliveryFinding, Inp
 import { inputIntentSchema, validInputIntent } from './input-intent.js';
 import { validArtifactDrafts, validSummary } from './presentation.js';
 import { findSkills, SkillSearchFailure, type FoundSkill, type SkillSearchTransport } from './skills.js';
-import { CloudflareWebTools, validWebFetchInput, validWebSearchInput, type WebTools } from './web-tools.js';
+import { CloudflareWebTools, renderWebFetchPage, validWebFetchInput, validWebSearchInput, webSearchResultLimit, windowSavedWebCapture, type WebTools } from './web-tools.js';
 
 export type WorkOutput =
   | { type: 'interpretation'; spec: InputIntentSpec }
@@ -93,6 +93,7 @@ export interface WorkScope {
   /** Settled receipts for request projection. Absent scopes keep the original tool text. */
   receiptSources?(options?: { includeCoverage: boolean }): { operations: readonly LocalOperation[]; acquisitions: readonly HostAcquisition[];
     inheritedPages?: readonly LocalOperation[];
+    assignedWebAcquisitions?: readonly HostAcquisition[];
     unavailableEvidenceIds?: readonly string[];
     coverage?: ReturnType<typeof requiredSourceCoverage> };
   /** Frozen inputs and eligible receipts produced by this check. */
@@ -412,9 +413,13 @@ export class WorkRunner {
         if (!this.detached && !controller.signal.aborted && work.replay !== 'unsafe' && !(error instanceof WorkFailure && error.resultUncertain)) {
           const after = currentWork();
           const webFailure = this.adapter.supportsReadFinalization && (tool === 'web_fetch' || tool === 'web_search')
-            && lastWebRequest?.tool === tool && error instanceof WorkFailure ? recoverableWebFailure(tool, error.message) : undefined;
-          if (!localPhysicalPending(after)) settle(after, { value: { failed: true, code: webFailure ?? (error instanceof WorkFailure ? error.code : undefined) ?? 'TOOL_CALL_FAILED' },
-            options: { useful: false }, ...(webFailure ? { managedFailure: true } : {}) });
+            && lastWebRequest?.callId === callId && error instanceof WorkFailure ? recoverableWebFailure(tool, error.message) : undefined;
+          if (!localPhysicalPending(after)) {
+            const settled = settle(after, { value: { failed: true, code: webFailure ?? (error instanceof WorkFailure ? error.code : undefined) ?? 'TOOL_CALL_FAILED' },
+              options: { useful: false }, ...(webFailure ? { managedFailure: true } : {}) });
+            if (webFailure && settled.ok && lastWebRequest?.callId === callId)
+              settledWebFailure = { id: lastWebRequest.id, tool: lastWebRequest.tool, code: webFailure };
+          }
         }
         throw error;
       }
@@ -429,16 +434,22 @@ export class WorkRunner {
     let skillSearchSequence = 0;
     let webSequence = 0;
     let repairSequence = 0;
-    let lastWebRequest: { id: string; tool: WebToolKind } | undefined;
-    const authorizeWeb = (capability: 'web_search' | 'web_fetch', signal: AbortSignal) => {
+    let lastWebRequest: { id: string; tool: WebToolKind; callId: string } | undefined;
+    let settledWebFailure: (ToolFailureFeedback & { id: string }) | undefined;
+    const exhaustedWebFailure = () => new WorkFailure(
+      `网页工具重选次数已用尽（TOOL_RECOVERY_EXHAUSTED，${currentWork().toolRecovery!.failures.at(-1)!.code}）`,
+      false, false, undefined, 'TOOL_RECOVERY_EXHAUSTED');
+    const authorizeWeb = (capability: WebToolKind, signal: AbortSignal, route: readonly string[]) => {
       signal.throwIfAborted();
       if (this.engine.config.webTools?.enabled === false) throw new WorkFailure('WEB_TOOLS_DISABLED');
       const requestId = `${capability}:${++webSequence}`;
-      const response = send({ type: 'CONSUME', capability, intentId: work.id,
+      const callId = currentWork().toolLoop!.pending!.callId;
+      const webRoute = createHash('sha256').update(JSON.stringify([capability, ...route])).digest('hex');
+      const response = send({ type: 'CONSUME', capability, webRoute, intentId: work.id,
         id: `request:${work.id}:${work.attempt}:${requestId}`, at: this.clock(),
         fence: { epoch: work.epoch, goalVersion: work.goalVersion } });
       if (!response.ok || response.duplicate) throw new WorkFailure(response.duplicate ? 'REQUEST_ALREADY_AUTHORIZED' : response.code);
-      lastWebRequest = { id: `request:${work.id}:${work.attempt}:${requestId}`, tool: capability };
+      lastWebRequest = { id: `request:${work.id}:${work.attempt}:${requestId}`, tool: capability, callId };
       report({ phase: 'budget.authorized', requestId, category: capability });
       return lastWebRequest;
     };
@@ -467,14 +478,14 @@ export class WorkRunner {
     }, recordToolFailure: failure => {
       controller.signal.throwIfAborted();
       if (this.engine.config.webTools?.enabled === false) throw new WorkFailure('WEB_TOOLS_DISABLED');
-      if (!lastWebRequest || lastWebRequest.tool !== failure.tool) throw new WorkFailure('TOOL_FAILURE_REQUEST_REQUIRED');
-      const response = send({ type: 'RECORD_TOOL_FAILURE', intentId: work.id, requestId: lastWebRequest.id,
-        tool: failure.tool, code: failure.code, id: `tool-failure:${lastWebRequest.id}`, at: this.clock(),
+      const request = settledWebFailure;
+      if (!request || request.tool !== failure.tool || request.code !== failure.code) throw new WorkFailure('TOOL_FAILURE_REQUEST_REQUIRED');
+      const response = send({ type: 'RECORD_TOOL_FAILURE', intentId: work.id, requestId: request.id,
+        tool: failure.tool, code: failure.code, id: `tool-failure:${request.id}`, at: this.clock(),
         fence: { epoch: work.epoch, goalVersion: work.goalVersion } });
-      if (response.code === 'TOOL_RECOVERY_EXHAUSTED') {
-        throw new WorkFailure(`网页工具重选次数已用尽（${response.code}，${failure.code}）`, false, false, undefined, response.code);
-      }
       if (!response.ok) throw new WorkFailure(response.code);
+      settledWebFailure = undefined;
+      if (webRecoveryExhausted(currentWork())) throw exhaustedWebFailure();
     }, findSkills: async (query, signal) => {
       this.assertAttached();
       if (work.payload.resultAggregation === 'group') throw new WorkFailure('AGGREGATION_READ_ONLY');
@@ -495,8 +506,9 @@ export class WorkRunner {
       if (!validWebSearchInput(input)) throw new WorkFailure('invalid_web_search_input');
       const combined = AbortSignal.any([controller.signal, signal]);
       if (this.engine.config.webTools?.enabled === false) throw new WorkFailure('WEB_TOOLS_DISABLED');
-      return runToolCall('web_search', { query: input.query.trim(), limit: Math.min(input.limit ?? 5, 5) }, true, async () => {
-        authorizeWeb('web_search', combined);
+      const query = input.query.trim();
+      return runToolCall('web_search', { query, limit: Math.min(input.limit ?? webSearchResultLimit, webSearchResultLimit) }, true, async () => {
+        authorizeWeb('web_search', combined, [query]);
         const result = await this.webTools.search(input, combined);
         combined.throwIfAborted();
         return result;
@@ -505,12 +517,23 @@ export class WorkRunner {
       if (!validWebFetchInput(input)) throw new WorkFailure('invalid_web_fetch_input');
       const combined = AbortSignal.any([controller.signal, signal]);
       if (this.engine.config.webTools?.enabled === false) throw new WorkFailure('WEB_TOOLS_DISABLED');
-      const requestedResource = resourceIdentity({ kind: 'url', url: input.url });
-      return runToolCall('web_fetch', { url: input.url.trim(), offset: input.offset ?? 0, format: input.format ?? 'auto' }, true, async () => {
-        const request = authorizeWeb('web_fetch', combined);
+      const url = input.url.trim(), offset = input.offset ?? 0, format = input.format ?? 'auto';
+      const requestedResource = resourceIdentity({ kind: 'url', url });
+      const routeUrl = requestedResource?.kind === 'url' ? requestedResource.url.split('#', 1)[0]! : url;
+      return runToolCall('web_fetch', { url, offset, format }, true, async () => {
+        const request = authorizeWeb('web_fetch', combined, [routeUrl, format]);
+        if (offset > 0) {
+          const context = this.engine.view(roomId, taskId)!.context;
+          const capture = savedWebCapture(context, currentWork(context), url, format);
+          if (capture) {
+            const output = windowSavedWebCapture(capture.output, capture.receipt.content, offset, capture.pageChars);
+            return { output, text: renderWebFetchPage(output), hostEvidence: hostEvidenceReference(capture.receipt), savedPage: true as const };
+          }
+        }
         const result = { ...await this.webTools.fetch(input, combined) };
         // Reserved provenance comes only from the receipt committed below.
         delete result.hostEvidence;
+        delete result.savedPage;
         combined.throwIfAborted();
         this.assertAttached();
         if (requestedResource) {
@@ -534,7 +557,8 @@ export class WorkRunner {
             complete: capture ? capture.url === input.url.trim() && capture.totalChars === capture.content.length
               : page.offset === 0 && page.nextOffset === null,
             verifier: { id: 'squad-web-fetch', version: '1' },
-            executionSucceeded: (capture?.status ?? page.status) >= 200 && (capture?.status ?? page.status) < 300, at: this.clock(), sourceSnapshot,
+            executionSucceeded: (capture?.status ?? page.status) >= 200 && (capture?.status ?? page.status) < 300,
+            httpStatus: capture?.status ?? page.status, at: this.clock(), sourceSnapshot,
             configuration: { id: 'task-protocol', version: JSON.stringify([this.engine.config.version, this.engine.config.toolVersion]), authentication } } satisfies Parameters<typeof observeResourceAcquisition>[0];
           const receipt = observeResourceAcquisition(observation);
           const saved = this.engine.recordAcquisition(roomId, taskId, receipt);
@@ -568,9 +592,16 @@ export class WorkRunner {
       const referenced = new Set(current.evidenceRefs);
       for (const { action } of operations) if (action.type === 'readEvidence') referenced.add(action.sourceOperationId);
       const unavailableEvidenceIds = unavailableWebEvidenceIds(context, referenced);
+      const assigned = new Set(current.evidenceRefs);
+      const assignedWebAcquisitions = assigned.size ? savedAcquisitions(context).filter(receipt => {
+        if (receipt.source !== 'webFetch' || receipt.workId === current.id || receipt.epoch !== context.epoch || !assigned.has(receipt.id)) return false;
+        const source = context.intents.find(item => item.id === receipt.workId);
+        return !!source && canReadSourceWork(context, current, source, receipt.id);
+      }) : [];
       const inheritedPages = localEnabled(this.engine.config, current.target) ? inheritedEvidencePages(context, current) : [];
       return { operations, acquisitions: savedAcquisitions(context, current.id),
         ...(inheritedPages.length ? { inheritedPages } : {}),
+        ...(assignedWebAcquisitions.length ? { assignedWebAcquisitions } : {}),
         ...(unavailableEvidenceIds.length ? { unavailableEvidenceIds } : {}),
         ...(options?.includeCoverage && current.kind === 'owner' ? { coverage: requiredSourceCoverage(context) } : {}) };
     };
@@ -971,6 +1002,7 @@ export class WorkRunner {
       return response;
     };
     try {
+      if (webRecoveryExhausted(currentWork())) throw exhaustedWebFailure();
       backfillAcquisitions();
       if (hostRetry) {
         if (!scope.localTools) throw new WorkFailure('LOCAL_RUNTIME_NOT_CONFIGURED');

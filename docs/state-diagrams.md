@@ -716,7 +716,7 @@ stateDiagram-v2
 
 ### 默认网页工具
 
-对应 `BT_W01`–`BT_W14`，以下是已领取意图内部的一次请求循环，不是新增的任务顶层状态。状态机在 owner / assistance / facilitator 的 payload 中持久化 `capabilities.webSearch`、`capabilities.webFetch`。最终 check 不开放联网，保留原有 checks 预算语义。
+对应 `BT_W01`–`BT_W17`，以下是已领取意图内部的一次请求循环，不是新增的任务顶层状态。状态机在 owner / assistance / facilitator 的 payload 中持久化 `capabilities.webSearch`、`capabilities.webFetch`。最终 check 不开放联网，保留原有 checks 预算语义。
 
 **图型：适配器处理流程；所有者：`WorkRunner / CloudflareWebTools`。**
 
@@ -724,10 +724,12 @@ stateDiagram-v2
 flowchart TD
     W["已领取的模型意图返回网页工具动作"] --> P{"参数、capability与CONSUME获准"}
     P -->|否| N["无网页 I/O，沿原失败结算"]
-    P -->|是| E["重读环境文件，固定本次配置快照"]
+    P -->|是| X{"后续偏移匹配已授权完整快照"}
+    X -->|是| R["有界来源资料，无调度权限"]
+    X -->|否| E["重读环境文件，固定本次配置快照"]
     E -->|读取失败| F["WORK_FAILED：有限重试或等待用户"]
     E --> H["WorkRunner 调用搜索或抓取 SDK"]
-    H -->|成功| R["有界来源资料，无调度权限"]
+    H -->|成功| R
     H -->|超时或HTTP等失败| F
     R --> C{"后续模型请求 CONSUME 获准"}
     C -->|是| M["模型继续，输出经原事件守卫回传"]
@@ -735,12 +737,12 @@ flowchart TD
     H -->|停止| S["持久化取消并传递 AbortSignal，等实际结算"]
 ```
 
-- 两种工具每次各消耗一次普通额度；分页续读是新的抓取。后续模型请求另外计费，评审汇总的保留额度同样适用。CONSUME 校验 inflight、epoch/goalVersion、期限、工具开关与工作类型，不能由适配器绕过。
+- 两种工具每次各消耗一次原有请求额度；后续偏移优先读取当前有权使用的完整快照，刷新第一页重新抓取。后续模型请求另外计费，评审汇总的保留额度同样适用。CONSUME 校验 inflight、epoch/goalVersion、期限、工具开关与工作类型，不能由适配器绕过。
 - 使用 `agents/websearch` 的 HTTP source 和 `agents/webfetch` 的抓取、分页与渲染函数。Node 宿主用 Workers AI REST API 适配 Markdown 转换；密钥仅在运行时从环境读取，不写入任务配置、模型上下文或执行日志。
 - BT_W11–BT_W14 沿用现有意图、CONSUME、WORK_FAILED、STOP 和 RECOVER，不修改 XState。每次工具调用前重载 `.env`，更新或删除仅由文件管理的值，保留进程环境和显式注入的优先级；文件不存在时清除旧文件值，其他读取错误使本次调用失败。单次调用的搜索选项、账号、令牌与错误脱敏共用开始时的快照，HTML/PDF 转换不得中途换用另一账号；下一次请求及恢复后的请求重新读取。
-- 抓取沿用 SDK 的公共 URL、重定向、响应字节数与超时限制；正文使用 SDK 的不可信内容标记。搜索和网页内容不能改变评审名单或授予新调度权限。
+- 抓取沿用 SDK 的公共 URL、重定向及响应字节数限制。宿主用一个贯穿读取和转换的请求时限；正文使用 SDK 的不可信内容标记。搜索和网页内容不能改变评审名单或授予新调度权限。
 - 只有工作被领取后才能发出工具请求；失败保留安全代码，不伪装为零条结果。工具暂时失败可按原 WORK_FAILED 规则重试整个只读工作，受原预算限制。未配置账号不会阻止普通聊天启动。
-- 恢复时更新当前开关，并刷新 pending 和重新入队的 inflight 意图能力。途中尚未提交的模型循环可能重新搜索或抓取，重新调用可能收费；不承诺缓存或恰好一次外部请求。已结算意图不重放。
+- 恢复时更新当前开关，并刷新 pending 和重新入队的 inflight 意图能力。途中尚未提交的模型循环可能重新搜索或抓取，重新调用可能收费；已保存的授权续页复用原快照，联网调用不承诺恰好一次。已结算意图不重放。
 - 网页只观察工具开始、来源结果、失败与完成，不另建调度路径。
 
 ### 技能搜索结果解析
@@ -2366,12 +2368,12 @@ flowchart TD
 
 ### 网页失败的有界工具重选（KEJ-111）
 
-图中展示真实 taskMachine 的工作生命周期，由 `src/task/tool-recovery.ts`、`src/task/policy.ts`、`src/task/reducer.ts` 实现。验收 BT_M52–BT_M59、BT_M66–M67。沿用 running、waitingAssistance、coordinating 及现有工作身份。
+图中展示真实 taskMachine 的工作生命周期，由 `src/task/tool-recovery.ts`、`src/task/policy.ts`、`src/task/reducer.ts` 实现。验收 BT_M52–BT_M59、BT_M66–M67、BT_W18–W20。沿用 running、waitingAssistance、coordinating 及现有工作身份。
 
 ```mermaid
 stateDiagram-v2
-    inflight --> inflight: RECORD_TOOL_FAILURE [已知错误、当前身份与预算允许、已用少于2] / 保存受限错误反馈
-    inflight --> inflight: CONSUME [保留后继预算且未停止过期] / 计费并允许下一次模型请求
+    inflight --> inflight: RECORD_TOOL_FAILURE [已知错误、匹配已授权请求与当前身份] / 保存一次失败，按路线判断耗尽
+    inflight --> inflight: CONSUME [同路线未耗尽、预算可用且未停止过期] / 计费并允许下一次模型请求
     inflight --> done: DISCUSSION_RESULT或DELIVER [合法结果] / 原工作正常结算
     inflight --> done: WORK_FAILED [次数耗尽或确定无法继续] / 保存缺口并沿原结算路径
     inflight --> cancelling: STOP / 保存取消意图，禁止新请求
@@ -2380,9 +2382,9 @@ stateDiagram-v2
 
 负责人当前窗口内重选耗尽时，原工作结算为 `done`。安全执行边界已到且有普通额度时，任务阶段由 `running` 进入 `coordinating`，已保存材料和失败原因进入协调工作。普通额度用尽时从 `running` 进入 `ended`，保存已有成果和缺口。
 
-最多2条失败记录属于原工作，包含模型请求身份、网页工具类型、稳定错误分类及原尝试身份，不保存URL、提供方正文或凭据；重复同一请求不增计数，重启、工作重领和工具切换不清零。模型、网页和CLI的实际请求仍由既有 CONSUME/领取入口计费；保存反馈不收费，也不增加 ordinary/check/retries 总额度。接受反馈前必须能保留下一次模型请求，分片仍受后继分片、归并及负责人预留约束。
+失败记录属于原工作，包含请求身份、路线摘要、网页工具类型、稳定错误分类与原尝试身份。重复回传不增计数，重启和重领保留历史。已保存耗尽的工作只领取结算，不消耗新额度或重新调用模型。同一网页读取路线最多反馈两次，第三次确定失败保存后触发结算。其他已授权路线使用原有工作额度。模型、网页和 CLI 的实际请求仍由既有 CONSUME 或领取入口计费，保存本次失败不依赖下一次请求额度。分片重选继续保留后继和归并额度。见[网页续读与失败结算](requirements/web-read-recovery.md)。
 
-模型和工具I/O仍由已持久化且领取成功的工作发起。Web工具已知、效果确定的失败返回后，运行器先保存 RECORD_TOOL_FAILURE，适配器再将结构化失败反馈交回模型；只有模型选择并通过原权限与预算守卫后才调用替代工具。无合法替代时允许如实结束。停止、过期、旧fence、旧attempt、权限撤销、审批拒绝、预算拒绝及效果不明不能转换为恢复许可；没有宿主记录回调时保持失败关闭。CLI现有已结算失败回执路径不改变。
+模型和工具I/O仍由已持久化且领取成功的工作发起。Web工具已知、效果确定的失败返回后，运行器先保存 RECORD_TOOL_FAILURE，适配器再将结构化失败反馈交回模型；只有模型选择并通过原权限与预算守卫后才调用替代工具。无合法替代时允许如实结束。停止、过期、旧版本、旧尝试、权限撤销、审批拒绝、预算拒绝及效果不明不能赋予后续恢复许可；没有宿主记录回调时保持失败关闭。CLI现有已结算失败回执路径不改变。
 
 ### 已移除的分片补救协议
 
@@ -2838,7 +2840,7 @@ flowchart LR
   U -->|额度和期限仍允许| C[可按原权限选择后续工具]
 ```
 
-网页服务抛出的已知 HTTP 工具错误继续走原有重选边界。
+HTTP 401、403 以认证或拒绝访问状态结算，不向模型提供其正文作为资料（BT_W17）。网页服务抛出的已知 HTTP 工具错误继续走按路线的有界重选。
 
 ### 必需来源的模型上下文
 
