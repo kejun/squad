@@ -5,6 +5,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 const sourceRoot = resolve(dirname(fileURLToPath(import.meta.url)), '../../../..');
 const { session } = await import(pathToFileURL(join(sourceRoot, 'tests/coordination-composition-fixture.ts')).href);
 const identity = work => ({ intentId: work.id, fence: { epoch: work.epoch, goalVersion: work.goalVersion }, attempt: work.attempt });
+const routes = ['a'.repeat(64), 'b'.repeat(64)];
 
 /** Public Engine transactions only. No model HTTP or Web/CLI I/O is executed. */
 export async function createToolRecoveryDriver(root, variant, backend, directory) {
@@ -20,6 +21,11 @@ export async function createToolRecoveryDriver(root, variant, backend, directory
     && entry.detail.startsWith(`request:${id}:`) && entry.detail.includes(':web_fetch:'));
   const failures = () => work().toolRecovery?.failures ?? [];
   const latestWeb = () => webTraces().at(-1)?.detail;
+  const webRequest = (webRoute = routes[0]) => {
+    const current = work();
+    return { type: 'CONSUME', id: `request:${id}:${current.attempt}:web_fetch:${webTraces().length + 1}`,
+      capability: 'web_fetch', webRoute, ...identity(current) };
+  };
   const phase = () => {
     if (work().status === 'pending') return 3;
     if (work().requestCount === 0) return 4;
@@ -32,15 +38,19 @@ export async function createToolRecoveryDriver(root, variant, backend, directory
     const identitiesValid = new Set(records.map(item => item.requestId)).size === records.length
       && records.every(item => item.tool === 'web_fetch' && item.code === 'WEB_TOOL_UNSUPPORTED_RESOURCE'
         && item.requestId.startsWith(`request:${id}:${item.attempt}:web_fetch:`)
-        && c.trace.some(entry => entry.event === 'CONSUME' && entry.detail === item.requestId));
+        && routes.includes(item.webRoute)
+        && webTraces().some(entry => entry.detail === item.requestId && entry.webRoute === item.webRoute));
     return { phase: phase(), used: c.usage.ordinary, charges, requests: work().requestCount,
       webCalls: webTraces().length, feedbacks: records.length, recordings, attempt: work().attempt,
-      reopened, stopped: c.stopped, expired, blocked, identitiesValid };
+      reopened, stopped: c.stopped, expired, blocked, identitiesValid,
+      route: routes.indexOf(webTraces().at(-1)?.webRoute) + 1,
+      routeA: records.filter(item => item.webRoute === routes[0]).length,
+      routeB: records.filter(item => item.webRoute === routes[1]).length };
   };
   const properties = () => {
     const state = observe();
-    assert(state.feedbacks <= 2 && state.feedbacks === state.recordings,
-      'BoundedToolRecovery: feedback count exceeded the fixed bound or differed from accepted recording transactions');
+    assert(state.routeA <= 3 && state.routeB <= 3 && state.feedbacks === state.recordings,
+      'BoundedToolRecovery: a route exceeded its settlement bound or records differ from accepted transactions');
     assert(state.used === state.charges && state.used <= 5,
       'ToolRecoveryAccounting: feedback refunded/charged a request or a follow-up escaped the paid limit');
     assert(state.identitiesValid && state.feedbacks <= state.webCalls,
@@ -59,14 +69,18 @@ export async function createToolRecoveryDriver(root, variant, backend, directory
   };
   const apply = action => {
     switch (action) {
-      case 'WebCall': {
-        const current = work(), requestId = `request:${id}:${current.attempt}:web_fetch:${webTraces().length + 1}`;
-        assert(s.send({ type: 'CONSUME', id: requestId, capability: 'web_fetch', ...identity(current) }).ok);
+      case 'WebCall':
+      case 'AlternativeWebCall': {
+        const route = action === 'WebCall' ? routes[0] : routes[1];
+        assert(s.send(webRequest(route)).ok, 'BoundedToolRecovery: a viable route was rejected before exhaustion');
         charges++; break;
       }
-      case 'RecordFailure': assert(s.send(failure()).ok); recordings++; break;
+      case 'RecordFailure':
+        assert(s.send(failure()).ok, 'ToolRecoveryAccounting: an admitted failure must settle even at the request budget frontier');
+        recordings++; break;
       case 'ModelRequest':
-        assert(s.send({ type: 'CONSUME', id: `model:${id}:${++modelSequence}`, ...identity(work()) }).ok);
+        assert(s.send({ type: 'CONSUME', id: `model:${id}:${++modelSequence}`, ...identity(work()) }).ok,
+          'BoundedToolRecovery: an ordinary request was rejected before route exhaustion');
         charges++; break;
       case 'Recover': s.recover(); reopened = true; break;
       case 'Reclaim': s.claim(work()); charges++; break;
@@ -74,10 +88,9 @@ export async function createToolRecoveryDriver(root, variant, backend, directory
         assert(s.send({ type: 'CONSUME', id: `initial:${id}:${work().attempt}`, ...identity(work()) }).ok); break;
       case 'Stop': assert(s.send({ type: 'STOP' }).ok); blocked = failures().length; break;
       case 'Expire': s.setNow(work().deadline); expired = true; blocked = failures().length; break;
-      case 'DeniedFailure': deny(failure(), failures().length >= 2 ? 'BoundedToolRecovery' : 'ToolRecoveryAccounting'); break;
-      case 'DeniedWeb':
-        deny({ type: 'CONSUME', id: `request:${id}:${work().attempt}:web_fetch:${webTraces().length + 1}`,
-          capability: 'web_fetch', ...identity(work()) }, 'ToolRecoveryAccounting'); break;
+      case 'ExhaustedRequest':
+        deny({ type: 'CONSUME', id: `model:${id}:${++modelSequence}`, ...identity(work()) }, 'BoundedToolRecovery'); break;
+      case 'DeniedWeb': deny(webRequest(), 'ToolRecoveryAccounting'); break;
       case 'DuplicateFailure': {
         const original = failures()[0];
         deny(failure({ requestId: original.requestId, attempt: original.attempt }), 'ToolFailureIdentity'); break;

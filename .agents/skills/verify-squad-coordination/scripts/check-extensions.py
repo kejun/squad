@@ -27,7 +27,7 @@ SPECS = {
     'InputBoundary-check': ('InputBoundary', 'check', ['NeverResolved', 'NeverClarified', 'NeverStoppedSaved', 'NeverRecoveredParsing']),
     'ReviewQueue': ('ReviewQueue', '', ['NeverSynthesis', 'NeverRecoveredSaved', 'NeverRepairedReview', 'NeverNewRound']),
     'DeferredCoordination': ('DeferredCoordination', '', ['NeverDeferred', 'NeverCoordinated', 'NeverReset', 'NeverRecoveredDeferred', 'NeverRetainedClaimable']),
-    'ToolRecovery': ('ToolRecovery', '', ['NeverFeedback', 'NeverSecondFeedback', 'NeverRecoveredFeedback', 'NeverBudgetFrontier', 'NeverExpiredFeedback']),
+    'ToolRecovery': ('ToolRecovery', '', ['NeverFeedback', 'NeverSecondFeedback', 'NeverRecoveredFeedback', 'NeverBudgetFrontier', 'NeverRouteExhausted', 'NeverIndependentRoute', 'NeverExpiredFeedback']),
     'ForwardDelivery': ('ForwardDelivery', '', ['NeverGapDelivery', 'NeverDirectRepair', 'NeverPublication', 'NeverRollback', 'NeverReopened', 'NeverStoppedCheck', 'NeverStaleGoal']),
 }
 for origin in ['map', 'discussion']:
@@ -37,11 +37,15 @@ for origin in ['map', 'discussion']:
             SPECS[key] = ('CancelledDiscussion', f'{origin}-{mode}-{effects}', ['NeverRetired', 'NeverReinvited'] + (['NeverRecoveredUnknown'] if effects == 'physical' else []) + (['NeverContentResumedWithCustody'] if effects == 'physical' and mode != 'goal' else []))
 
 CONTROLS = {
-    'tool-recovery-no-bound': ('ToolRecovery', 'BoundedToolRecovery', 'src/task/tool-recovery.ts', "  if (failures.length >= failureLimit) return 'TOOL_RECOVERY_EXHAUSTED';", '  /* faulty missing feedback ceiling */'),
+    'tool-recovery-no-bound': ('ToolRecovery', 'BoundedToolRecovery', 'src/task/policy.ts', "      if (webRecoveryExhausted(i)) return 'TOOL_RECOVERY_EXHAUSTED';", '      /* faulty missing route exhaustion fence */'),
     'tool-recovery-no-duplicate': ('ToolRecovery', 'ToolFailureIdentity', 'src/task/tool-recovery.ts', "  if (failures.some(item => item.requestId === e.requestId)) return 'DUPLICATE_TOOL_FAILURE';", '  /* faulty missing duplicate guard */'),
-    'tool-recovery-no-request': ('ToolRecovery', 'ToolFailureIdentity', 'src/task/tool-recovery.ts', "|| !c.trace.some(entry => entry.event === 'CONSUME' && entry.detail === e.requestId)", ''),
-    'tool-recovery-no-budget': ('ToolRecovery', 'ToolRecoveryAccounting', 'src/task/tool-recovery.ts', '  return requestBudgetProblem(c, work);', '  return null; /* faulty missing follow-up reservation */'),
-    'tool-recovery-feedback-fee': ('ToolRecovery', 'ToolRecoveryAccounting', 'src/task/tool-recovery.ts', '  (work.toolRecovery ??= { failures: [] }).failures.push({ requestId: e.requestId, tool: e.tool, code: e.code, attempt: work.attempt, at: e.at });', '  (work.toolRecovery ??= { failures: [] }).failures.push({ requestId: e.requestId, tool: e.tool, code: e.code, attempt: work.attempt, at: e.at });\n  c.usage.ordinary++; /* faulty double charge for feedback */'),
+    'tool-recovery-no-request': ('ToolRecovery', 'ToolFailureIdentity', 'src/task/tool-recovery.ts', '|| !webRequest(c, e.requestId)', ''),
+    'tool-recovery-settlement-needs-budget': ('ToolRecovery', 'ToolRecoveryAccounting', 'src/task/tool-recovery.ts',
+        "  if (webRecoveryExhausted(work)) return 'TOOL_RECOVERY_EXHAUSTED';\n  return null;", "  if (webRecoveryExhausted(work)) return 'TOOL_RECOVERY_EXHAUSTED';\n  return c.usage.ordinary >= c.config.limits.ordinary ? 'BUDGET_EXHAUSTED' : null;"),
+    'tool-recovery-feedback-fee': ('ToolRecovery', 'ToolRecoveryAccounting', 'src/task/tool-recovery.ts',
+        'attempt: work.attempt, at: e.at, ...(webRoute ? { webRoute } : {}) });', 'attempt: work.attempt, at: e.at, ...(webRoute ? { webRoute } : {}) });\n  c.usage.ordinary++; /* faulty double charge for feedback */'),
+    'tool-recovery-mixed-route-ceiling': ('ToolRecovery', 'BoundedToolRecovery', 'src/task/tool-recovery.ts',
+        'failures.filter(item => item.webRoute === latest.webRoute).length > recoveryFeedbackLimit', 'failures.length > recoveryFeedbackLimit'),
     'tool-recovery-no-deadline': ('ToolRecovery', 'StoppedToolRecovery', 'src/task/tool-recovery.ts', "  if (work.deadline !== null && e.at >= work.deadline) return 'WORK_EXPIRED';", '  /* faulty expired feedback accepted */'),
     'return-review-to-owner': ('ForwardDelivery', 'NoReviewBackflow', 'src/task/reducer.ts',
         '      else finishDeliveryCheck(c, e, detail, outcome.code, work);',
