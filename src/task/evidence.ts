@@ -335,6 +335,10 @@ export interface DeliveryEvidenceSource {
   stderr?: string;
 }
 
+export function evidenceMetadataForStream(metadata: DeliveryEvidenceSource['metadata'], stream: EvidenceStream | 'content') {
+  return stream === 'stderr' ? { ...metadata, completeness: metadata.stderrCompleteness ?? metadata.completeness } : metadata;
+}
+
 function completeCapturedText(completeness: DeliveryEvidenceSource['metadata']['completeness'], hash: string | null, text: unknown) {
   return completeness === 'complete' && hash && typeof text === 'string' ? text : undefined;
 }

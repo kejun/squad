@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict';
 import { After, Given, Then, When } from '@cucumber/cucumber';
 import { readSavedEvidence } from '../../src/evidence-reader.js';
+import { readCheckSource } from '../../src/check-model-input.js';
+import { deliveryCheckMaterials } from '../../src/delivery-check-delta.js';
 import { evidenceIndex } from '../../src/task/evidence.js';
 import { runPageSequence, assertPages } from '../evidence-pagination-acceptance.js';
 import { delegatedEvidence } from '../evidence-pagination-model-fixture.js';
@@ -140,6 +142,26 @@ Then('应分别报告每个通道的截断并保留完整流的正文', function
   else assert.equal(stdout.result.data.text, 'complete');
   if (channel === '回执紧凑化') assert.equal(String(command.result.data.stdout).length, 6000);
   assert.equal(f.backend.calls.length, 1);
+});
+
+Then('独立核检应按所查读的输出流报告完整性', function(this: SpecWorld) {
+  const f = runs.get(this)!, channel = splitCasesByWorld.get(this)!;
+  const context = f.h.context();
+  const owner = context.intents.find(work => work.kind === 'owner');
+  const source = owner?.localOperations?.[0];
+  const check = context.intents.find(work => work.kind === 'check');
+  assert(source && check);
+  const materials = deliveryCheckMaterials(context, check);
+  assert(materials);
+  const [stdoutTruncated, stderrTruncated, logTruncated] = splitCases[channel].flags;
+  const stdout = readCheckSource(materials, { sourceId: source.id, stream: 'stdout' });
+  const stderr = readCheckSource(materials, { sourceId: source.id, stream: 'stderr' });
+  assert.equal(stdout.code, stdoutTruncated ? 'CHECK_SOURCE_UNAVAILABLE' : 'CHECK_SOURCE_PAGE');
+  assert.equal(stderr.code, stderrTruncated ? 'CHECK_SOURCE_UNAVAILABLE' : 'CHECK_SOURCE_PAGE');
+  assert.partialDeepStrictEqual(stdout.data.evidence, { completeness: stdoutTruncated ? 'truncated' : 'complete' });
+  assert.partialDeepStrictEqual(stderr.data.evidence, {
+    completeness: stderrTruncated ? 'truncated' : 'complete', stdoutTruncated, stderrTruncated, logTruncated,
+  });
 });
 
 Given('负责人有一份超过两页的已保存正文', async function(this: SpecWorld) {

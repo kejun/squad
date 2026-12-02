@@ -2,6 +2,7 @@ import type { CheckMaterials } from './delivery-acceptance.js';
 import { savedPage } from './evidence-reader.js';
 import type { LocalToolResult } from './local-operation.js';
 import { savedPageCursor } from './saved-page.js';
+import { evidenceMetadataForStream } from './task/evidence.js';
 
 export const checkSourceConstraints = {
   sourceIdMaxLength: 4096,
@@ -55,7 +56,8 @@ export function readCheckSource(materials: CheckMaterials, { sourceId, stream, c
   const text = selectedStream === 'content' ? reference?.content ?? review?.content ?? background?.content
     : receipt?.[selectedStream] ?? verified?.[selectedStream] ?? (selectedStream === 'stdout' ? review?.stdout : undefined);
   const { stdout: _stdout, stderr: _stderr, ...verificationMetadata } = verified ?? {};
-  const metadata = { sourceId, stream: selectedStream, ...(receipt ? { evidence: receipt.metadata } : {}),
+  const sourceEvidence = receipt?.metadata && evidenceMetadataForStream(receipt.metadata, selectedStream);
+  const metadata = { sourceId, stream: selectedStream, ...(receipt ? { evidence: sourceEvidence } : {}),
     ...(verified ? { verification: verificationMetadata } : {}) };
   return text === undefined ? { ok: false, code: 'CHECK_SOURCE_UNAVAILABLE', data: metadata }
     : savedPage(text, [candidate.revision, sourceId, selectedStream], cursor, 'CHECK_SOURCE', metadata);

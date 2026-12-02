@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict';
 import { attachCapturedEvidence, readSavedEvidence } from '../src/evidence-reader.js';
+import { readCheckSource } from '../src/check-model-input.js';
+import { deliveryCheckMaterials } from '../src/delivery-check-delta.js';
 import { observeCliAcquisitions } from '../src/acquisition-readers.js';
 import { createHash } from 'node:crypto';
 import type { LocalAction, LocalToolResult } from '../src/local-operation.js';
@@ -46,6 +48,19 @@ export function verifyIndependentCliOutput() {
   const logOnly = newSource(result({ truncated: true, stdoutTruncated: false, stderrTruncated: false, logTruncated: true }));
   const logSources = deliveryEvidence(logOnly.c, logOnly.work)?.sources;
   assert.deepEqual(logSources?.map(item => [item.stdout, item.stderr]), [['已有正文', '诊断']]);
+}
+
+export function verifyCheckReadsSelectedCliStream() {
+  const m = checking(attachCapturedEvidence({ ...receipt, data: { ...receipt.data, stderr: '完整诊断',
+    truncated: true, stdoutTruncated: true, stderrTruncated: false, logTruncated: false } }));
+  const materials = deliveryCheckMaterials(m.c, m.work);
+  assert(materials);
+  const stderr = readCheckSource(materials, { sourceId: firstSource, stream: 'stderr' });
+  assert.partialDeepStrictEqual(stderr, { ok: true, code: 'CHECK_SOURCE_PAGE', data: {
+    stream: 'stderr', text: '完整诊断', evidence: { completeness: 'complete', stdoutTruncated: true, stderrTruncated: false, logTruncated: false },
+  } });
+  const stdout = readCheckSource(materials, { sourceId: firstSource, stream: 'stdout' });
+  assert.partialDeepStrictEqual(stdout, { ok: false, code: 'CHECK_SOURCE_UNAVAILABLE', data: { evidence: { completeness: 'truncated' } } });
 }
 
 function request(m: LocalModel, action: LocalAction, operationId = readId) {

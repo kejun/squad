@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto';
 import type { LocalAction, LocalToolResult } from './local-operation.js';
 import { codePointLength, savedPageCodePoints } from './saved-page.js';
 import { artifactForWork, documentIdentity } from './task/delivery.js';
-import { evidenceMetadata, evidencePageFeedback, evidenceSource, workspaceTextSnapshot, type CapturedEvidenceStream,
+import { evidenceMetadata, evidenceMetadataForStream, evidencePageFeedback, evidenceSource, workspaceTextSnapshot, type CapturedEvidenceStream,
   type WorkspaceTextSnapshot } from './task/evidence.js';
 import type { Intent, TaskContext } from './types.js';
 
@@ -44,8 +44,7 @@ export function readSavedEvidence(c: TaskContext, work: Intent, action: Extract<
   if (!source) return { ok: false, code: 'EVIDENCE_UNAVAILABLE', data: {} };
   const feedback = evidencePageFeedback(c, work, action);
   if (feedback) return feedback;
-  const metadata = evidenceMetadata(c, source);
-  const evidence = action.stream === 'stdout' ? metadata : { ...metadata, completeness: metadata.stderrCompleteness };
+  const evidence = evidenceMetadataForStream(evidenceMetadata(c, source), action.stream);
   if (evidence.status === 'failed') return { ok: false, code: 'EVIDENCE_SOURCE_FAILED', data: { evidence, failureCode: source.operation.result!.code } };
   const text = source.operation.result!.data[action.stream];
   if (typeof text !== 'string') return { ok: false, code: 'EVIDENCE_CONTENT_MISSING', data: { evidence, stream: action.stream } };
