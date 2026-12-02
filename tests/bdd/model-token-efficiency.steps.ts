@@ -222,9 +222,9 @@ const mapRecoveries = new WeakMap<SpecWorld, {
 }>();
 After(function (this: SpecWorld) { mapRecoveries.get(this)?.fixture.close(); });
 
-async function prepareMapRecovery(world: SpecWorld, ordinary?: number) {
+async function prepareMapRecovery(world: SpecWorld, ordinary?: number, retries = 1) {
   const fixture = new MapReduceFixture();
-  fixture.config.limits.retries = 1;
+  fixture.config.limits.retries = retries;
   if (ordinary !== undefined) fixture.config.limits.ordinary = ordinary;
   mapRecoveries.set(world, { fixture, requests: [], searches: [] });
   await fixture.recognize();
@@ -261,6 +261,9 @@ async function recoverMap(world: SpecWorld, badRepair: string, final: unknown) {
 
 Given('独立分片已取得一份工具资料并发出了畸形工具动作', async function (this: SpecWorld) {
   await prepareMapRecovery(this);
+});
+Given('独立分片已取得一份工具资料并发出了畸形工具动作，任务初始有{int}次重试额度', async function (this: SpecWorld, retries: number) {
+  await prepareMapRecovery(this, undefined, retries);
 });
 When('局部修正返回{string}且原分片提交已有成果', async function (this: SpecWorld, badRepair: string) {
   await recoverMap(this, badRepair, { type: 'answer', text: partialAnswer, status: 'partial',
@@ -302,11 +305,12 @@ Then('分片的部分成果和缺口应保存并交回主笔', async function (t
 When('分片的最终答复仍然要求调用工具', async function (this: SpecWorld) {
   await recoverMap(this, '无法修正', { type: 'web_search', query: '不得再次执行' });
 });
-Then('系统应结算该分片并保留明确缺口且不调用工具', function (this: SpecWorld) {
+Then('系统应结算该分片并保留明确缺口且不调用工具或请求格式修复', function (this: SpecWorld) {
   const { fixture, requests, searches } = mapRecoveries.get(this)!;
   const result = fixture.context().discussion?.results.find(item => item.partitionId === 'alpha');
   assert.equal(requests.length, 4);
   assert.deepEqual(searches, ['初次资料']);
+  assert.equal(fixture.context().usage.retries, 1);
   assert.equal(result?.status, 'failed');
   assert.match(result.reason!, /INVALID_TOOL_REQUEST.*未能提交有效答复/);
   assert.deepEqual(result.artifactIds, []);

@@ -1213,17 +1213,14 @@ export class OpenAICompatibleAdapter implements WorkAdapter {
             instruction: 'Return your final answer for this partition using the existing prepared materials and tool results. Return type "answer" only. Preserve any useful findings and their sources. Report an unmet requirement as partial, or use failed with a concise reason if there is no usable result. Do not claim the rejected tool ran or request another tool.' }));
           continue;
         }
+        if (finalizingPartition)
+          throw new WorkFailure(`INVALID_TOOL_REQUEST: 分片未能提交有效答复 (${detail})`, false, false, undefined, 'INVALID_TOOL_REQUEST');
         if (materials) {
           const diagnostic = checkOutputDiagnostic(error);
           throw new WorkFailure(`${diagnostic.code}: 模型检查输出不符合要求 (${detail})`, true, false, diagnostic);
         }
         if (!scope.regenerateModelOutput) throw new WorkFailure('Invalid model work output; format repair authorization is unavailable');
-        try { scope.regenerateModelOutput(error.issue); }
-        catch (denied) {
-          if (finalizingPartition && denied instanceof WorkFailure && denied.code === 'OUTPUT_REPAIR_EXHAUSTED')
-            throw new WorkFailure(`INVALID_TOOL_REQUEST: 分片未能提交有效答复 (${detail})`, false, false, undefined, 'INVALID_TOOL_REQUEST');
-          throw denied;
-        }
+        scope.regenerateModelOutput(error.issue);
         latestRewrite = repairFeedback(work.kind, allowed, error.issue, error.fieldRequirements, error.invalidFields);
       }
     }

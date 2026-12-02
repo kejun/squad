@@ -1747,7 +1747,7 @@ stateDiagram-v2
 
 ## 模型请求的上下文与工具修正
 
-BT_M70–M72 沿用真实分片工作 pending → inflight → done。局部修正不能执行时，适配器在同一 inflight 工作中追加一条宿主说明，保留已取得的工具资料。经现有 CONSUME 批准后只请求一次最终答复，接受的回复以 DISCUSSION_RESULT 交接，部分成果及文件保存在原分片。答复仍无效或额度不足时沿用 WORK_FAILED 交接。无额外分片、工具重放或新状态。停止、超时、结果版本和重启使用原守卫。
+BT_M70–M72 沿用真实分片工作 pending → inflight → done。局部修正不能执行时，适配器在同一 inflight 工作中追加一条宿主说明，保留已取得的工具资料。经现有 CONSUME 批准后只请求一次最终答复，接受的回复以 DISCUSSION_RESULT 交接，部分成果及文件保存在原分片。答复仍无效或额度不足时沿用 WORK_FAILED 交接，剩余重试额度不触发格式修复。停止、超时、结果版本和重启使用原守卫。
 
 类型：请求投影与检查材料读取流程。所有者为 `OpenAICompatibleAdapter`、`WorkRunner` 和 `taskMachine`。对应 BT_Y180、BT_M68–M69、BT_F19、BT_F22、BT_F24、BT_F84。
 
@@ -1757,7 +1757,10 @@ flowchart TD
   B -->|已知工具参数不合规| C[本地校验并生成字段反馈]
   C -->|REGENERATE_MODEL_OUTPUT 和 CONSUME 校验通过| D[发送单工具参数修正]
   D -->|同一动作重新校验通过| E[既有工具授权和结算]
-  D -->|仍不合规| F[结束本次工作并保留原因]
+  D -->|分片不能修正且 CONSUME 通过| P[请求一次分片最终答复]
+  P -->|有效答复| Q[DISCUSSION_RESULT 交接原分片]
+  P -->|无效答复| F[WORK_FAILED 结算并保留原因]
+  D -->|其他工作仍不合规或额度不足| F
   B -->|check 按固定引用查读| G[从已冻结材料读取一页]
   G -->|CONSUME 校验通过| B
   B -->|合法检查结论| H[CHECK_RESULT 与现有发布守卫]
