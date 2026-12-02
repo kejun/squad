@@ -7,7 +7,7 @@ import { failedSandbox, prepareRetry, request, retryOp, retryWork } from './host
 import { CapacityModel, capacityModelIntent } from './map-capacity-model-fixture.js';
 import { publicationIds } from '../src/task/delivery.js';
 import { fixtureCheck } from './delivery-protocol-fixture.js';
-import type { Intent, Phase, TaskEvent } from '../src/types.js';
+import type { Decision, Intent, Phase, TaskEvent } from '../src/types.js';
 
 export class ResilienceModel {
   snapshot: TaskSnapshot; seq = 0; at = 1;
@@ -171,6 +171,53 @@ export function resilienceAssistHandoff({ model: m, coordinator, window }: Retur
     assert.equal(successor.deadline, window.hardDeadline);
     assert.deepEqual(successor.payload.artifacts, m.c.artifacts);
   }
+}
+
+const repairSuccessorDecisions = {
+  新工作继续: { action: 'continue', reason: '取得新的进展需要负责人继续工作' },
+  修订计划: { action: 'replan', plan: '先核对原始资料', reason: '现有方案不可执行' },
+  询问用户: { action: 'askUser', question: '请明确材料范围', reason: '缺少必需的范围决定' },
+} satisfies Record<string, Decision>;
+export type RepairSuccessorDecision = keyof typeof repairSuccessorDecisions;
+
+export function coordinateRepairSuccessor(fixture: ReturnType<typeof prepareResilienceAssistHandoff>, action: RepairSuccessorDecision, late: boolean) {
+  const { model, coordinator, window } = fixture;
+  const deadline = window.repairDeadline!;
+  model.at = late ? deadline : deadline - 1;
+  const decision = repairSuccessorDecisions[action];
+  const reply = model.send({ type: 'COORDINATE', workId: coordinator.id, fence: coordinator, decision });
+  if (reply.ok && decision.action === 'askUser') {
+    const gate = taskHumanGate(model.c);
+    assert(gate && gate.question === decision.question);
+    model.at = deadline + 1;
+    assert(model.supervise().ok);
+    assert.equal(taskHumanGate(model.c)?.id, gate.id);
+    assert(model.send({ type: 'HUMAN_GATE_DECISION', gateId: gate.id, decision: 'reply', text: '核对最近两个月的材料' }).ok);
+  }
+  return reply;
+}
+
+export function assertRepairSuccessor(fixture: ReturnType<typeof prepareResilienceAssistHandoff>, reply: ReturnType<typeof coordinateRepairSuccessor>, late: boolean) {
+  const { model, window, retries } = fixture;
+  const current = processingWindow(model.c);
+  assert.equal(current.id, window.id);
+  assert.equal(current.hardDeadline, window.hardDeadline);
+  assert.equal(current.repairUsed, window.repairUsed);
+  assert.equal(model.c.usage.retries, retries);
+  if (late) {
+    assert.equal(reply.code, 'WORK_EXPIRED');
+    assert.equal(current.repairDeadline, window.repairDeadline);
+    assert.deepEqual(model.pending('owner'), []);
+    assert.equal(taskHumanGate(model.c), undefined);
+    return;
+  }
+  assert(reply.ok, reply.code);
+  assert.equal(current.repairDeadline, undefined);
+  const [successor] = model.pending('owner');
+  assert(successor);
+  assert.equal(successor.deadline, window.hardDeadline);
+  assert(model.supervise(window.repairDeadline! + 1).ok);
+  assert.equal(model.claim().id, successor.id);
 }
 
 export function resilienceReviewReplyGate() {
@@ -504,6 +551,10 @@ export function taskResilienceModelGate() {
   for (const stage of ['planning', 'collecting', 'summarizing', 'ready']) resilienceContinueGate(stage);
   resilienceSavedResultGate(); resilienceDeadlineGate(false); resilienceDeadlineGate(true); resilienceLegacyGate();
   resilienceReceiptContinuationGate();
+  for (const action of ['新工作继续', '修订计划', '询问用户'] as const) for (const late of [false, true]) {
+    const fixture = prepareResilienceAssistHandoff();
+    assertRepairSuccessor(fixture, coordinateRepairSuccessor(fixture, action, late), late);
+  }
   resilienceReviewReplyGate(); resilienceReviewRetryGate();
   const businessDeadlines = resilienceResultDeadlineGate();
   const recoveredCustody = resilienceRecoveredCustodyGate();

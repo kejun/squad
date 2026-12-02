@@ -575,8 +575,8 @@ export function applySupervision(c: TaskContext, e: TaskEvent, phase: Phase): vo
   r.nextSupervisionAt = Math.min(r.window.hardDeadline, r.window.repairDeadline ?? e.at + resiliencePolicy(c).repairTimeoutMs);
 }
 
-export function settleRepairCoordination(c: TaskContext, e: Extract<TaskEvent, { type: 'COORDINATE' }>) {
-  if (e.decision.action !== 'assist' || !e.workId || processingWindow(c).repairCoordinatorId !== e.workId) return;
+export function settleRepairCoordination(c: TaskContext, e: Pick<TaskEvent, 'at' | 'workId'>) {
+  if (!e.workId || processingWindow(c).repairCoordinatorId !== e.workId) return;
   settleRepairPhase(c, e.at);
 }
 function settleRepairPhase(c: TaskContext, at: number) {

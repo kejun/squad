@@ -1,6 +1,7 @@
-import { maximumDeliveryBudgetsModel } from '../maximum-budget-model-gate.js';
+import { continueWithExtraBudget, maximumDeliveryBudgetsModel, prepareBudgetContinuation } from '../maximum-budget-model-gate.js';
 import { Given, When, Then } from '@cucumber/cucumber';
 import assert from 'node:assert/strict';
+import { processingWindow } from '../../src/task/resilience.js';
 import { maximumModelRequests, maximumDefaultTask, compactMaximumInventory, providerContextMaximum, maximumResponseBody, maximumCommandBudget } from '../maximum-budgets-acceptance.js';
 const observations = new WeakMap<object, { condition: string; modelName?: string; report?: unknown }>();
 const record = (world: object, report: unknown) => { const value = observations.get(world); assert(value); value.report = report; };
@@ -28,3 +29,51 @@ Then('两次实际进程调用都应使用最大计时预算', function () { ver
 Given('任务采用最大交付修订和检查重试额度', function () { observations.set(this, { condition: '最大交付预算' }); });
 When('真实状态模型完成一次下游补救且另一任务经历三次检查网络重试', function () { record(this, maximumDeliveryBudgetsModel()); });
 Then('交付补救应直接完成且网络重试继续遵循最大配额', function () { verified(this); });
+
+const budgetContinuations = new WeakMap<object, ReturnType<typeof prepareBudgetContinuation>>();
+const ordinaryQuotas = new Map([
+  ['距最大值四次', Number.MAX_SAFE_INTEGER - 4],
+  ['距最大值三次', Number.MAX_SAFE_INTEGER - 3],
+  ['距最大值一次', Number.MAX_SAFE_INTEGER - 1],
+  ['最大安全整数', Number.MAX_SAFE_INTEGER],
+]);
+function ordinaryQuota(name: string): number {
+  const quota = ordinaryQuotas.get(name);
+  assert(quota !== undefined);
+  return quota;
+}
+
+function budgetContinuation(world: object) {
+  const fixture = budgetContinuations.get(world);
+  assert(fixture);
+  return fixture;
+}
+
+Given('用户已停止一项普通额度为{string}的任务', function (quota: string) {
+  budgetContinuations.set(this, prepareBudgetContinuation(ordinaryQuota(quota)));
+});
+When('用户明确增加三个普通额度并继续任务', function () {
+  assert.equal(continueWithExtraBudget(budgetContinuation(this).model).code, 'OK');
+});
+Then('持久保存的普通额度应为{string}且已用额度保持原值', function (quota: string) {
+  const { model, window, used } = budgetContinuation(this);
+  assert.equal(model.c.config.limits.ordinary, ordinaryQuota(quota));
+  assert.equal(model.c.usage.ordinary, used);
+  assert.equal(processingWindow(model.c).hardDeadline, window.hardDeadline);
+});
+Given('一项普通额度为最大安全整数的活动任务已到原窗口期限', function () {
+  budgetContinuations.set(this, prepareBudgetContinuation(Number.MAX_SAFE_INTEGER, true));
+});
+When('用户明确授权新窗口并再增加三个普通额度', function () {
+  assert.equal(continueWithExtraBudget(budgetContinuation(this).model, true).code, 'OK');
+});
+Then('系统应按明确授权续窗并保存最大普通额度及原有消费', function () {
+  const { model, window, used, epoch } = budgetContinuation(this);
+  const renewal = processingWindow(model.c);
+  assert.equal(model.c.config.limits.ordinary, Number.MAX_SAFE_INTEGER);
+  assert.equal(model.c.usage.ordinary, used);
+  assert.equal(model.c.epoch, epoch);
+  assert.equal(renewal.openedAt, window.hardDeadline);
+  assert.equal(renewal.hardDeadline, window.hardDeadline + 1000);
+  assert.equal(renewal.authorizationId, `e${model.seq}`);
+});

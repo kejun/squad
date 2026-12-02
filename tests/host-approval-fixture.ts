@@ -14,6 +14,7 @@ import { WebService } from '../src/web/service.js';
 import { createWebServer } from '../src/web/http.js';
 import type { RoomSnapshot, WebHostApproval, WebRoom } from '../src/web/contracts.js';
 import type { LocalAction } from '../src/local-operation.js';
+import type { TeamConfig } from '../src/types.js';
 import { localConfig, removeFixture } from './local-tools-fixture.js';
 import { modelResponse } from './model-regeneration-fixture.js';
 
@@ -34,6 +35,7 @@ export class HostApprovalFixture {
   private previousModelKey = process.env.FIXTURE_MODEL_KEY;
   readonly token = 'fixture-cli-secret-' + randomUUID();
   readonly modelKey = 'fixture-model-secret-' + randomUUID();
+  constructor(private readonly configure?: (config: TeamConfig) => void) {}
   async open() {
     this.root = await realpath(await mkdtemp(join(tmpdir(), 'squad-host-approval-'))); this.source = join(this.root, 'source');
     await mkdir(this.source); this.executable = join(this.root, 'fixture-cli');
@@ -55,6 +57,7 @@ setTimeout(() => { process.stdout.write(token.slice(9) + '\\n'); }, 5);
       backend: this.sandboxBackend ?? { available: false, async execute() { throw new Error('No automatic sandbox fallback'); } },
       ...this.runtimeOptions });
     const config = localConfig(); config.limits.workTimeoutMs = 60_000; config.limits.progressIntervalMs = 60_000;
+    this.configure?.(config);
     const adapter = new OpenAICompatibleAdapter(config, { transport: async (_url, init) => {
       const request = JSON.parse(String(init?.body)) as typeof this.requests[number]; this.requests.push(request);
       const override = await this.beforeOwnerResponse?.(request);

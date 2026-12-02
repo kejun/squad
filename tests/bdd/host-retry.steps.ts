@@ -11,7 +11,7 @@ import { Details } from '../../web/src/Details.js';
 import { HostRetryButton } from '../../web/src/HostRetryButton.js';
 import type { useWorkspace } from '../../web/src/api.js';
 
-interface State { f?: HostRetryFixture; boundary?: string; rejected?: boolean; model?: LocalModel; warning?: string }
+interface State { f?: HostRetryFixture; boundary?: string; rejected?: boolean; model?: LocalModel; warning?: string; retryReply?: Awaited<ReturnType<HostRetryFixture['requestRetry']>> }
 const states = new WeakMap<SpecWorld, State>();
 const state = (w: SpecWorld) => { let s = states.get(w); if (!s) { s = {}; states.set(w, s); } return s; };
 async function setup(w: SpecWorld) { const s = state(w); s.f = new HostRetryFixture(); await s.f.failedRound(); return s.f; }
@@ -24,6 +24,38 @@ function renderWorkspace(f: HostRetryFixture) {
   return renderToStaticMarkup(createElement(Workspace, { workspace }));
 }
 After(async function (this: SpecWorld) { await states.get(this)?.f?.close(); });
+Given('{string}任务已保存失败的沙箱命令且核检余额为零', async function (this: SpecWorld, mode: string) {
+  const f = new HostRetryFixture(config => {
+    config.limits.checks = 0;
+    if (mode === '摘要交付') config.deliveryReport = 'summary';
+  });
+  state(this).f = f;
+  await f.failedRound();
+});
+When('用户申请宿主续办并批准原命令', async function (this: SpecWorld) {
+  await state(this).f!.requestAndApprove();
+});
+Then('负责人应使用宿主回执完成摘要交付且核检额度保持未用', function (this: SpecWorld) {
+  const c = state(this).f!.context();
+  assert.equal(c.outcome, 'complete');
+  assert.equal(c.candidate?.text, '已处理真实命令回执');
+  assert.equal(c.hostRetryRequests?.[0]?.status, 'settled');
+  assert.equal(c.usage.checks, 0);
+  assert(!c.intents.some(work => work.kind === 'check'));
+});
+When('用户从失败回执申请宿主续办', async function (this: SpecWorld) {
+  const s = state(this);
+  s.retryReply = await s.f!.requestRetry();
+});
+Then('系统应拒绝本次申请并保留原失败记录', async function (this: SpecWorld) {
+  const { f, retryReply } = state(this);
+  assert.equal(retryReply?.status, 409);
+  assert.partialDeepStrictEqual(retryReply?.data, { code: 'BUDGET_EXHAUSTED' });
+  assert.equal(f!.operation()?.status, 'failed');
+  assert.equal(f!.context().hostRetryRequests, undefined);
+  assert.deepEqual(f!.snapshot().hostApprovals, []);
+  assert.equal(await f!.runs(), '');
+});
 Given('命令需要本机登录态或系统能力且沙箱返回权限或网络签名失败', async function (this: SpecWorld) { await setup(this); });
 When('模型收到失败回执并选择下一步动作', function (this: SpecWorld) {
   assert(state(this).f!.requests.at(-1)!.messages.some(m => m.content.startsWith('{"type":"local_tool_result",')));

@@ -5,6 +5,7 @@ import { bindDeliveryCheck, deliveryCandidate, resetDeliveryMaterials, settleDel
 import { mapReduceCapacity, mapReduceConcurrency } from './map-reduce-capacity.js';
 import { mapClaimDeadline } from './map-queue.js';
 import { hostSessionActive, revokeHostSession } from '../host-session.js';
+import { maximumCount } from '../budget-defaults.js';
 import { artifactSourceMetadata, type BoardEntry, type Decision, type Intent, type TaskContext, type TaskEvent } from '../types.js';
 import { permissionProblem } from './policy.js';
 import { canRetireDiscussionWork, capabilities, completeProblem, discussionActive, fence, fresh, hasOrdinary, inflight, ok, recoveryIssue, reject } from './facts.js';
@@ -223,7 +224,7 @@ export function reduce(original: TaskContext, e: TaskEvent): TaskContext {
       break;
     case 'COORDINATE': {
       const d: Decision = e.decision;
-      settleRepairCoordination(c, e);
+      if (d.action === 'assist' || d.action === 'replan' || d.action === 'askUser') settleRepairCoordination(c, e);
       c.trace.push({ event: 'COORDINATION_DECISION', at: e.at, detail: JSON.stringify({ decision: d,
         basis: { reason: c.reason, ...fence(c), boardRefs: c.board.map(entry => entry.id), artifactRefs: c.artifacts.map(artifact => artifact.id), repeat: c.repeat } }) });
       if (d.action === 'review') {
@@ -464,11 +465,11 @@ export function reduce(original: TaskContext, e: TaskEvent): TaskContext {
         bindDeliveryCheck(c, work);
         break;
       }
+      if (e.extraOrdinary) c.config.limits.ordinary = Math.min(maximumCount, c.config.limits.ordinary + e.extraOrdinary);
       if (e.currentConfig?.deliveryReport === 'summary') c.config.deliveryReport = 'summary';
       if (e.newWindowMs !== undefined && c.outcome === null && !c.stopped && windowExpired(c, e.at)) {
         requestNewWindow(c, e);
         const gate = taskHumanGate(c)!;
-        if (e.extraOrdinary) c.config.limits.ordinary += e.extraOrdinary;
         decideHumanGate(c, { id: e.id, at: e.at, type: 'HUMAN_GATE_DECISION', gateId: gate.id,
           decision: 'newWindow', newWindowMs: e.newWindowMs, ...(e.text ? { text: e.text } : {}) });
         break;
@@ -483,7 +484,6 @@ export function reduce(original: TaskContext, e: TaskEvent): TaskContext {
       ensureResilience(c).nextSupervisionAt = Math.min(ensureResilience(c).window.hardDeadline, e.at + resiliencePolicy(c).repairTimeoutMs);
       adoptLegacyTerminalConfig(c, e.currentConfig);
       if (e.text) message(c, e, 'user', e.text, 'user');
-      if (e.extraOrdinary) c.config.limits.ordinary += e.extraOrdinary;
       retainLegacyPublication(c, e.at);
       c.epoch++; c.stopped = false; c.outcome = null; c.reason = '';
       c.deliveryCycle = newDeliveryCycle();

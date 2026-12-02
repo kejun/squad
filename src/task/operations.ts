@@ -1,4 +1,4 @@
-import { processingWindow, workInCleanup, freezeIncomplete, adoptCleanup, taskHumanGate } from './resilience.js';
+import { processingWindow, workInCleanup, freezeIncomplete, adoptCleanup, taskHumanGate, settleRepairCoordination } from './resilience.js';
 import { cancelHostRetries } from '../host-retry.js';
 import { settleDeliveryCycle } from './delivery-cycle.js';
 import { type ArtifactDraft, type Intent, type TaskContext, type TaskEvent } from '../types.js';
@@ -141,7 +141,11 @@ export function continueOwner(c: TaskContext, e: TaskEvent, reason: string) {
     && work.localOperations?.some(op => op.result && op.finishedAt !== undefined)
     && work.localOperations.every(op => ['succeeded', 'failed', 'cancelled'].includes(op.status))
     && work.deadline !== null && e.at < Math.min(work.deadline, window.hardDeadline, window.repairDeadline ?? Number.MAX_SAFE_INTEGER));
-  if (!resumable) { ownerWithEvidenceHandoff(c, e, { reason }, c.intents.find(work => work.id === e.workId)); return; }
+  if (!resumable) {
+    settleRepairCoordination(c, e);
+    ownerWithEvidenceHandoff(c, e, { reason }, c.intents.find(work => work.id === e.workId));
+    return;
+  }
   for (const work of c.intents) if (work !== resumable && work.kind === 'owner' && work.status === 'pending') work.status = 'cancelled';
   resumable.deadline = Math.min(resumable.deadline!, window.hardDeadline, window.repairDeadline ?? Number.MAX_SAFE_INTEGER);
   c.trace.push({ event: 'OWNER_CHECKPOINT_RESUMED', at: e.at, detail: JSON.stringify({ workId: resumable.id,

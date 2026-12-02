@@ -58,7 +58,8 @@ function sourceOf(c: TaskContext, workId: string, operationId: string) {
 }
 
 function minimumBudget(c: TaskContext, count: number) {
-  return c.usage.ordinary + count + 1 <= c.config.limits.ordinary && c.usage.checks + 1 <= c.config.limits.checks;
+  return c.usage.ordinary + count + 1 <= c.config.limits.ordinary
+    && (c.config.deliveryReport === 'summary' || c.usage.checks < c.config.limits.checks);
 }
 
 export function hostRetryProblem(c: TaskContext, sourceWorkId: string, sourceOperationId: string, sourceRequestHash: string, at: number): string | null {
