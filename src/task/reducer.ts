@@ -26,7 +26,7 @@ import { ownerWebRecoveryExhausted, recordToolFailure, webRecoveryExhausted } fr
 import { ensureResilience, openHumanGate, decideHumanGate, executionNotStarted, freezeIncomplete, taskHumanGate, directTaskGate, answerTaskGate, syncLocalApprovalGate, recordApprovalExplanation, requiredHumanFailure, modelServiceFailureCode, authorizationFailure,
   windowExpired, requestNewWindow, archiveFrozen, beginManualContinuation, replaceProcessingWindow, adoptCleanup, settleCleanup, resiliencePolicy, processingWindow, safeFailureRetry, requeueSafeWork, settleRepairCoordination } from './resilience.js';
 import { recordAcquisition, resourceAcquisitionProblem } from '../resource-acquisition.js';
-import { activateReadProgress, beginReadFinalization, observeReadAcquisition, observeSettledRead } from './read-progress.js';
+import { activateReadProgress, beginReadFinalization, observeReadAcquisition, observeSavedWebPage, observeSettledRead } from './read-progress.js';
 import { applyToolLoopEvent, retireToolLoopAdmission } from './tool-loop.js';
 import { savedEvidenceArtifactSource } from './evidence-artifact.js';
 
@@ -137,9 +137,13 @@ export function reduce(original: TaskContext, e: TaskEvent): TaskContext {
       break;
     }
     case 'BEGIN_READ_FINALIZATION': beginReadFinalization(c.intents.find(item => item.id === e.intentId)!, e.at, e.reason); break;
-    case 'ADMIT_TOOL_CALL': case 'OBSERVE_TOOL_CALL':
-      applyToolLoopEvent(c.intents.find(item => item.id === e.intentId)!, e);
+    case 'ADMIT_TOOL_CALL': case 'OBSERVE_TOOL_CALL': {
+      const work = c.intents.find(item => item.id === e.intentId)!;
+      const verifiedProgress = e.type === 'OBSERVE_TOOL_CALL' && !!e.observation.savedWebPage
+        && observeSavedWebPage(c, work, e.observation.savedWebPage, e.at, e.observation.progress === true);
+      applyToolLoopEvent(work, e, verifiedProgress);
       break;
+    }
     case 'REVOKE_HOST_SESSION': revokeHostSession(c, e.id); break;
     case 'REQUEST_HOST_RETRY':
       adoptLegacyTerminalConfig(c, e.currentConfig);

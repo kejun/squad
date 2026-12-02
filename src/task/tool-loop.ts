@@ -1,6 +1,7 @@
 import type { Intent, TaskContext, TaskEvent } from '../types.js';
 
 export interface ToolLoopCall { fingerprint: string; readOnly: boolean; exploratory?: true }
+export interface SavedWebPage { evidenceId: string; start: number; end: number }
 export interface ToolLoopObservation {
   digest: string;
   similarity?: { facts: string; vector: [feature: number, weight: number][] };
@@ -10,6 +11,7 @@ export interface ToolLoopObservation {
   managedFailure?: true;
   /** An authorized alternate can still advance a stalled evidence read. */
   evidenceAlternate?: true;
+  savedWebPage?: SavedWebPage;
 }
 export type ToolLoopFinalization = 'toolCallRepeated' | 'toolCallOscillation' | 'toolCallStalled';
 export type ToolLoopEvent = { intentId: string; attempt: number; callId: string } & (
@@ -52,12 +54,20 @@ function validSimilarity(value: unknown): value is NonNullable<ToolLoopObservati
   return true;
 }
 
+function validSavedWebPage(value: unknown): value is SavedWebPage {
+  return record(value) && Object.keys(value).every(key => ['evidenceId', 'start', 'end'].includes(key))
+    && typeof value.evidenceId === 'string' && !!value.evidenceId
+    && typeof value.start === 'number' && Number.isSafeInteger(value.start) && value.start >= 0
+    && typeof value.end === 'number' && Number.isSafeInteger(value.end) && value.end > value.start;
+}
+
 function validObservation(value: unknown): value is ToolLoopObservation {
-  return record(value) && Object.keys(value).every(key => ['digest', 'similarity', 'useful', 'progress', 'managedFailure', 'evidenceAlternate'].includes(key))
+  return record(value) && Object.keys(value).every(key => ['digest', 'similarity', 'useful', 'progress', 'managedFailure', 'evidenceAlternate', 'savedWebPage'].includes(key))
     && digest(value.digest) && typeof value.useful === 'boolean'
     && (value.progress === undefined || typeof value.progress === 'boolean')
     && (value.managedFailure === undefined || value.managedFailure === true && !value.useful && value.progress !== true)
     && (value.evidenceAlternate === undefined || value.evidenceAlternate === true && !value.useful && value.progress !== true)
+    && (value.savedWebPage === undefined || value.managedFailure === undefined && validSavedWebPage(value.savedWebPage))
     && (value.similarity === undefined || validSimilarity(value.similarity));
 }
 
@@ -129,7 +139,7 @@ function append(state: ToolLoopState, item: ToolLoopRecord): void {
   if (state.noProgress >= noProgressLimit) state.stopReason ??= 'toolCallStalled';
 }
 
-export function applyToolLoopEvent(work: Intent, e: TaskEvent & ToolLoopEvent): void {
+export function applyToolLoopEvent(work: Intent, e: TaskEvent & ToolLoopEvent, verifiedProgress = false): void {
   const state = work.toolLoop ??= { sequence: 0, history: [], noProgress: 0 };
   if (e.type === 'ADMIT_TOOL_CALL') {
     state.sequence++;
@@ -137,6 +147,7 @@ export function applyToolLoopEvent(work: Intent, e: TaskEvent & ToolLoopEvent): 
     return;
   }
   const item = { call: state.pending!.call, observation: structuredClone(e.observation) };
+  if (verifiedProgress) item.observation.progress = true;
   delete state.pending;
   if (state.stopReason) return;
   if (item.observation.progress) {

@@ -1,8 +1,8 @@
 import type { LocalAction, LocalOperation } from '../local-operation.js';
 import { sameResourceIdentity, verifiedResourceAcquisition, type HostAcquisition } from '../resource-acquisition.js';
 import type { Intent, TaskContext } from '../types.js';
-import { inheritedEvidencePages, isEvidenceReadStalled, workspaceTextSnapshot, type EvidenceStream } from './evidence.js';
-import type { ToolLoopFinalization } from './tool-loop.js';
+import { evidenceSource, inheritedEvidencePages, isEvidenceReadStalled, workspaceTextSnapshot, type EvidenceStream } from './evidence.js';
+import type { SavedWebPage, ToolLoopFinalization } from './tool-loop.js';
 
 export const readExplorationLimit = 8;
 export const readStallMs = 90_000;
@@ -18,6 +18,7 @@ export interface ReadProgress {
   lastAdvancedAt?: number;
   advances?: number;
   evidencePageStall?: { sourceOperationId: string; stream: EvidenceStream; count: number };
+  webPageCoverage?: Coverage[];
   scopeComplete?: true;
   finalization?: ReadFinalization;
 }
@@ -203,4 +204,28 @@ export function observeReadAcquisition(work: Intent, acquisition: HostAcquisitio
   const previous = work.hostAcquisitions?.some(item => verifiedResourceAcquisition(item)
     && sameResourceIdentity(item.resource, acquisition.resource) && item.contentHash === acquisition.contentHash);
   if (!previous) advance(work, at);
+}
+
+/** Web fetch offsets index the saved string. They do not use the local page's code-point units. */
+export function observeSavedWebPage(c: TaskContext, work: Intent, page: SavedWebPage, at: number, alreadyAdvanced: boolean): boolean {
+  if (!tracksReads(work) || work.readProgress?.finalization) return false;
+  const receipt = evidenceSource(c, work, page.evidenceId)?.acquisition;
+  if (receipt?.source !== 'webFetch' || receipt.resource?.kind !== 'url' || !receipt.contentHash
+    || !verifiedResourceAcquisition(receipt) || page.end > receipt.content.length) return false;
+  const progress = readProgress(work);
+  const window = { sourceId: receipt.resource.url, sourceVersion: receipt.contentHash, start: page.start, end: page.end };
+  const prior = progress.webPageCoverage ?? [];
+  const sameSource = (range: Coverage) => range.sourceId === window.sourceId && range.sourceVersion === window.sourceVersion;
+  if (prior.some(range => sameSource(range) && range.start <= window.start && range.end >= window.end)) return false;
+  const remaining: Coverage[] = [];
+  for (const range of prior) {
+    if (!sameSource(range) || range.end < window.start || range.start > window.end) remaining.push(range);
+    else {
+      window.start = Math.min(window.start, range.start);
+      window.end = Math.max(window.end, range.end);
+    }
+  }
+  progress.webPageCoverage = [...remaining, window];
+  if (!alreadyAdvanced) advance(work, at);
+  return true;
 }

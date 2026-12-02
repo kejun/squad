@@ -7,7 +7,7 @@ import { readSavedArtifact, readSavedEvidence } from './evidence-reader.js';
 import { canReadSourceWork, deliveryCheckEvidence, deliveryEvidence, evidenceIndex, inheritedEvidencePages, savedEvidencePageForModel, savedWebCapture,
   selectEvidenceReadPosition, unreadEvidenceAlternative } from './task/evidence.js';
 import { evidencePageStallLimit, readFinalizationReason, readStallDeadline, type ReadFinalization, type ReadProgress } from './task/read-progress.js';
-import { nextToolCallId } from './task/tool-loop.js';
+import { nextToolCallId, type SavedWebPage } from './task/tool-loop.js';
 import { recoverableWebFailure, webRecoveryExhausted } from './task/tool-recovery.js';
 import { toolLoopInputKey, toolLoopOutput } from './tool-loop-fingerprint.js';
 import { sharedToolKnowledge } from './task/tool-knowledge.js';
@@ -141,7 +141,7 @@ export function evidenceCloseoutOutput(work: Intent, scope: Pick<WorkScope, 'rec
   throw new WorkFailure(reason);
 }
 
-type ToolLoopProjection = { value: unknown; options?: Parameters<typeof toolLoopOutput>[1]; managedFailure?: true };
+type ToolLoopProjection = { value: unknown; options?: Parameters<typeof toolLoopOutput>[1]; managedFailure?: true; savedWebPage?: SavedWebPage };
 
 function cliEffectIdentities(operation: LocalOperation): string[] {
   if (operation.action.type !== 'runCli' || !['succeeded', 'failed', 'cancelled'].includes(operation.status)) return [];
@@ -395,7 +395,7 @@ export class WorkRunner {
         const code = admitted.duplicate ? 'TOOL_CALL_ALREADY_ADMITTED' : admitted.code;
         throw new WorkFailure(code, false, false, undefined, code);
       }
-      const settle = (after: Intent, { value, options, managedFailure }: ToolLoopProjection) => {
+      const settle = (after: Intent, { value, options, managedFailure, savedWebPage }: ToolLoopProjection) => {
         const progress = !managedFailure && (options?.progress === true || (after.readProgress?.advances ?? 0) > (before.readProgress?.advances ?? 0));
         const evidenceWithoutProgress = tool === 'readEvidence' && !progress;
         const stall = after.readProgress?.evidencePageStall;
@@ -405,6 +405,7 @@ export class WorkRunner {
           ?? { digest: createHash('sha256').update(`unavailable-tool-output:${callId}`).digest('hex'), useful: false, progress };
         return this.engine.observeToolCall(roomId, taskId, work, callId, {
           ...observation, ...(managedFailure ? { managedFailure } : {}), ...(evidenceAlternate ? { evidenceAlternate: true } : {}),
+          ...(savedWebPage ? { savedWebPage } : {}),
         });
       };
       let result: T;
@@ -567,8 +568,12 @@ export class WorkRunner {
         }
         return result;
       }, combined, result => {
-        const status = result.hostEvidence?.status;
+        const evidence = result.hostEvidence;
+        const status = evidence?.status;
         const options = { kind: 'webFetch' as const, context: requestedResource };
+        const { offset, content } = result.output;
+        if (evidence?.status === 'acquired' && content.length > 0)
+          return { value: result.output, options, savedWebPage: { evidenceId: evidence.evidenceId, start: offset, end: offset + content.length } };
         if (status === 'acquired' || status === 'incomplete') return { value: result.output, options };
         return { value: { status: status ?? 'unknown' }, options: { ...options, useful: false } };
       });

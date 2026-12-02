@@ -101,6 +101,28 @@ export function assertPendingWebCloseout(result: ReturnType<ReturnType<typeof pe
   assert.equal(result.reason, undefined);
 }
 
+function savedWebPageProgressModel() {
+  const m = new LocalModel(input => { input.config.limits.workTimeoutMs = 600_000; });
+  const { receipt, reply } = recordWebObservation(m, { content: '0123456789abcdef' });
+  assert(reply.ok);
+  const settle = (at: number, start: number, end: number, evidenceId = receipt.id) => {
+    m.at = at;
+    const work = currentReceiptWork(m), callId = nextToolCallId(work);
+    const scope = { intentId: work.id, attempt: work.attempt, fence: work };
+    assert(m.send({ ...scope, type: 'ADMIT_TOOL_CALL', callId, call: { fingerprint: sha(`${start}`), readOnly: true } }).ok);
+    assert(m.send({ ...scope, type: 'CONSUME', id: `request:${work.id}:${work.attempt}:web_fetch:${at}`, capability: 'web_fetch' }).ok);
+    const settled = m.send({ ...scope, type: 'OBSERVE_TOOL_CALL', callId,
+      observation: { digest: sha(callId), useful: true, savedWebPage: { evidenceId, start, end } } });
+    assert(settled.ok, settled.code);
+    return currentReceiptWork(m).readProgress?.lastAdvancedAt;
+  };
+  assert.equal(settle(40_000, 4, 8), 40_000);
+  assert.equal(settle(60_000, 8, 12, 'unavailable-capture'), 40_000);
+  assert.equal(settle(80_000, 5, 7), 40_000);
+  assert.equal(settle(120_000, 7, 12), 120_000);
+  assert.equal(settle(150_000, 4, 12), 120_000);
+}
+
 export function submitReceiptCandidate(m: LocalModel, content = '文档五的报告') {
   return m.send({ type: 'DELIVER', workId: m.work.id, attempt: m.work.attempt, fence: m.work,
     text: content, artifactIds: [], artifacts: [{ name: 'report.md', content }] });
@@ -338,7 +360,8 @@ export function verifyExecutionReceiptModels() {
   typedPartitionResourcesModel('服务文档'); typedPartitionResourcesModel('工作区文件'); typedPartitionResourcesModel('URL');
   receiptBackfillWindowModel('saved'); receiptBackfillWindowModel('current');
   webHostEvidenceModel(); webHostEvidenceModel(true);
-  return { model: 'real taskMachine; every public event persists/restores', cases: 30,
+  savedWebPageProgressModel();
+  return { model: 'real taskMachine; every public event persists/restores', cases: 31,
     boundary: 'synthetic host observations; no model/CLI/network I/O', status: 'passed' };
 }
 
