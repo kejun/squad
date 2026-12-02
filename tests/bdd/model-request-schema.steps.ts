@@ -127,11 +127,26 @@ Given('当前获准进行「{word}」模型工作', async function (this: SpecWo
       return;
     case '证据收尾': {
       const fixture = await LocalFixture.create();
-      scenarios.set(this, local(fixture, path));
-      fixture.replies.push(
-        { type: 'readEvidence', sourceOperationId: 'missing-source-one', stream: 'stdout' },
-        { type: 'readEvidence', sourceOperationId: 'missing-source-two', stream: 'stdout' },
-        { type: 'answer', text: '证据无法获取，汇报已知限制。' });
+      const state = local(fixture, path);
+      scenarios.set(this, { ...state, run: async () => {
+        const request = await state.run();
+        const work = fixture.h.context().intents.find(item => item.kind === 'owner');
+        assert.deepEqual(work?.localOperations?.map(operation => operation.result?.code),
+          ['succeeded', 'EVIDENCE_PAGE', 'EVIDENCE_PAGE_ALREADY_READ', 'EVIDENCE_READ_COMPLETE']);
+        assert.equal(work?.readProgress?.finalization?.reason, 'evidenceProtocol');
+        return request;
+      } });
+      fixture.beforeModelResponse = async (_request, index) => {
+        if (index === 0) {
+          fixture.replies.push({ type: 'runCli', executable: 'node', args: ['-e', "process.stdout.write('已保存的资料')"] });
+          return;
+        }
+        const [source] = cliOperations(fixture);
+        assert(source?.result?.ok);
+        if (index <= 3) fixture.replies.push({ type: 'readEvidence', sourceOperationId: source.id, stream: 'stdout',
+          ...(index === 3 ? { cursor: null } : {}) });
+        else fixture.replies.push({ type: 'answer', text: '已确认保存范围，汇报已知限制。' });
+      };
       return;
     }
     default: {
