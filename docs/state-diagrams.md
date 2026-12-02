@@ -222,6 +222,7 @@ stateDiagram-v2
     pending --> inflight: CLAIM [claimInterpretation] / 预占ordinary
     inflight --> resolved: INTERPRETATION_RESULT [valid且无clarification] / 保存spec及可选关键结果
     inflight --> clarification: INTERPRETATION_RESULT [interpretationClarifies] / 保存问题
+    clarification --> cancelled: HUMAN_DECISION 或 HUMAN_GATE_DECISION [当前澄清答复] / 旧解析被替代 同版本保存新的 supplement
     inflight --> pending: WORK_FAILED [retryable] / 保留已用预算
     inflight --> pending: RECOVER [安全重放] / 等待重新领取
     inflight --> failed: WORK_FAILED [不可重试] / 保存错误
@@ -243,6 +244,12 @@ STOP 或目标变化把未完成解析记录置 `cancelled`；新输入有自己
 当前产物与黑板正文同引用目录一起提供给解析模型，避免只有 ID 而缺少指代依据。自定义执行器即使绕过适配器仍须经状态机复核，非法当前结果进入 waitingHuman；未关联已领取解析工作的伪造事件不能改变阶段，迟到结果只结算自己的旧工作。澄清或失败后 CONTINUE 先重建解析操作，不直接安排负责人。解析期间追加的输入按顺序解释，全部完成后再规划；旧结果不得抢先发布。明确控制消息也随 STOP、CONTINUE 或 RETRY_ASSISTANCE 保存原文和回执。
 
 网页等待用户时自动附加的 decision 分类不能盖过完整的直接停止或继续命令；显式 new、retry 等专用入口仍保留原语义。即使补充走规则路径，CHECK_RESULT 也不能在存在未应用输入时发布完成，必须先回到原安全边界应用补充。
+
+BT_Q66–Q70：普通聊天框携带展示中的澄清 ID，过时 ID 由任务模型拒绝。带澄清 ID 的完整控制命令在同一事务中先过该守卫，再按既有控制权限处理。当前开放的任务级澄清，经 `HUMAN_DECISION`（无明确评审目标）或澄清卡 `HUMAN_GATE_DECISION(reply)`，在同一处理逻辑下保留目标版本、原目标和用户原文，保存新的 `supplement`。理解意图携带该答复对应的问题和原始目标供模型应用明确确认的条件。其他用户决定继续走既有决策路径，明确的成员评审仍由可信输入决定目标。
+
+BT_I31 通过 `INTERPRETATION_RESULT` 保存逐项有序的 `intentDetails.actions`。后序动作在对象中保留所需前序产物。未知判定规则保持待确认，可先完成的前置工作及条件性输出经 `resolved` 交给负责人。缺失必要前提且无法有用推进时走 `clarification`，由既有澄清栅栏管理。
+
+BT_I32 通过同一 `INTERPRETATION_RESULT` 保存 `intentDetails.participants`，直接指派的角色称谓与名称和点名同样进入该字段。没有直接指派时保存空数组。实际工作和成员权限仍由可信命令与任务模型确定。
 
 BT_I25–BT_I29：已开启并配置模型且普通额度至少有两次时，未点名成员、只提交消息正文的新任务走同一个 pending → inflight → resolved 路径，含关键结果修订的补充走既有安全边界。解析用 objective 作为最终目标，可同时保存关键结果和独立分工。省略可选关键结果符合原契约。若模型提供了无效关键结果，适配器使用既有可用额度要求重写。有效结果随当前目标版本交接，同版本以最近一次有效修订为准。缺少分片时续办给主笔，合法分片由宿主按已保存的容量与原队列派发。指导性关键结果不进入冻结判据、普通网页快照、执行记录和详情导出。此处复验 BT_I16 的真实任务路径，网页投影不参与状态转移。兼容旧任务及现有额度、停机、超时、重试和澄清机制。
 
@@ -1445,6 +1452,8 @@ stateDiagram-v2
 发现回执是资料，不改变调度权限。停止、过期、旧目标、禁用成员及恢复兼容性均由已有模型守卫处理；重启后无启动日志可按既有只读操作恢复规则重新领取。发现无需工作区租约，且与 listSkills 相同不消耗执行额度。模型层先以真实 taskMachine 的持久化往返验证以上边界，再接入文件系统和提示词。
 ## 并行分片生命周期
 
+已耗尽网页工具重选的分片沿用[真实分片结算与归并路径](implementation/partition-tool-recovery.md)，符合已有材料的条件时保存部分结果和原因（BT_Y260–Y262）。
+
 类型：真实 XState 的上下文生命周期，复用 discussion 并行执行通道；所有者为 src/task/reducer.ts、src/task/map-reduce.ts 与 src/task/discussion.ts。顶层仍为 running，不新增虚构状态。验收 BT_Q01–BT_Q06。
 
 ```mermaid
@@ -1626,33 +1635,37 @@ sourceArtifact 为可选只读输入，旧快照缺字段维持原行为；规�
 
 ## MapReduce 分片容量（KEJ-99）
 
-类型为真实 XState 任务的理解意图及讨论生命周期细化。状态由 `taskMachine` 持有，`src/task/input.ts`、`src/task/map-reduce.ts` 和 `src/task/reducer.ts` 处理意图与派发。分工建议来自 `src/model-adapter.ts` 的同一次理解请求。验收 BT_Q07–Q12、BT_Q34–Q35、BT_Q62，复验 BT_Q02–Q05。
+类型为真实 XState 任务的理解意图及讨论生命周期细化。状态由 `taskMachine` 持有，`src/task/input.ts`、`src/task/map-reduce.ts` 和 `src/task/reducer.ts` 处理意图与派发。分工建议来自 `src/model-adapter.ts` 的同一次理解请求。验收 BT_Q07–Q12、BT_Q34–Q35、BT_Q62、BT_Q66–Q71，复验 BT_Q02–Q05。
 
 ```mermaid
 flowchart TD
   P[待理解输入] --> I[prepareInterpretation / 生成持久理解意图和预扣本次费用的容量]
   I --> C[CLAIM / 核对并扣理解费用 刷新只读maxPartitions]
   C --> M[CONSUME与执行许可 / 调用模型 保留完整输入]
-  M --> Q{模型比较独立只读工作量 并发与分工开销}
-  Q -->|分工有收益且容量至少2| G[按范围逐项拆分或合并同规则小项 保留逐份来源]
+  M --> Q{模型核对各项取证能否立即独立开始及协调开销}
+  Q -->|缺少共同前提且无法确定| K[澄清选择及依据]
+  K --> V
+  Q -->|至少两项独立取证且容量足够| G[按共同口径拆分或合并同规则小项 保留来源]
   Q -->|主笔直做更合适或容量0或1| N[省略分解 保留目标引用验收条件]
   G --> V{协议与固定容量校验}
   N --> V
   V -->|超限| R[既有有界修复 不应用不截断旧计划]
   R --> M
-  V -->|合法分片计划| B[安全派发边界 按当前资源重算容量]
+  V -->|澄清| W[waitingHuman 等待当前澄清答复]
+  W -->|聊天框或澄清卡有效答复| P
+  V -->|合法分片计划且为请求或补充| B[安全派发边界 按当前资源重算容量]
   V -->|无分片计划| O[全部交给负责人 必要时记录原因]
   B -->|不能容纳全部片| O[记录原因 全部交给负责人]
   B -->|完整容纳| D[宿主持久化全部分片队列并按并发上限分配成员]
   D --> A[CLAIM及执行许可后执行 / 原始结果回传]
-  A -->|全部结算| S[一次归并 再一次负责人续办]
+  A -->|全部结算| S[集中处理跨项取舍与最终组装 再一次负责人续办]
 ```
 
 有空闲成员时，总容量为 `max(0,min(8,剩余协助额度,剩余普通额度-2))`，没有空闲成员则为零。`maxConcurrentPartitions` 单独限制同时占用成员数，见[独立分片队列](#独立分片队列bt_q27bt_q33)。可用成员排除本任务pending/inflight/uncertain的非cancel工作。预留2次普通额度对应归并与负责人续办；不承诺覆盖后续工具或修复额外请求。理解初次费用在CLAIM扣除，prepare阶段预扣1，CLAIM后用实际余额刷新；重试/修复仍走既有扣费入口。快照只读，模型不能写回容量或挑选成员。校验使用调用固定容量，派发另按当前资源重算，容量下降时保留完整计划并给出可观察原因，不slice输入或部分启动。
 
 旧意图缺maxPartitions时维持原协议范围与恢复兼容，派发必须通过当前共享守卫。普通输入无分解仍走负责人；0/1容量不发明分片。停止、目标版本、评审、讨论、迟到结果与重启边界沿用原真实XState路径。新增材料、成员派发与归并仍是事务持久化意图后领取和回传，输入理解没有执行或工具权限。模型提示要求完整分配全部文档；语义覆盖由独立检查及逐文集成断言验证，不以容量数值本身证明内容完整。
 
-BT_Q62 复验现有 `INTERPRETATION_RESULT` 对无分片和低于总容量的合法分片计划的接续。新增判断在模型提示中完成，接口、状态及守卫沿用现有定义。八份工作量大的独立文档仍可用四名成员排两批。轻量工作合组须说明共同的核对口径，并保留每份来源及验收要求。
+`INTERPRETATION_RESULT` 保存结构化动作、对象、明示参与者和已确认条件，以及澄清、负责人直做或并行的选择和理由。新分工字段与澄清和分片计划须一致，并行方案的共同输入进入分片工作并由归并读取。复用已发布分片时，工作契约同时核对分工共同条件，条件变化后重新执行对应分片（BT_Y186）。模型对参与者的描述只作为意图信息，真实成员由宿主按既有权限选择；普通用户决定不会通过分片守卫。旧解析可以缺少这些字段。八份工作量大的独立文档仍可用四名成员排两批，轻量工作合组须保留每份来源及验收要求（BT_Q62）。
 
 ## 分层摘要
 
@@ -2385,7 +2398,7 @@ stateDiagram-v2
 | 独立 roomDeletionMachine：删除屏障、全历史清单、逐项清理、核对与无正文墓碑；内存与文件模式的网页和任务记录同库 | [安全删除](implementation/kej-114-deletion.md)，BT_X01–X27 |
 | 网页投影：明确人类门、固定版本下载、确认删除/进度/重试/缓存退休 | [网页恢复](implementation/kej-113-114-ui.md)，BT_Y81–Y101、BT_Y107 |
 | 独立进程监督模型与可信路由：健康检测、终止宽限、退避重启、当前任务身份与授权传递 | [宿主守卫](implementation/kej-113-host.md)，BT_Z100–Z106、BT_Z108 |
-| taskMachine权限门context：宿主批准期限与固定任务窗口独立，沉默不代答 | [宿主授权门](implementation/host-approval-gates.md)，BT_Y102–Y106 |
+| taskMachine权限门context：宿主批准期限与固定任务窗口独立，已领取分片的工具准入等待已提交的明确决定 | [宿主授权门](implementation/host-approval-gates.md)，BT_Y102–Y106、BT_Y242–Y245 |
 | 配置恢复门context：不兼容执行配置只接受可执行的跳过/停止，内容包与独立清理保留 | [配置恢复门](implementation/configuration-recovery-gate.md)，BT_Y108–Y110 |
 
 #### 固定处理窗口与独立清理
@@ -2614,6 +2627,8 @@ flowchart LR
 单分片试用复用现有工作意图和队列。只有同一条确定适用的路线等待首个回执。条件未知或作用域不同的分片按普通调度推进。外部读取通过原工作意图、领取、额度、宿主审批和结果核对流程执行。文档级反证只限制该文档并阻止本批从该次试用推广，共享条件需要独立反证才会停用。反馈绑定当前路线版本、回执和尝试。停止仍保留已结算反证，旧轮次和迟到结果沿用现有隔离。固定版本分片保留原结果、回执和发布身份。发布与后台写入各自提交，重启可重放，房间删除随会话清除。
 
 ### 执行证据分页与收尾
+
+网页请求 ID 唯一映射到授权范围内的当前证据时，在保存查读指纹前转换为规范回执。见[查读身份处理图](requirements/evidence-operation-alias.md#查读意图处理图)（BT_L174–L175）。
 
 对 11:00:11 以 `partial` 结束的事件，用户记录了 108 次模型请求、32 次宿主命令和 14 个工作意图。原始非法参数未留存。主分支 `d89183a` 的最小复现分别得到协助者读取自身来源时的 `EVIDENCE_UNAVAILABLE`、末页回传 `null` 时的 `cursor` 字段错误，以及重复首页的两次普通额度扣减。宿主批准、沙箱 DNS 和内网网页的 `resource_mismatch` 沿用各自的执行边界。
 

@@ -4,10 +4,11 @@ import { compactMessage } from '../presentation.js';
 import { type Decision, type Intent, type TaskContext, type TaskEvent } from '../types.js';
 import { capabilities, discussionActive, fence } from './facts.js';
 import { hierarchicalContext, settleHierarchicalLayer, summaryTop, validShortArtifact } from './hierarchical-summary.js';
-import { recordMapResult } from './map-queue.js';
+import { mapClaimDeadline, recordMapResult } from './map-queue.js';
 import { conversationInput, intent, message, release, saveReports } from './operations.js';
 import { workInCleanup } from './resilience.js';
 import { beginResultAggregation, validGroupResult } from './result-aggregation.js';
+import { partitionWebRecoveryReceipts } from './tool-recovery.js';
 
 export function discussionIntent(c: TaskContext, e: TaskEvent, kind: Intent['kind'], target: string, payload?: Record<string, unknown>) {
   const hierarchical = !!c.discussion?.mapReduce?.summaryLayer;
@@ -101,7 +102,22 @@ export function discussionFailed(c: TaskContext, e: TaskEvent, work: Intent, rea
     if (localPhysicalPending(work) || e.type === 'WORK_FAILED' && e.resultUncertain) {
       work.status = 'uncertain'; c.reason = `分片结果待核对：${reason}`; return;
     }
+    const deadline = mapClaimDeadline(c, work);
+    const receipts = deadline !== undefined && e.at < deadline ? partitionWebRecoveryReceipts(c, e, work) : [];
     release(c, work.id);
+    if (receipts.length) {
+      const gap = `网页工具重选已用尽，其余资料尚未核实。原因：${compactMessage(reason)}`;
+      const sources = receipts.slice(-3).map(({ resource, content, id }) => {
+        const source = resource.kind === 'url' ? resource.url
+          : resource.kind === 'document' ? `${resource.service}/${resource.namespace}/${resource.id}` : resource.path;
+        return `来源 ${compactMessage(source)}（回执 ${id}）
+> ${compactMessage(content).replace(/\s+/g, ' ')}`;
+      });
+      const answer = [gap, `已保存 ${receipts.length} 份可核对正文，以下为近期来源摘录。`, ...sources].join('\n\n');
+      recordMapResult(c, e, work, { target: work.target, status: 'partial', answer, artifactIds: [], reason: gap });
+      message(c, e, work.target, answer, 'answer', { workId: work.id });
+      return;
+    }
     const status = /deadline|超时/i.test(reason) ? 'timeout' as const : 'failed' as const;
     recordMapResult(c, e, work, { target: work.target, status, answer: '', artifactIds: [], reason },
       e.type === 'WORK_FAILED' && e.transient && work.replay !== 'unsafe');

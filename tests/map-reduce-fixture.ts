@@ -5,7 +5,8 @@ import { fixtureJudgments } from './delivery-protocol-fixture.js';
 import type { AcceptanceCriterion } from '../src/delivery-acceptance.js';
 import { WorkRunner, type Intent, type TaskEvent } from '../src/index.js';
 
-export const mapIntent = () => parsedIntent('request', { decomposition: { kind: 'mapReduce', partitions: [
+const sharedInputs = ['仅使用公开资料并保留出处'];
+export const mapIntent = () => parsedIntent('request', { decomposition: { kind: 'mapReduce', sharedInputs: [...sharedInputs], partitions: [
   { id: 'alpha', objective: '研究甲来源', expectedOutput: '甲证据与出处' },
   { id: 'beta', objective: '研究乙来源', expectedOutput: '乙证据与出处' },
 ], synthesis: '比较证据并说明差异和未知' } });
@@ -63,14 +64,17 @@ export class MapReduceFixture extends InputIntentFixture {
     const maps = this.requests.filter(request => request.kind === 'assistance');
     assert.deepEqual(maps.map(request => (request.context.partition as { id: string }).id), ['alpha', 'beta']);
     assert(maps.every(request => JSON.stringify(request.context).includes('必须仅使用公开资料并保留出处')));
+    assert.deepEqual(maps.map(request => (request.context.discussion as { mapReduce: { sharedInputs: string[] } }).mapReduce.sharedInputs), [sharedInputs, sharedInputs]);
     assert(maps.every(request => request.messages[0]!.content.includes('independent read-only map subtask')));
     assert.equal(this.pending('owner').length, 0); assert.equal(this.pending('discussionSummary').length, 0);
   }
   async finishMaps() { this.releaseMaps(); await this.parallel; assert.equal(this.pending('discussionSummary').length, 1); await this.run(); }
   assertHandoff() {
     const work = this.pending('owner'); assert.equal(work.length, 1); assert.equal(work[0]!.target, 'A');
-    const round = work[0]!.payload.discussion as { results: unknown[]; mapReduce: { synthesis: string } };
+    const round = work[0]!.payload.discussion as { results: unknown[]; mapReduce: { synthesis: string; sharedInputs: string[] } };
     assert.equal(round.results.length, 2); assert.equal(round.mapReduce.synthesis, mapIntent().decomposition!.synthesis);
+    const summary = this.requests.find(request => request.kind === 'discussionSummary')!;
+    assert.deepEqual((summary.context.discussion as typeof round).mapReduce.sharedInputs, sharedInputs);
     assert(JSON.stringify(work[0]!.payload).includes('alpha 原始证据')); assert(JSON.stringify(work[0]!.payload).includes('beta 原始证据'));
   }
   async drain() { for (let n = 0; n < 12; n++) if (!await this.run()) return; assert.fail('Map task did not settle in bounded steps'); }

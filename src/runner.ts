@@ -368,8 +368,24 @@ export class WorkRunner {
       }
       const callId = nextToolCallId(before);
       const exploratory = tool === 'web_search' || tool === 'findSkills';
-      const admitted = this.engine.admitToolCall(roomId, taskId, work, callId,
+      const admit = () => this.engine.admitToolCall(roomId, taskId, work, callId,
         { fingerprint, readOnly, ...(exploratory ? { exploratory: true } : {}) });
+      let admitted = admit();
+      if (!admitted.ok && admitted.code === 'HUMAN_GATE_REQUIRED') {
+        const waitingSignal = signal ? AbortSignal.any([controller.signal, signal]) : controller.signal;
+        do {
+          const live = await this.engine.waitForToolAdmissionGate(roomId, taskId, work, waitingSignal).catch(error => {
+            // A request deadline can expire while approval is pending. Only the work may retire the wait.
+            if (!controller.signal.aborted && signal?.aborted && error instanceof DOMException && error.name === 'TimeoutError')
+              return this.engine.waitForToolAdmissionGate(roomId, taskId, work, controller.signal);
+            throw error;
+          });
+          if (!live) throw new ExecutionDetached('Tool admission no longer belongs to an active attempt');
+          this.assertAttached();
+          waitingSignal.throwIfAborted();
+          admitted = admit();
+        } while (!admitted.ok && admitted.code === 'HUMAN_GATE_REQUIRED');
+      }
       if (!admitted.ok || admitted.duplicate) {
         const code = admitted.duplicate ? 'TOOL_CALL_ALREADY_ADMITTED' : admitted.code;
         throw new WorkFailure(code, false, false, undefined, code);
@@ -492,14 +508,18 @@ export class WorkRunner {
         if (requestedResource) {
           const page = result.output, capture = result.hostCapture;
           const content = capture?.content ?? page.content;
-          const sourceSnapshot = JSON.stringify({ input, output: page, ...(capture ? { hostCapture: capture } : {}) });
+          const source = { input, output: page, ...(capture ? { hostCapture: capture } : {}) };
+          const requestHash = createHash('sha256').update(JSON.stringify(source)).digest('hex');
+          // The full body is saved in receipt.content. Keep the capture metadata and the separate page view.
+          const { content: _body, ...metadata } = capture ?? page;
+          const sourceSnapshot = JSON.stringify(capture ? { ...source, hostCapture: metadata } : { ...source, output: metadata });
           const finalResource = resourceIdentity({ kind: 'url', url: capture?.finalUrl ?? page.finalUrl });
           const protectedPrefix = this.localRuntime?.protectedReadingPrefixes()
             .filter(prefix => resourceInReadingScope(requestedResource, prefix)).sort((a, b) => b.length - a.length)[0];
           const authentication = yuqueLoginRedirect(requestedResource, finalResource, capture?.redirects ?? []) ? 'required' : 'unknown';
           const observation = { id: `${request.id}:acquisition`, operationId: request.id,
             taskId, workId: work.id, attempt: work.attempt, epoch: work.epoch, goalVersion: work.goalVersion,
-            requestHash: createHash('sha256').update(sourceSnapshot).digest('hex'), source: 'webFetch' as const, requestedResource,
+            requestHash, source: 'webFetch' as const, requestedResource,
             ...(finalResource ? { resource: finalResource } : {}), ...(protectedPrefix ? { protectedPrefix } : {}),
             content: typeof content === 'string' ? content : '',
             contentHash: typeof content === 'string' ? createHash('sha256').update(content).digest('hex') : null,

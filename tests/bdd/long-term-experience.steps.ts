@@ -23,8 +23,11 @@ function run(world: SpecWorld): MemoryRun {
   return value;
 }
 
-async function seed(world: SpecWorld, count = 2) {
+const originalSharedInputs = ['数字金额按 USD 记录'];
+
+async function seed(world: SpecWorld, count = 2, sharedInputs?: string[]) {
   const fixture = run(world).fixture = await ExecutionMemoryFixture.create();
+  if (sharedInputs) fixture.sharedInputs = sharedInputs;
   const publication = await fixture.seed(count);
   run(world).trainedTask = publication.taskId;
   return fixture;
@@ -173,7 +176,7 @@ Then('首个分片按普通路径派发且未收到历史路线', function (this
 });
 
 Given('同会话已发布七个成功分片并且第八个分片缺失', { timeout: 15_000 }, async function (this: SpecWorld) {
-  const { context } = await seed(this, 8);
+  const { context } = await seed(this, 8, originalSharedInputs);
   assert.equal(context.discussion!.results.filter(result => result.status === 'success').length, 7);
   assert(context.messages.some(message => message.text.includes('doc-8') && message.text.includes('执行摘要')));
 });
@@ -201,10 +204,11 @@ Then('只有第八个分片需要派发', function (this: SpecWorld) {
 });
 
 Given('当前请求和已发布分片的{string}不同', async function (this: SpecWorld, condition: string) {
-  const fixture = await seed(this);
+  const fixture = await seed(this, 2, condition === '分片共用条件' ? originalSharedInputs : undefined);
   run(this).boundary = condition;
   if (condition === '来源身份') fixture.urls[0] = 'https://docs.example.com/new-doc';
   if (condition === '提取要求') fixture.output = '提取不同的字段';
+  if (condition === '分片共用条件') fixture.sharedInputs = ['数字金额按 EUR 记录'];
 });
 When('当前任务安排提取分片', async function (this: SpecWorld) { await run(this).fixture!.submit(run(this).boundary); });
 Then('受影响的分片应重新派发', function (this: SpecWorld) {
@@ -213,6 +217,10 @@ Then('受影响的分片应重新派发', function (this: SpecWorld) {
   assert.equal(queue[0]!.status, 'running');
   assert.equal(queue[0]!.reusedSource, undefined);
   if (['来源身份', '正文版本', '未提供正文版本'].includes(run(this).boundary!)) assert.equal(queue[1]!.status, 'succeeded');
+  if (run(this).boundary === '分片共用条件') {
+    assert(queue.every(part => part.status !== 'succeeded' && !part.reusedSource));
+    assert.equal(fixture.context.artifacts.filter(artifact => artifact.reusedFrom).length, 0);
+  }
 });
 
 // Seeding and comparing eight documents each drive complete model and storage flows.

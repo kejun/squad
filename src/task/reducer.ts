@@ -22,7 +22,7 @@ import { deliveryEvidence } from './evidence.js';
 import { deliveryVerificationPlan } from './verification.js';
 import { preserveSourceReference } from '../input-intent.js';
 import { ownerWebRecoveryExhausted, recordToolFailure } from './tool-recovery.js';
-import { ensureResilience, openHumanGate, decideHumanGate, executionNotStarted, freezeIncomplete, taskHumanGate, answerTaskGate, syncLocalApprovalGate, recordApprovalExplanation, requiredHumanFailure, modelServiceFailureCode, authorizationFailure,
+import { ensureResilience, openHumanGate, decideHumanGate, executionNotStarted, freezeIncomplete, taskHumanGate, directTaskGate, answerTaskGate, syncLocalApprovalGate, recordApprovalExplanation, requiredHumanFailure, modelServiceFailureCode, authorizationFailure,
   windowExpired, requestNewWindow, archiveFrozen, beginManualContinuation, replaceProcessingWindow, adoptCleanup, settleCleanup, resiliencePolicy, processingWindow, safeFailureRetry, requeueSafeWork, settleRepairCoordination } from './resilience.js';
 import { recordAcquisition, resourceAcquisitionProblem } from '../resource-acquisition.js';
 import { activateReadProgress, beginReadFinalization, observeReadAcquisition, observeSettledRead, reserveReadExploration } from './read-progress.js';
@@ -270,8 +270,13 @@ export function reduce(original: TaskContext, e: TaskEvent): TaskContext {
     }
     case 'HUMAN_DECISION': {
       if (recordApprovalExplanation(c, e)) break;
-      const gate = answerTaskGate(c, e);
       if (e.history) c.history = e.history;
+      const clarification = directTaskGate(c, e);
+      if (clarification?.kind === 'clarification' && !e.reviewTargets?.length) {
+        decideHumanGate(c, { type: 'HUMAN_GATE_DECISION', id: e.id, at: e.at, gateId: clarification.id, decision: 'reply', text: e.text });
+        break;
+      }
+      const gate = answerTaskGate(c, e);
       message(c, e, 'user', e.text, 'user');
       c.board.push({ id: e.id, kind: 'decision', text: e.text, author: 'user', sources: [e.id], verified: false, revision: 1, goalVersion: c.goalVersion });
       if (c.outcome === null) {

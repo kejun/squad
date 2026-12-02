@@ -40,7 +40,7 @@ export const taskGuards = {
     approvalDecisionEnds: args => valid(args) && !args.context.stopped && args.context.outcome === null && args.event.type === 'LOCAL_APPROVAL_DECISION' && windowExpired(args.context, args.event.at)
       && !taskHumanGates(args.context).some(g => g.approvalId !== (args.event as Extract<TaskEvent, { type: 'LOCAL_APPROVAL_DECISION' }>).approvalId
         || g.operationId !== (args.event as Extract<TaskEvent, { type: 'LOCAL_APPROVAL_DECISION' }>).operationId || g.workId !== (args.event as Extract<TaskEvent, { type: 'LOCAL_APPROVAL_DECISION' }>).intentId),
-    humanDecisionExpired: ({ context, event }) => event.type === 'HUMAN_DECISION' && !!directTaskGate(context, event) && windowExpired(context, event.at) && !otherTaskHumanGate(context, directTaskGate(context, event)!.id),
+    humanDecisionExpired: ({ context, event }) => event.type === 'HUMAN_DECISION' && valid({ context, event }) && !!directTaskGate(context, event) && windowExpired(context, event.at) && !otherTaskHumanGate(context, directTaskGate(context, event)!.id),
     gateDecisionEnds: ({ context, event }) => {
       if (event.type !== 'HUMAN_GATE_DECISION' || !valid({ context, event })) return false;
       const gate = context.resilience?.gates.find(g => g.id === event.gateId);

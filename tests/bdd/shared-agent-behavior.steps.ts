@@ -120,7 +120,11 @@ Then('没有执行记录的测试要求不得被判为已经运行通过', funct
 });
 
 const goalHandoffInstructions: Record<SharedModelRole, readonly RegExp[]> = {
-  interpretation: [/each partition.*final requirement/i, /expectedOutput.*checkable.*sources/i, /synthesis.*combine/i],
+  interpretation: [
+    /disjoint partitions.*in objective name the final requirement and assigned scope/i,
+    /in expectedOutput specify a checkable result.*required evidence/i,
+    /use synthesis.*combine outputs.*verify coverage/i,
+  ],
   owner: [/when requesting help.*question.*unmet requirement.*expected/i, /organize the final deliverable.*acceptance criteria/i, /resolve conflicting findings/i],
   assistance: [/context\.question.*context\.expected/, /report.*actual coverage.*sources.*gaps/i, /if the sub-goal is incomplete.*partial or failed/i],
   facilitator: [/identify the unmet requirement/i, /question.*scope.*expected.*checkable/i],

@@ -7,6 +7,7 @@ export const mapReduceSchema = z.strictObject({
   kind: z.literal('mapReduce'),
   partitions: z.array(z.strictObject({ id: text, objective: text, expectedOutput: text, sourceIndices: z.array(z.number().int().min(1)).min(1).max(64).optional() })).min(2).max(8),
   synthesis: text,
+  sharedInputs: list.optional(),
 }).refine(plan => new Set(plan.partitions.map(part => part.id)).size === plan.partitions.length);
 export type MapReducePlan = z.infer<typeof mapReduceSchema>;
 export const inputReferenceSchema = z.strictObject({ kind: z.enum(['message', 'artifact', 'board', 'task']), id: text, taskId: text });
@@ -23,8 +24,16 @@ export const inputIntentSchema = z.strictObject({
   references: z.array(inputReferenceSchema).max(64), confidence: z.number().min(0).max(1),
   clarification: text.nullable(),
   decomposition: mapReduceSchema.nullable().optional(),
+  collaboration: z.strictObject({ mode: z.enum(['clarify', 'singleOwner', 'parallel']), reason: z.string().trim().min(1).max(1_000) }).optional(),
+  intentDetails: z.strictObject({ participants: list, actions: z.array(z.strictObject({ action: text, target: text })).max(64), confirmedConditions: list }).optional(),
   okr: okrSchema.optional(),
-}).refine(spec => spec.confidence >= 0.65 || spec.clarification !== null, { path: ['clarification'] });
+}).refine(spec => spec.confidence >= 0.65 || spec.clarification !== null, { path: ['clarification'] })
+  .refine(({ collaboration, clarification, decomposition }) => {
+    if (!collaboration) return true; // Existing interpretation protocol and persisted inputs.
+    if (clarification) return collaboration.mode === 'clarify' && !decomposition;
+    if (decomposition) return collaboration.mode === 'parallel' && decomposition.sharedInputs !== undefined;
+    return collaboration.mode === 'singleOwner';
+  }, { path: ['collaboration'] });
 export const inputIntentJsonSchema = z.toJSONSchema(inputIntentSchema);
 export type InputReference = z.infer<typeof inputReferenceSchema>;
 export type InputIntentSpec = z.infer<typeof inputIntentSchema>;

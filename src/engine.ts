@@ -17,9 +17,10 @@ import type { ArtifactReference, ArtifactSource, ArtifactSourceMetadata } from '
 import type { HostAcquisition } from './resource-acquisition.js';
 import { collectExecutionMemory, rememberFinishedExecution, taskExecutionMemory } from './execution-memory.js';
 import type { ToolInventorySnapshot } from './tool-inventory.js';
-import { processingWindow, progressCoordinationAllowed, resiliencePolicy, taskHumanGate } from './task/resilience.js';
+import { processingWindow, progressCoordinationAllowed, resiliencePolicy, taskHumanGate, windowExpired } from './task/resilience.js';
 import { handoffReady, nextTaskWake, pendingWork, readFinalizationWake, windowExpiryUnobserved } from './task/scheduling.js';
 import { permissionProblem } from './task/policy.js';
+import { canonicalEvidenceRead } from './task/evidence.js';
 import type { ToolLoopCall, ToolLoopObservation } from './task/tool-loop.js';
 import type { DeletionIntent, SavedRoomDeletion } from './room-deletion.machine.js';
 import { runtimeCleanupPlan } from './runtime-ownership.js';
@@ -34,6 +35,7 @@ export interface CommandResult extends Reply { taskId?: string; duplicate?: bool
 export interface Submission {
   id: string; text: string; mentions?: string[]; goal?: Goal;
   intent?: 'new' | 'supplement' | 'decision' | 'continue' | 'retry'; replyToTaskId?: string;
+  clarificationGateId?: string;
   retryAssistanceId?: string;
   extraOrdinary?: number;
   newWindowMs?: number;
@@ -61,6 +63,8 @@ export class TeamEngine {
   private storageFault = false;
   private readonly instanceId = randomUUID();
   private pendingObservations: DebugFrame[] | null = null;
+  private readonly toolAdmissionWaiters = new Map<string, Set<(context: TaskContext) => void>>();
+  private pendingTaskUpdates: Map<string, TaskContext> | undefined;
   private observationTransaction: string | null = null;
   get healthy(): boolean { return !this.storageFault; }
   constructor(readonly store: Store, readonly config: TeamConfig, private readonly clock: () => number = Date.now,
@@ -98,6 +102,7 @@ export class TeamEngine {
     }
     else if (activate && !tx.room.activeTaskId) tx.room.activeTaskId = id;
     tx.setSchedule?.(id, this.schedule(snapshot, tx.room));
+    this.pendingTaskUpdates?.set(id, snapshot.context);
   }
 
   private startNextQueuedTask(tx: Transaction) {
@@ -112,6 +117,9 @@ export class TeamEngine {
   private transact<T>(roomId: string, fn: (tx: Transaction) => T, proof?: DeletionSettlementProof): T {
     if (this.storageFault) throw new Error('Storage fault: reopen engine before dispatching more work');
     const observations: DebugFrame[] = [];
+    const waiters = this.toolAdmissionWaiters.get(roomId);
+    const updates = waiters?.size ? new Map<string, TaskContext>() : undefined;
+    this.pendingTaskUpdates = updates;
     this.pendingObservations = this.observe ? observations : null;
     this.observationTransaction = this.observe ? randomUUID() : null;
     let result: T;
@@ -128,13 +136,49 @@ export class TeamEngine {
       if (!(error instanceof RoomDeletionError)) this.storageFault = true;
       throw error;
     }
-    finally { this.pendingObservations = null; this.observationTransaction = null; }
+    finally { this.pendingObservations = null; this.observationTransaction = null; this.pendingTaskUpdates = undefined; }
+    if (waiters && updates) for (const context of updates.values()) for (const notify of waiters) notify(context);
     // The commit already succeeded. Observer failures cannot poison the engine or its receipt.
     for (const observation of observations) {
       try { this.observe?.(roomId, observation); } catch { /* The next read supplies the current baseline. */ }
     }
     return result;
   }
+  /** Observe committed changes only. A wakeup grants no permission to execute the tool. */
+  async waitForToolAdmissionGate(roomId: string, taskId: string, work: Pick<Intent, 'id' | 'attempt' | 'epoch' | 'goalVersion'>,
+    signal: AbortSignal): Promise<boolean> {
+    signal.throwIfAborted();
+    const liveAttempt = (context: TaskContext) => {
+      const current = context.intents.find(item => item.id === work.id);
+      const at = this.clock();
+      return !context.stopped && context.outcome === null && work.epoch === context.epoch && work.goalVersion === context.goalVersion
+        && current?.status === 'inflight' && current.attempt === work.attempt && !windowExpired(context, at)
+        && (current.deadline === null || at < current.deadline);
+    };
+    const context = this.view(roomId, taskId)?.context;
+    if (!context || !liveAttempt(context)) return false;
+    if (!taskHumanGate(context)) return true;
+    const waiters = this.toolAdmissionWaiters.get(roomId) ?? new Set<(context: TaskContext) => void>();
+    this.toolAdmissionWaiters.set(roomId, waiters);
+    return new Promise((resolveWait, rejectWait) => {
+      const remove = () => {
+        waiters.delete(notify);
+        if (!waiters.size) this.toolAdmissionWaiters.delete(roomId);
+        signal.removeEventListener('abort', abort);
+      };
+      const abort = () => { remove(); rejectWait(signal.reason); };
+      const notify = (updated: TaskContext) => {
+        if (updated.taskId !== taskId) return;
+        const live = liveAttempt(updated);
+        if (live && taskHumanGate(updated)) return;
+        remove();
+        resolveWait(live);
+      };
+      waiters.add(notify);
+      signal.addEventListener('abort', abort, { once: true });
+    });
+  }
+
   roomDeletion(roomId: string): SavedRoomDeletion | undefined {
     return 'readDeletion' in this.store ? deletionStore(this.store).readDeletion(roomId) : undefined;
   }
@@ -233,6 +277,8 @@ export class TeamEngine {
         return { ok: false, code: 'TASK_NOT_FOUND', detail: '指定的任务不存在，请重新选择任务。' };
       if (input.intent === 'new' && input.replyToTaskId !== undefined)
         return { ok: false, code: 'CONFLICTING_TASK_REQUEST', detail: '新委托不能同时回复原任务。' };
+      if (input.clarificationGateId !== undefined && (input.intent !== 'decision' || !input.replyToTaskId))
+        return { ok: false, code: 'INVALID_HUMAN_DECISION', detail: '澄清答复需要指定原任务。' };
       if (input.sourceArtifact && (input.intent !== undefined && input.intent !== 'new'
         || input.replyToTaskId !== undefined || input.retryAssistanceId !== undefined || input.extraOrdinary !== undefined
         || inputControl(input.text) || requestedRetryTarget(input.text, this.config.bots))) {
@@ -245,6 +291,14 @@ export class TeamEngine {
       const at = this.clock();
       const referencedId = input.replyToTaskId ?? tx.room.activeTaskId ?? Object.keys(tx.room.tasks).at(-1);
       const referenced = referencedId && tx.room.tasks[referencedId] ? decode(tx.room.tasks[referencedId]).context : undefined;
+      const retryBots = [...this.config.bots, ...(referenced?.config.bots ?? []),
+        ...(referenced?.assists ?? []).map(h => ({ id: h.target, name: h.target, instructions: '', tools: [] }))];
+      const retryTarget = control || ['new', 'continue'].includes(input.intent ?? '') ? undefined : requestedRetryTarget(input.text, retryBots);
+      const retryRequested = input.intent === 'retry' || retryTarget !== undefined;
+      if (input.clarificationGateId !== undefined && (control || retryRequested)
+        && (!referenced || permissionProblem(referenced, { type: 'HUMAN_DECISION', id: input.id, at, text: input.text, clarificationGateId: input.clarificationGateId }))) {
+        return { ok: false, code: 'STALE_HUMAN_GATE', detail: '这个澄清已失效，请查看最新任务状态。' };
+      }
       if (control === 'stop') {
         if (!referencedId || !referenced) return { ok: false, code: 'TASK_NOT_FOUND', detail: '没有可停止的任务' };
         const next = this.step(decode(tx.room.tasks[referencedId]), { type: 'STOP', id: input.id, text: input.text, at });
@@ -265,12 +319,8 @@ export class TeamEngine {
           : next.context.reply.code === 'CHECK_RETRY_NOT_AVAILABLE' ? '当前没有可重试的已发布检查。' : next.context.reply.detail;
         return { ...next.context.reply, detail, taskId: referencedId };
       }
-      const retryBots = [...this.config.bots, ...(referenced?.config.bots ?? []),
-        ...(referenced?.assists ?? []).map(h => ({ id: h.target, name: h.target, instructions: '', tools: [] }))];
-      const retryTarget = ['new', 'continue'].includes(input.intent ?? '') ? undefined : requestedRetryTarget(input.text, retryBots);
-      const retryRequested = input.intent === 'retry' || retryTarget !== undefined;
       const retryReject = (code: string): CommandResult => ({ ok: false, code, detail: retryProblemText(code) });
-      const artifactRequest = control || retryRequested || input.intent === 'continue' ? undefined : parseArtifactRequest(input.text);
+      const artifactRequest = control || retryRequested || input.intent === 'continue' || input.clarificationGateId !== undefined ? undefined : parseArtifactRequest(input.text);
       let sourceArtifact: ArtifactSource | undefined;
       if (input.sourceArtifact || artifactRequest) {
         const sources = Object.values(tx.room.tasks).map(task => {
@@ -306,8 +356,11 @@ export class TeamEngine {
         const history = conversationHistory(Object.entries(tx.room.tasks).filter(([id]) => id !== existingId).map(([, task]) => decode(task).context), current.context.sourceArtifact);
         const conversation = { history, ...requestedReview(input.text, input.mentions ?? [], this.config.bots, current.context.owner) };
         if (input.intent === 'decision') {
-          const next = this.step(current, { type: 'HUMAN_DECISION', id: input.id, at, text: input.text, ...conversation }); this.storeTask(tx, next);
-          return { ...next.context.reply, taskId: existingId };
+          const next = this.step(current, { type: 'HUMAN_DECISION', id: input.id, at, text: input.text, ...conversation,
+            ...(input.clarificationGateId === undefined ? {} : { clarificationGateId: input.clarificationGateId }) });
+          this.storeTask(tx, next);
+          const reply = next.context.reply;
+          return { ...reply, ...(reply.code === 'STALE_HUMAN_GATE' ? { detail: '这个澄清已失效，请查看最新任务状态。' } : {}), taskId: existingId };
         }
         if (input.intent === 'continue') {
           if (tx.room.activeTaskId && tx.room.activeTaskId !== existingId) return { ok: false, code: 'ROOM_BUSY', detail: 'Another task is active' };
@@ -514,9 +567,11 @@ export class TeamEngine {
     return this.send(roomId, taskId, { type: 'REVOKE_HOST_SESSION', id: commandId, at: this.clock(), grantId,
       fence: { epoch: c.epoch, goalVersion: c.goalVersion } });
   }
-  requestLocal(roomId: string, taskId: string, intentId: string, parentAttempt: number, action: LocalAction, messages: LocalMessage[], workspaceId?: string, resources?: LocalResourcePolicy, gatewayBinding?: GatewayBinding): LocalOperation {
-    const work = this.view(roomId, taskId)?.context.intents.find(i => i.id === intentId);
-    if (!work) throw new Error('UNKNOWN_WORK');
+  requestLocal(roomId: string, taskId: string, intentId: string, parentAttempt: number, requested: LocalAction, messages: LocalMessage[], workspaceId?: string, resources?: LocalResourcePolicy, gatewayBinding?: GatewayBinding): LocalOperation {
+    const context = this.view(roomId, taskId)?.context;
+    const work = context?.intents.find(i => i.id === intentId);
+    if (!context || !work) throw new Error('UNKNOWN_WORK');
+    const action = requested.type === 'readEvidence' ? canonicalEvidenceRead(context, work, requested) : requested;
     const operationId = `${intentId}:local:${work.localCheckpoint?.nextOperation ?? 0}`;
     const requestHash = fingerprint({ action, ...(gatewayBinding ? { gatewayBinding } : {}), workspaceId: workspaceId ?? null, namespace: this.localNamespace(roomId, taskId), ...(resources ? { resources } : {}) });
     // A rejected action creates no operation. A different action at that slot needs its own receipt.

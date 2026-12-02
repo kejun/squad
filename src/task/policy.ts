@@ -1,4 +1,4 @@
-import { approvalGateSuperseded, humanGateProblem, taskHumanGates, windowExpired, workInCleanup, taskHumanGate } from './resilience.js';
+import { approvalGateSuperseded, directTaskGate, humanGateProblem, taskHumanGates, windowExpired, workInCleanup, taskHumanGate } from './resilience.js';
 import { acquisitionEventProblem } from '../resource-acquisition.js';
 import { modelOutputIssues, type InputReference, type TaskContext, type TaskEvent } from '../types.js';
 import { localAwaitingApproval, localEventProblem, localPhysicalPending, localUnsettled } from '../local-operation.js';
@@ -210,7 +210,13 @@ export function permissionProblem(c: TaskContext, e: TaskEvent): string | null {
       if (e.kind === 'evidence' && e.sources.length === 0) return 'MISSING_SOURCE';
       return null;
     }
-    case 'USER_INPUT': case 'HUMAN_DECISION':
+    case 'HUMAN_DECISION':
+      if (e.clarificationGateId !== undefined) {
+        const gate = directTaskGate(c, e);
+        if (gate?.kind !== 'clarification' || gate.id !== e.clarificationGateId) return 'STALE_HUMAN_GATE';
+      }
+      return e.reviewTargets?.some(target => target === c.owner || !isBot(c, target)) ? 'INVALID_REVIEW_TARGET' : null;
+    case 'USER_INPUT':
       return e.reviewTargets?.some(target => target === c.owner || !isBot(c, target)) ? 'INVALID_REVIEW_TARGET' : null;
     case 'HANDOFF': return !isBot(c, e.owner) ? 'UNKNOWN_BOT' : allInflight(c).length || discussionActive(c) ? 'WAIT_FOR_BOUNDARY' : null;
     case 'CONTINUE': {

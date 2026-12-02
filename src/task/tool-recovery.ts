@@ -1,5 +1,6 @@
 import { localPhysicalPending, localRecoveryBlocked } from '../local-operation.js';
-import { toolFailureCodes, type TaskContext, type TaskEvent, type ToolFailureCode, type WebToolKind } from '../types.js';
+import { savedAcquisitions, verifiedResourceAcquisition } from '../resource-acquisition.js';
+import { toolFailureCodes, type Intent, type TaskContext, type TaskEvent, type ToolFailureCode, type WebToolKind } from '../types.js';
 import { requestBudgetProblem } from './budget.js';
 import { discussionActive } from './facts.js';
 import { taskHumanGate, windowExpired } from './resilience.js';
@@ -71,4 +72,14 @@ export function ownerWebRecoveryExhausted(c: TaskContext, e: TaskEvent): boolean
   const work = c.intents.find(item => item.id === e.intentId);
   return work?.kind === 'owner' && work.status === 'inflight' && work.replay !== 'unsafe'
     && (work.deadline === null || e.at < work.deadline) && work.toolRecovery?.failures.length === failureLimit;
+}
+
+/** Only this attempt's verified receipts can turn a known exhaustion into a partial partition result. */
+export function partitionWebRecoveryReceipts(c: TaskContext, e: TaskEvent, work: Intent) {
+  if (e.type !== 'WORK_FAILED' || e.code !== 'TOOL_RECOVERY_EXHAUSTED' || e.resultUncertain || work.replay === 'unsafe'
+    || work.status !== 'inflight' || e.attempt !== work.attempt || e.fence?.epoch !== work.epoch || e.fence.goalVersion !== work.goalVersion
+    || c.stopped || c.outcome !== null || c.resilience?.frozen || taskHumanGate(c)
+    || work.toolRecovery?.failures.length !== failureLimit) return [];
+  return savedAcquisitions(c, work.id).filter(receipt => receipt.epoch === c.epoch && receipt.attempt === work.attempt
+    && receipt.at <= e.at && verifiedResourceAcquisition(receipt));
 }

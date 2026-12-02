@@ -35,7 +35,28 @@ BT_Y204 验证同一工作接续新操作或请求模型的情形。此前操作
 
 BT_Y106 验证纯逻辑退休以外的实际等待：明确跳过会先撤销未启动操作与原 parent，再持久保存原 parent 的取消意图；可信 Runner 领取取消后 abort 原 controller。不能只把 parent 写成 done，令批准等待器一直睡到 token 过期。实际夹具观察原 `waitForWorkspace` 等待从 1 变 0，随后真实后继模型请求发出，原命令启动数仍为 0。
 
-本次实际验证：
+### 已领取分片的工具准入等待
+
+下图为已领取执行器的等待投影，原权限门和执行身份都由 taskMachine 持有。对应 [WAIT-01–WAIT-03](../requirements/deferred-tool-admission.md)、BT_Y242–Y245。执行器保留同一进程中的后继工具调用，宿主只在事务已提交后唤醒它。XState 复用原准入、人工决定、停止、时间窗口和结算路径。
+
+```mermaid
+stateDiagram-v2
+    [*] --> admission: 已领取工作 / 提交原工具准入身份
+    admission --> blocked: ADMIT_TOOL_CALL [当前任务门未解除] / 保留工作尝试 进程内等待
+    blocked --> blocked: 普通回复或旧审批 [原门未解除] / 不启动工具
+    blocked --> blocked: 明确决定 [仍有任务门] / 继续等待
+    blocked --> blocked: 工具请求进度计时到期 [仍有任务门] / 保留等待 不运行过期请求
+    blocked --> admission: 已提交的最后任务门解除 [工作和请求仍有效] / 以原工具身份核对
+    blocked --> retired: STOP或原执行者失效 / 撤销等待 保留原结果
+    admission --> retired: ADMIT_TOOL_CALL [已过期或身份失效] / 走原拒绝路径
+    admission --> executing: ADMIT_TOOL_CALL [当前守卫许可] / 领取额度及实际工具操作
+```
+
+等待期间仍由原任务门阻止实际调用，额度在原有成功领取处增加。已确定的结果继续保留。其他必需门仍开放时继续等待。进度计时到期的请求等待授权解除后走原收尾规则。停止、期限与旧尝试优先受原边界保护。此投影保留活着的执行器上下文，关闭和跨进程恢复仍走已保存操作的原恢复路径。
+
+本次工具准入等待的验收记录见[已领取分片的准入等待复盘](../requirements/deferred-tool-admission.md#形式化对应审查)。
+
+### 既有宿主审批门验证记录
 
 | 层 | 命令 | 结果 |
 | --- | --- | --- |

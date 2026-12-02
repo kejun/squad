@@ -20,8 +20,11 @@ export function prepareInterpretation(c: TaskContext, e: TaskEvent) {
   if (!input) return;
   cancelWork(c, e);
   const hierarchical = hierarchicalSummaryPending(c);
+  const clarification = c.resilience?.gates.find(gate => gate.kind === 'clarification' && gate.status === 'answered'
+    && gate.responseId === input.id && gate.epoch === input.epoch && gate.goalVersion === input.goalVersion);
   const shared = { maxPartitions: mapReduceCapacity(c, 1), maxConcurrentPartitions: mapReduceConcurrency(c, 1),
-    input: { id: input.id, rawText: input.rawText, action: input.action }, references: inputReferences(c) };
+    input: { id: input.id, rawText: input.rawText, action: input.action }, references: inputReferences(c),
+    ...(clarification ? { clarification: { question: clarification.question } } : {}) };
   const work = intent(c, e.at, 'interpretation', 'facilitator', hierarchical
     ? { ...shared, ...hierarchicalContext(c) }
     : { ...shared, goal: c.goal, artifacts: c.artifacts, board: c.board, ...conversationInput(c),
