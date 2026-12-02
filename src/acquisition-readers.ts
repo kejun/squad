@@ -1,4 +1,5 @@
 import type { LocalOperation } from './local-operation.js';
+import { cliOutputTruncated } from './cli-output.js';
 import { readingDocumentId, type ReadingPattern } from './task/execution-memory.js';
 import type { Goal, Intent } from './types.js';
 import { authenticationPage, observeResourceAcquisition, operationAcquisitionSnapshot, resourceIdentity,
@@ -180,7 +181,7 @@ export function documentBodies(stdout: string, id: string, fields?: CliAcquisiti
 function accountRefutation(response: unknown, operation: LocalOperation, reader: CliAcquisitionReader | undefined, pattern: ReadingPattern | undefined): boolean {
   const error = response && typeof response === 'object' && 'error' in response ? response.error : undefined;
   return !!(pattern?.accountKnown && reader?.reading?.credentialErrorCode && operation.status === 'failed'
-    && operation.result?.code === 'failed' && operation.result.data.truncated === false
+    && operation.result?.code === 'failed' && cliOutputTruncated(operation.result.data, 'stdout') === false
     && !operation.result.data.signal && typeof operation.result.data.exitCode === 'number' && operation.result.data.exitCode !== 0
     && error && typeof error === 'object' && 'code' in error && error.code === reader.reading.credentialErrorCode);
 }
@@ -215,7 +216,7 @@ export function observeCliAcquisitions(work: Intent, op: LocalOperation, readers
     const matched = !documents || !!document && (!reading || fieldEquals(document[reading.namespaceField], reading.namespaceValue));
     const content = authenticationPage(stdout) ? stdout
       : documents ? document ? contents(document, reader?.fields).find(body => !!body.trim()) ?? '' : '' : stdout;
-    const complete = result.data.truncated === false && (!reader || completeDocumentArguments(reader, action.args))
+    const complete = cliOutputTruncated(result.data, 'stdout') === false && (!reader || completeDocumentArguments(reader, action.args))
       && (!reading || document?.[reading.completeField] === true);
     return observeResourceAcquisition({ id: `${op.id}:acquisition:${digest(JSON.stringify(resource))}`,
       operationId: op.id, taskId: taskBoundary >= 0 ? work.id.slice(0, taskBoundary) : work.id,

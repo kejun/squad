@@ -1,4 +1,5 @@
 import { codePointLength, savedPageCodePoints } from './saved-page.js';
+import { cliOutputTruncated, cliTruncationFlags } from './cli-output.js';
 import type { LocalOperation } from './local-operation.js';
 import { hostEvidenceReference, verifiedResourceAcquisition, webAcquisitionError, type HostAcquisition } from './resource-acquisition.js';
 import { cliUsageSupplement } from './catalog-bm25.js';
@@ -36,14 +37,15 @@ function completeness(operation: LocalOperation): 'failed' | 'missing' | 'trunca
     if (data.atSavedBoundary === false) return 'truncated';
     if (data.sourceComplete === true) return 'complete';
     const savedCompleteness = record(data.evidence)?.completeness;
-    return savedCompleteness === 'truncated' ? 'truncated' : 'unknown';
+    return savedCompleteness === 'truncated' || savedCompleteness === 'complete' ? savedCompleteness : 'unknown';
   }
   const captured = typeof data.stdout === 'string' || typeof data.text === 'string' || typeof data.content === 'string';
   if (!captured) return 'missing';
-  if (data.truncated === true) return 'truncated';
+  const truncated = operation.action.type === 'runCli' ? cliOutputTruncated(data, 'stdout') : data.truncated;
+  if (truncated === true) return 'truncated';
   if (operation.action.type === 'readSkillResource')
     return (operation.action.offset ?? 0) === 0 && data.nextOffset === null ? 'complete' : 'truncated';
-  if (data.truncated === false || data.atSavedBoundary === true) return 'complete';
+  if (truncated === false || data.atSavedBoundary === true) return 'complete';
   if (data.atSavedBoundary === false || typeof data.nextCursor === 'string') return 'truncated';
   return 'unknown';
 }
@@ -77,7 +79,7 @@ function localCard(operation: LocalOperation): Record<string, unknown> {
       ...(data.startWithoutCursor === true ? { startWithoutCursor: true } : {}) } : {}),
     ...(execution ? { execution } : {}),
     ...(typeof data.exitCode === 'number' ? { exitCode: data.exitCode } : {}),
-    ...(typeof data.truncated === 'boolean' ? { truncated: data.truncated } : {}),
+    ...cliTruncationFlags(data),
     ...(hash ? { capturedContentHash: hash } : {}),
     ...(stdout ? { stdoutBytes: stdout.bytes, stdoutChars: stdout.chars } : {}),
     ...(stderr ? { stderrContentHash: stderr.capturedContentHash, stderrBytes: stderr.bytes, stderrChars: stderr.chars } : {}),
@@ -164,8 +166,8 @@ function currentToolBody(message: Record<string, unknown>, sources: ReceiptSourc
   const op = sources.operations.find(item => item.id === message.operationId);
   if (!data || !op?.result) return undefined;
   if (op.action.type === 'runCli' && op.skillBindings?.length) {
-    const { stdout, stderr, exitCode, truncated, execution, artifact, artifactStatus } = data;
-    return { ...message, data: { stdout, stderr, exitCode, truncated, execution, artifact, artifactStatus } };
+    const { stdout, stderr, exitCode, execution, artifact, artifactStatus } = data;
+    return { ...message, data: { stdout, stderr, exitCode, ...cliTruncationFlags(data), execution, artifact, artifactStatus } };
   }
   if (op.status !== 'succeeded' || !op.result.ok) return undefined;
   if (op.action.type === 'readWorkspaceText') {

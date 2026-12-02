@@ -3,6 +3,7 @@ import { localEnabled, type Intent, type TaskContext } from '../types.js';
 import { acquisitionsForOperation, savedAcquisitions, verifiedResourceAcquisition, webAcquisitionError, type HostAcquisition } from '../resource-acquisition.js';
 import { savedContextTextLimit } from '../budget-defaults.js';
 import { savedPageCodePoints } from '../saved-page.js';
+import { cliOutputTruncated, cliTruncationFlags } from '../cli-output.js';
 
 export type EvidenceStream = 'stdout' | 'stderr';
 
@@ -281,8 +282,12 @@ export function evidenceMetadata(c: TaskContext, source: EvidenceSource) {
   const resource = operation.action.type === 'readSkillResource' ? operation.action : null;
   const sourceStatus = operation.status === 'succeeded' ? 'succeeded' : 'failed';
   const stdout = capturedStream(data, 'stdout'), stderr = capturedStream(data, 'stderr');
-  const completeness = sourceStatus === 'failed' ? 'failed' : typeof data.stdout !== 'string' ? 'missing'
-    : data.truncated === true ? 'truncated' : data.truncated === false ? 'complete' : 'unknown';
+  const streamCompleteness = (stream: EvidenceStream) => {
+    if (sourceStatus === 'failed') return 'failed';
+    if (typeof data[stream] !== 'string') return 'missing';
+    const truncated = cliOutputTruncated(data, stream);
+    return truncated === true ? 'truncated' : truncated === false ? 'complete' : 'unknown';
+  };
   const acquisitions = source.acquisition ? [source.acquisition]
     : operation.action.type === 'runCli' ? acquisitionsForOperation(c, work, operation as LocalOperation) : [];
   const workspaceText = workspaceTextSnapshot(operation);
@@ -293,7 +298,9 @@ export function evidenceMetadata(c: TaskContext, source: EvidenceSource) {
   return {
     evidenceId: operation.id, taskId: c.taskId, goalVersion: work.goalVersion, sourceWorkId: work.id,
     sourceOperationId: source.acquisition?.operationId ?? operation.id, epoch: work.epoch, sourceRole: work.kind, sourceMember: work.target,
-    historicalObservation: work.epoch !== c.epoch, status: sourceStatus, completeness, sourceComplete, atSourceEnd,
+    historicalObservation: work.epoch !== c.epoch, status: sourceStatus, completeness: streamCompleteness('stdout'),
+    stderrCompleteness: streamCompleteness('stderr'), sourceComplete, atSourceEnd,
+    ...(operation.action.type === 'runCli' ? cliTruncationFlags(data) : {}),
     ...(workspaceText ? { workspaceText } : {}),
     command: { type: operation.action.type, requestHash: operation.requestHash,
       ...(operation.action.type === 'runCli' ? { invocation: capturedInvocation(data) } : {}) },
@@ -328,8 +335,8 @@ export interface DeliveryEvidenceSource {
   stderr?: string;
 }
 
-function completeCapturedText(metadata: DeliveryEvidenceSource['metadata'], hash: string | null, text: unknown) {
-  return metadata.completeness === 'complete' && hash && typeof text === 'string' ? text : undefined;
+function completeCapturedText(completeness: DeliveryEvidenceSource['metadata']['completeness'], hash: string | null, text: unknown) {
+  return completeness === 'complete' && hash && typeof text === 'string' ? text : undefined;
 }
 
 /** Bind to the exact saved receipt and its captured content, without opening a process or log. */
@@ -348,15 +355,16 @@ export function deliveryEvidence(c: TaskContext, work: Intent, refs?: readonly D
     // Compare-only private identity stays in task context, never in DeliveryEvidenceSource/model materials.
     const cliSnapshot = source.operation.action.type === 'runCli' ? JSON.stringify({ action: source.operation.action,
       requestHash: source.operation.requestHash, invocation: data.invocation ?? null,
-      validationInputsChanged: data.validationInputsChanged ?? null }) : undefined;
+      validationInputsChanged: data.validationInputsChanged ?? null,
+      stdoutTruncated: data.stdoutTruncated, stderrTruncated: data.stderrTruncated, logTruncated: data.logTruncated }) : undefined;
     const saved = { id, stdoutHash: metadata.capturedContentHash, stderrHash: metadata.stderrContentHash,
       ...(snapshot === undefined ? {} : { resourceSnapshot: snapshot }), ...(cliSnapshot === undefined ? {} : { cliSnapshot }) };
     const expected = refs?.[savedRefs.length];
     if (expected && (expected.stdoutHash !== saved.stdoutHash || expected.stderrHash !== saved.stderrHash)) return undefined;
     if (expected && snapshot !== undefined && expected.resourceSnapshot !== snapshot) return undefined;
     if (expected && expected.cliSnapshot !== saved.cliSnapshot) return undefined;
-    const stdout = completeCapturedText(metadata, saved.stdoutHash, data.stdout);
-    const stderr = completeCapturedText(metadata, saved.stderrHash, data.stderr);
+    const stdout = completeCapturedText(metadata.completeness, saved.stdoutHash, data.stdout);
+    const stderr = completeCapturedText(metadata.stderrCompleteness, saved.stderrHash, data.stderr);
     sources.push({ id, metadata, ...(stdout === undefined ? {} : { stdout }), ...(stderr === undefined ? {} : { stderr }) });
     savedRefs.push(saved);
   }

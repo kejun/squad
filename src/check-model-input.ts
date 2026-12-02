@@ -1,11 +1,12 @@
 import type { CheckMaterials } from './delivery-acceptance.js';
 import { savedPage } from './evidence-reader.js';
 import type { LocalToolResult } from './local-operation.js';
+import { savedPageCursor } from './saved-page.js';
 
 export const checkSourceConstraints = {
   sourceIdMaxLength: 4096,
   streams: ['content', 'stdout', 'stderr'],
-  cursor: /^[a-f0-9]{64}:[1-9][0-9]{0,14}$/,
+  cursor: savedPageCursor,
 } as const;
 type CheckSourceRead = { sourceId: string; stream?: typeof checkSourceConstraints.streams[number]; cursor?: string };
 export const checkSourceFields = ['sourceId', 'stream', 'cursor'] as const;
@@ -16,6 +17,7 @@ export function checkModelInput(materials: CheckMaterials) {
   const sourceIndex = [
     ...evidence.map(({ id, metadata }) => ({ id, kind: metadata?.command?.type ?? 'evidence',
       resourceId: metadata?.resourceId, completeness: metadata?.completeness,
+      ...(metadata?.command?.type === 'runCli' ? { stderrCompleteness: metadata.stderrCompleteness } : {}),
       ...(metadata?.acquisitions?.length ? { acquisitionIds: metadata.acquisitions.map(item => item.id) } : {}) })),
     ...(references ?? []).map(({ id, kind, unavailable }) => ({ id, kind, ...(unavailable ? { unavailable } : {}) })),
     ...(reviewRecords ?? []).map(({ id }) => ({ id, kind: 'review' })),

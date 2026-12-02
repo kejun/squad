@@ -7,6 +7,8 @@ import { countReadOperation, readFinalizationReason } from './task/read-progress
 import { knownCliFailureLimit, repeatedCliFailures } from './cli-failure.js';
 import { unconfinedEffectsKey, type ResourceLease } from './local-resource-policy.js';
 import { savedToolCallPurpose } from './tool-call-purpose.js';
+import { savedPageCursor } from './saved-page.js';
+import { cliTruncationFlags } from './cli-output.js';
 /** Persisted child-operation contract. This module has no filesystem, process or network I/O. */
 import { localEnabled, type Intent, type TaskContext, type TaskEvent, type TeamConfig } from './types.js';
 export { localEnabled } from './types.js';
@@ -94,8 +96,8 @@ export const localActionFields = {
 export const localActionConstraints = {
   textMaxLength: 4096,
   receiptIdMaxLength: 1024,
-  evidenceCursor: /^[a-f0-9]{64}:[1-9][0-9]{0,5}$/,
-  artifactCursor: /^[a-f0-9]{64}:[1-9][0-9]{0,14}$/,
+  evidenceCursor: savedPageCursor,
+  artifactCursor: savedPageCursor,
   cliName: /^[A-Za-z0-9][A-Za-z0-9._+-]{0,63}$/,
   termsMaxItems: 64,
   termMaxLength: 256,
@@ -444,7 +446,7 @@ function finishOperation(work: Intent, op: LocalOperation, result: LocalToolResu
   if (work.localCheckpoint?.pendingOperationId === op.id) {
     const checkpointResult: LocalToolResult = op.hostRetryRequestId ? { ok: result.ok, code: result.code, data: {
       execution: 'host', ...(typeof result.data.exitCode === 'number' ? { exitCode: result.data.exitCode } : {}),
-      ...(typeof result.data.truncated === 'boolean' ? { truncated: result.data.truncated } : {}),
+      ...cliTruncationFlags(result.data),
       ...(result.data.artifact ? { artifact: result.data.artifact } : {}),
     } } : checkpointReceipt(op) ? { ok: result.ok, code: result.code, data: { persistedMetadataOperationId: op.id } } : result;
     const request = work.localCheckpoint.messages.at(-1);

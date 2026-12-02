@@ -1,6 +1,7 @@
 import { resolveSkillInvocation, withLegacyCatalogPins, type ResidentCatalog, type SkillDescription, type SkillInvocation } from './skill-gateway.js';
 import { createHash, randomUUID } from 'node:crypto';
 import { maximumTimeoutMs } from './budget-defaults.js';
+import { cliOutputTruncated } from './cli-output.js';
 import { deliveryObservations, initialModelRequestId, publishObservation, type ExecutionObservation, type MeasurementSink, type ModelObservation } from './measurement.js';
 import { readSavedArtifact, readSavedEvidence } from './evidence-reader.js';
 import { deliveryCheckEvidence, deliveryEvidence, evidenceIndex, inheritedEvidencePages, savedEvidencePageForModel,
@@ -646,7 +647,7 @@ export class WorkRunner {
       };
       const completeCliReceipt = (operation: LocalOperation) => operation.action.type === 'runCli'
         && operation.status === 'succeeded' && operation.result?.ok && typeof operation.result.data.stdout === 'string'
-        && operation.result.data.truncated === false;
+        && cliOutputTruncated(operation.result.data, 'stdout') === false;
       backfillAcquisitions = () => {
         for (const operation of currentWork().localOperations ?? []) if (completeCliReceipt(operation)) persistCliAcquisitions(operation);
       };

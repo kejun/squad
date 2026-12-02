@@ -292,6 +292,7 @@ stateDiagram-v2
 | 只读取证进度、一次收尾和模型传输时限 | [执行证据分页与收尾](docs/state-diagrams.md#只读取证进度与一次收尾)（BT_L134–BT_L140、BT_L178、BT_L180–BT_L183） |
 | 通用工具循环、真正进展和单次收尾 | [通用工具循环与单次收尾](docs/state-diagrams.md#通用工具循环与单次收尾)（BT_L141–BT_L147） |
 | 网页失败回执与工具进展 | [网页回执的工具进展判定](docs/state-diagrams.md#网页回执的工具进展判定)（BT_L163） |
+| 长快照分页与命令回执的截断状态 | [已保存证据的续读位置](docs/state-diagrams.md#已保存证据的续读位置)（BT_L186、BT_L187） |
 | 从已核实来源保存原文产物 | [从原文回执保存产物](docs/state-diagrams.md#从原文回执保存产物)（BT_L151–BT_L153） |
 | 私有 CLI 用法发布和环境查询 | [私有 CLI 用法与查询路由](docs/state-diagrams.md#私有-cli-用法与查询路由)（BT_Y236–BT_Y241、BT_L157–BT_L159） |
 | 核验只读宿主 CLI、按次和会话审批、拒绝与恢复 | [宿主命令授权](docs/state-diagrams.md#宿主命令按次授权)（BT_L23–BT_L30、BT_L35–BT_L37、BT_L132–BT_L133） |

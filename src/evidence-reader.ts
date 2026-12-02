@@ -44,7 +44,8 @@ export function readSavedEvidence(c: TaskContext, work: Intent, action: Extract<
   if (!source) return { ok: false, code: 'EVIDENCE_UNAVAILABLE', data: {} };
   const feedback = evidencePageFeedback(c, work, action);
   if (feedback) return feedback;
-  const evidence = evidenceMetadata(c, source);
+  const metadata = evidenceMetadata(c, source);
+  const evidence = action.stream === 'stdout' ? metadata : { ...metadata, completeness: metadata.stderrCompleteness };
   if (evidence.status === 'failed') return { ok: false, code: 'EVIDENCE_SOURCE_FAILED', data: { evidence, failureCode: source.operation.result!.code } };
   const text = source.operation.result!.data[action.stream];
   if (typeof text !== 'string') return { ok: false, code: 'EVIDENCE_CONTENT_MISSING', data: { evidence, stream: action.stream } };

@@ -18,6 +18,14 @@ const hostEntries = new WeakMap<SpecWorld, CliCatalogEntry>();
 const hostRuns = new WeakMap<SpecWorld, Awaited<ReturnType<typeof directHostInventoryAcceptance>>>();
 const coordinatedSources = new WeakMap<SpecWorld, string>();
 const coordinatedBody = '协调员交接的已保存正文';
+const splitCases = {
+  标准输出: { script: "process.stdout.write('A'.repeat(17000)); process.stderr.write('diagnostic')", flags: [true, false, false] },
+  标准错误: { script: "process.stdout.write('complete'); process.stderr.write('E'.repeat(17000))", flags: [false, true, false] },
+  日志和诊断: { script: "process.stdout.write('complete'); process.stderr.write('E'.repeat(150000))", flags: [false, true, true] },
+  回执紧凑化: { script: "process.stdout.write(String.fromCharCode(0).repeat(16000)); process.stderr.write('diagnostic')",
+    flags: [true, false, false] },
+} as const;
+const splitCasesByWorld = new WeakMap<SpecWorld, keyof typeof splitCases>();
 After(async function(this: SpecWorld) { await runs.get(this)?.close(); });
 
 Given('两名成员各有已结算的命令回执而协助者未获分配对方回执', function(this: SpecWorld) {
@@ -85,6 +93,53 @@ Then('应直接使用已保存正文且无需重新采集', function(this: SpecW
   const f = runs.get(this)!;
   assert.equal(f.backend.calls.length, 1);
   assert.equal(f.h.context().usage.retries, 0);
+});
+
+Given('已准备会使「{word}」截断的命令输出', async function(this: SpecWorld, channel: keyof typeof splitCases) {
+  runs.set(this, await LocalFixture.create('方案师', true));
+  splitCasesByWorld.set(this, channel);
+});
+
+When('成员运行命令并查读保存的两个输出流', async function(this: SpecWorld) {
+  const f = runs.get(this)!, testCase = splitCases[splitCasesByWorld.get(this)!];
+  const owner = f.h.engine.pending(f.h.room, f.h.task).find(work => work.kind === 'owner');
+  assert(owner);
+  f.beforeModelResponse = async (_request, turn) => {
+    if (turn === 0) {
+      f.replies.push({ type: 'runCli', executable: 'node', args: ['-e', testCase.script] });
+    } else if (turn < 3) {
+      const source = f.h.context().intents.find(work => work.id === owner.id)?.localOperations?.[0];
+      assert(source);
+      f.replies.push({ type: 'readEvidence', sourceOperationId: source.id, stream: turn === 1 ? 'stdout' : 'stderr' });
+    } else {
+      f.replies.push({ type: 'answer', text: '已核对保存输出及各通道截断。' });
+    }
+  };
+  assert(await f.runner().runOne(f.h.room, f.h.task, owner.id));
+});
+
+Then('应分别报告每个通道的截断并保留完整流的正文', function(this: SpecWorld) {
+  const f = runs.get(this)!, channel = splitCasesByWorld.get(this)!;
+  const work = f.h.context().intents.find(item => item.kind === 'owner')!;
+  const [command, stdout, stderr] = work.localOperations!;
+  assert(command?.result?.ok && stdout?.result?.ok && stderr?.result?.ok);
+  const flags = (data: Record<string, unknown>) => [data.stdoutTruncated, data.stderrTruncated, data.logTruncated];
+  const expected = splitCases[channel].flags;
+  assert.equal(command.result.data.truncated, true);
+  assert.deepEqual(flags(command.result.data), expected);
+  const latest = userMessages(f.requests[1]!).find(message => message.operationId === command.id);
+  assert.deepEqual(flags(latest?.data as Record<string, unknown>), expected);
+  const card = userMessages(f.requests[2]!).find(message => message.operationId === command.id);
+  assert.equal(card?.bodyIncluded, false);
+  assert.deepEqual(flags(card!), expected);
+  assert.equal((stdout.result.data.evidence as { completeness: string }).completeness, expected[0] ? 'truncated' : 'complete');
+  assert.equal((stderr.result.data.evidence as { completeness: string }).completeness, expected[1] ? 'truncated' : 'complete');
+  assert.equal(stdout.result.data.sourceComplete, false);
+  assert.equal(stderr.result.data.sourceComplete, false);
+  if (expected[0]) assert.equal(stderr.result.data.text, 'diagnostic');
+  else assert.equal(stdout.result.data.text, 'complete');
+  if (channel === '回执紧凑化') assert.equal(String(command.result.data.stdout).length, 6000);
+  assert.equal(f.backend.calls.length, 1);
 });
 
 Given('负责人有一份超过两页的已保存正文', async function(this: SpecWorld) {

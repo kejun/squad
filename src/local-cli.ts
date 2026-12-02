@@ -181,14 +181,15 @@ export async function runProcess(input: CliInvocation, signal: AbortSignal, onSp
   signal.throwIfAborted();
   await mkdir(dirname(input.logPath), { recursive: true, mode: 0o700 });
   const log = await open(input.logPath, 'wx', 0o600);
-  let child: ChildProcess | undefined; let timedOut = false, aborted = false, stdout = '', stderr = '', logBytes = 0, truncated = false;
+  let child: ChildProcess | undefined; let timedOut = false, aborted = false, stdout = '', stderr = '', logBytes = 0;
+  const truncation = { stdout: false, stderr: false, log: false };
   let spawnError = false; let identity: ProcessIdentity | undefined; let spawnedRecorded = false;
   const outputLimit = 16_000, logLimit = 128_000;
   const writeText = (kind: 'stdout' | 'stderr', text: string) => {
-    if ((kind === 'stdout' ? stdout : stderr).length + text.length > outputLimit) truncated = true;
+    if ((kind === 'stdout' ? stdout : stderr).length + text.length > outputLimit) truncation[kind] = true;
     if (kind === 'stdout') stdout = (stdout + text).slice(0, outputLimit); else stderr = (stderr + text).slice(0, outputLimit);
     const data = Buffer.from(`[${kind}] ${text}`); const allowed = data.subarray(0, Math.max(0, logLimit - logBytes));
-    logBytes += allowed.length; if (allowed.length < data.length) truncated = true;
+    logBytes += allowed.length; if (allowed.length < data.length) truncation.log = true;
     if (allowed.length) { /* fd writes are synchronous and bounded; avoids a queue proportional to attacker output. */
       writeBounded(log.fd, allowed);
     }
@@ -270,7 +271,10 @@ export async function runProcess(input: CliInvocation, signal: AbortSignal, onSp
     write('stdout'); write('stderr');
     const result: LocalToolResult = { ok: !spawnError && !aborted && exit.code === 0,
       code: !exit.closed ? 'CLI_SESSION_UNCERTAIN' : spawnError ? 'CLI_NOT_FOUND' : timedOut ? 'timeout' : aborted ? 'cancelled' : exit.code === 0 ? 'succeeded' : 'failed',
-      data: { exitCode: exit.code, signal: exit.signal, stdout, stderr, truncated, logBytes, logId: basenameSafe(input.logPath),
+      data: { exitCode: exit.code, signal: exit.signal, stdout, stderr,
+        truncated: truncation.stdout || truncation.stderr || truncation.log,
+        stdoutTruncated: truncation.stdout, stderrTruncated: truncation.stderr, logTruncated: truncation.log,
+        logBytes, logId: basenameSafe(input.logPath),
         sessionId: input.sessionId, processRecorded: spawnedRecorded } };
     return { result, settled: exit.closed, effectsKnown: exit.closed && !aborted };
   } finally {

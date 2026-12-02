@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { pathToFileURL } from 'node:url';
-import { readSavedEvidence } from '../src/evidence-reader.js';
+import { readSavedEvidence, savedPage } from '../src/evidence-reader.js';
 import type { LocalAction } from '../src/local-operation.js';
 import { observeResourceAcquisition } from '../src/resource-acquisition.js';
 import { requestPageOperation, settlePageOperation } from './evidence-pagination-model-fixture.js';
@@ -97,8 +97,48 @@ export function assertAliasModelRejected({ model, permission, before }: ReturnTy
   assert.equal(model.c.usage.ordinary, before);
 }
 
+export function prepareLongCursorModel() {
+  const model = receiptModel(null);
+  const body = 'a'.repeat(1_000_000) + 'b'.repeat(4_000) + '最后一';
+  const { reply, receipt } = recordWebObservation(model, { content: body });
+  assert(reply.ok);
+  const action = read(receipt.id);
+  const first = savedPage(body, [receipt.id, 'stdout'], undefined, 'EVIDENCE', {});
+  const key = String(first.data.nextCursor).split(':')[0];
+  const priorCursor = `${key}:996000`;
+  const priorPage = savedPage(body, [receipt.id, 'stdout'], priorCursor, 'EVIDENCE', {});
+  assert(priorPage.ok);
+  // Represent the last already-issued page without executing the preceding 249 reads.
+  assert(requestPageOperation(model, { ...action, cursor: priorCursor }, 'prior-long-page').ok);
+  settlePageOperation(model, 'prior-long-page', priorPage);
+  const cursor = String(priorPage.data.nextCursor);
+  assert.equal(cursor, `${key}:1000000`);
+  return { model, action, cursor };
+}
+
+export function readLongCursorModel({ model, action, cursor }: ReturnType<typeof prepareLongCursorModel>) {
+  const next = { ...action, cursor };
+  assert(requestPageOperation(model, next, 'next-long-page').ok);
+  const work = model.c.intents.find(item => item.id === model.work.id)!;
+  const page = readSavedEvidence(model.c, work, next);
+  settlePageOperation(model, 'next-long-page', page);
+  const invalidKey = readSavedEvidence(model.c, work, { ...next, cursor: `${'f'.repeat(64)}:1000000` });
+  const invalidOffset = readSavedEvidence(model.c, work, { ...next, cursor: cursor.replace(':1000000', ':1000001') });
+  const invalidStream = readSavedEvidence(model.c, work, { ...next, stream: 'stderr' });
+  return { page, invalidKey, invalidOffset, invalidStream };
+}
+
+export function assertLongCursorModel({ page, invalidKey, invalidOffset, invalidStream }: ReturnType<typeof readLongCursorModel>) {
+  assert.equal(page.code, 'EVIDENCE_PAGE');
+  assert.deepEqual([page.data.offset, page.data.end, page.data.text], [1_000_000, 1_004_000, 'b'.repeat(4_000)]);
+  assert.equal(invalidKey.code, 'EVIDENCE_CURSOR_INVALID');
+  assert.equal(invalidOffset.code, 'EVIDENCE_CURSOR_INVALID');
+  assert.equal(invalidStream.code, 'EVIDENCE_CURSOR_INVALID');
+}
+
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   assertAliasModelPages(readAliasModelPages(preparedAliasModel()));
   for (const boundary of aliasBoundaries) assertAliasModelRejected(rejectAliasModelPage(preparedAliasModel(boundary)));
-  console.log('BT_L174 / BT_L175 real XState with persisted snapshot round trips');
+  assertLongCursorModel(readLongCursorModel(prepareLongCursorModel()));
+  console.log('BT_L174 / BT_L175 / BT_L186 real XState with persisted snapshot round trips');
 }

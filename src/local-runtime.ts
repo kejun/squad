@@ -1,6 +1,7 @@
 import { maximumTimeoutMs } from './budget-defaults.js';
 import { prepareCliStdin, type PreparedCliStdin } from './local-stdin.js';
 import { knownCliFailureLimit, repeatedCliFailures } from './cli-failure.js';
+import { cliOutputTruncated, cliTruncationFlags } from './cli-output.js';
 import { discoverHostCapabilities } from './host-capabilities.js';
 import { CliCatalogError, requiredHostCliReason, type CliCatalogEntry } from './cli-catalog.js';
 import type { CliDescriptionInput } from './cli-discovery-usage.js';
@@ -394,11 +395,17 @@ export class LocalRuntime {
     if (JSON.stringify(cleaned).length <= 90_000) return cleaned;
     const data = cleaned.data;
     if ('exitCode' in data) {
-      const bounded = { ...cleaned, data: { ...data, stdout: String(data.stdout ?? '').slice(0, 6000), stderr: String(data.stderr ?? '').slice(0, 6000),
+      const stdout = String(data.stdout ?? ''), stderr = String(data.stderr ?? '');
+      const boundedStreams = (limit: number) => ({
+        stdout: stdout.slice(0, limit), stderr: stderr.slice(0, limit),
+        stdoutTruncated: stdout.length > limit || cliOutputTruncated(data, 'stdout'),
+        stderrTruncated: stderr.length > limit || cliOutputTruncated(data, 'stderr'),
+      });
+      const bounded = { ...cleaned, data: { ...data, ...boundedStreams(6000),
         outputFiles: Array.isArray(data.outputFiles) ? data.outputFiles.slice(0, 20) : [], truncated: true, outputFilesTruncated: true } };
       if (JSON.stringify(bounded).length <= 90_000) return bounded;
-      return { ok: cleaned.ok, code: cleaned.code, data: { exitCode: data.exitCode, signal: data.signal, truncated: true, outputFilesTruncated: true,
-        stdout: String(data.stdout ?? '').slice(0, 4000), stderr: String(data.stderr ?? '').slice(0, 4000),
+      return { ok: cleaned.ok, code: cleaned.code, data: { exitCode: data.exitCode, signal: data.signal,
+        ...cliTruncationFlags(data), ...boundedStreams(4000), truncated: true, outputFilesTruncated: true,
         ...(data.artifactStatus ? { artifactStatus: data.artifactStatus } : {}) } };
     }
     return { ok: false, code: 'LOCAL_RESULT_LIMIT', data: { originalCode: cleaned.code } };
@@ -607,7 +614,7 @@ export class LocalRuntime {
       const stderr = result.result.data.stderr;
       const yuqueRead = action.executable === 'yuque' && args[0] === 'show' && args[1] === 'doc';
       const sandboxReadFailure = !host && (yuqueRead || boundReader?.reading?.sandboxStartupPs === true)
-        && result.settled && !result.result.ok && result.result.code === 'failed' && result.result.data.truncated === false
+        && result.settled && !result.result.ok && result.result.code === 'failed' && cliOutputTruncated(result.result.data, 'stderr') === false
         && typeof result.result.data.exitCode === 'number' && result.result.data.exitCode !== 0 && !result.result.data.signal
         && typeof stderr === 'string' && /(?:^|\s)(?:spawn(?:Sync)?\s+\/bin\/ps\s+(?:EPERM|EACCES)|\/bin\/ps:\s*(?:Operation not permitted|Permission denied))/i.test(stderr);
       // A terminated sandbox may have written files. Their bounded content fingerprint makes the effect

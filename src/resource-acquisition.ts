@@ -1,4 +1,5 @@
 import { deliveryVerificationProblem } from './task/verification.js';
+import { cliOutputTruncated } from './cli-output.js';
 import type { ReadingPattern } from './task/execution-memory.js';
 import type { LocalOperation } from './local-operation.js';
 import type { Artifact, Intent, TaskContext } from './types.js';
@@ -197,7 +198,7 @@ export function acquisitionEventProblem(c: TaskContext, event: AcquisitionEvent)
       || op.requestHash !== receipt.requestHash || operationAcquisitionSnapshot(op) !== receipt.sourceSnapshot
       || !readingBindingMatches(receipt, op)) return 'ACQUISITION_SOURCE_UNAVAILABLE';
     if (receipt.attempt < work.attempt && (op.status !== 'succeeded' || !op.result?.ok
-      || typeof op.result.data.stdout !== 'string' || op.result.data.truncated !== false)) return 'ACQUISITION_SOURCE_UNAVAILABLE';
+      || typeof op.result.data.stdout !== 'string' || cliOutputTruncated(op.result.data, 'stdout') !== false)) return 'ACQUISITION_SOURCE_UNAVAILABLE';
     if (receipt.status === 'acquired' && (op.status !== 'succeeded' || !op.result?.ok)) return 'ACQUISITION_SOURCE_UNAVAILABLE';
   } else if (receipt.attempt !== work.attempt || receipt.source !== 'webFetch' || !receipt.operationId.startsWith(`request:${work.id}:${work.attempt}:web_fetch:`)
     || !c.trace.some(item => item.event === 'CONSUME' && item.detail === receipt.operationId))
