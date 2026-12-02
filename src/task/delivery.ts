@@ -7,6 +7,7 @@ import { deliveryCheckEvidence } from './evidence.js';
 import { completeProblem, deliveryHandoffPending, hasOrdinary } from './facts.js';
 import { deliveryVerificationEvidence, deliveryVerificationPlan, deliveryVerificationProblem } from './verification.js';
 import { resourceAcquisitionProblem } from '../resource-acquisition.js';
+import { webRecoveryExhausted } from './tool-recovery.js';
 
 type Delivery = Extract<TaskEvent, { type: 'DELIVER' }>;
 type CheckResult = Extract<TaskEvent, { type: 'CHECK_RESULT' }>;
@@ -182,6 +183,7 @@ export function recoveryCheckExhausted(c: TaskContext, at: number): Intent | und
   const work = c.intents.find(work => isBoundedCheck(work) && ['pending', 'inflight'].includes(work.status));
   if (!work) return undefined;
   if (work.deadline !== null && at >= work.deadline) return work;
+  if (webRecoveryExhausted(work)) return undefined;
   if (work.status === 'inflight' && work.requestCount > 0 && !hasDeliveryRetryPermit(c, work) && !canRetryDeliveryCheck(c, work, at)) return work;
   return undefined;
 }

@@ -14,7 +14,7 @@ const fixtures = (world: SpecWorld) => { const setups = integrations.get(world);
 After(async function (this: SpecWorld) {
   for (const fixture of integrations.get(this) ?? []) await fixture.shutdown();
 });
-Given('当前分片已保存两份可核对正文并用完两次网页失败重选机会', async function (this: SpecWorld) {
+Given('当前分片已保存两份可核对正文并用完同一网页路线的两次重选机会', async function (this: SpecWorld) {
   models.set(this, partitionRecoveryModel());
   const setups = [new PartitionToolRecoveryAcceptance(false), new PartitionToolRecoveryAcceptance(true)];
   integrations.set(this, setups);
@@ -32,12 +32,12 @@ Then('不应增加额外重选、模型请求或工具执行且既有成果应�
   finishPartitionRecovery(model(this));
   for (const fixture of fixtures(this)) await fixture.assertHandoff();
 });
-Given('当前分片仅有{string}且已用完两次网页失败重选机会', function (this: SpecWorld, material: string) {
+Given('当前分片仅有{string}且已用完同一网页路线的两次重选机会', function (this: SpecWorld, material: string) {
   models.set(this, partitionRecoveryModel(material));
 });
 When('系统结算该分片再次确定失败的网页工具', function (this: SpecWorld) { applyPartitionRecovery(model(this)); });
 Then('应保留分片原失败原因且不向归并交付这些素材', function (this: SpecWorld) { assertPartitionFailed(model(this)); });
-Given('当前分片有合法正文且已用完两次网页失败重选机会', function (this: SpecWorld) {
+Given('当前分片有合法正文且已用完同一网页路线的两次重选机会', function (this: SpecWorld) {
   models.set(this, partitionRecoveryModel());
 });
 When('分片结算遇到{string}', function (this: SpecWorld, boundary: string) {

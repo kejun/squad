@@ -53,7 +53,7 @@ npm start
 
 打开 http://127.0.0.1:4318 。`WEB_PORT` 可修改 API/生产服务端口（默认 `4318`），`WEB_DATABASE` 可指定独立数据库路径（默认 `team.sqlite`）。开发代理跟随 `WEB_PORT`。服务仅监听本机回环地址，适合本地使用。
 
-`npm start` 与开发宿主由独立进程守卫管理。宿主退出、启动不就绪或健康探测持续失败时，守卫会终止旧宿主并退避重启；明确停止守卫后不再重启。任务默认自动处理窗口为3小时，监督修复最多2次、修复窗口30秒，关闭宽限5秒，可在 `TeamConfig.resilience` 配置。普通重试和重启保留原截止时间；窗口到期保存 `WINDOW_EXPIRED` 并请求用户明确授权新窗口，不能当作网络临时故障重试或静默结束。已有必需人类请求保持待答，答复后仍须单独授权续窗。用户明确结束、停止或有限修复耗尽时，把可信成果、未核实材料、跳过项和未决效果写成固定的部分交付报告。
+`npm start` 与开发宿主由独立进程守卫管理。宿主退出、启动不就绪或健康探测持续失败时，守卫会终止旧宿主并退避重启。明确停止守卫后，自动重启也结束。任务通用策略的缺省值为 3 小时总窗口、最多 2 次监督修复、30 秒修复窗口和 5 秒关闭宽限。仓库的 `team.config.ts` 将总窗口和修复次数设为各自的支持上限。可在 `TeamConfig.resilience` 配置这些值。普通重试和重启保留原截止时间。窗口到期时，独立的到期流程保存 `WINDOW_EXPIRED` 并请求用户明确授权新窗口。已有必需人类请求保持待答，答复后仍须单独授权续窗。用户明确结束、停止或有限修复耗尽时，系统把可信成果、未核实材料、跳过项和未决效果写入固定的部分交付报告。
 
 ## 本地技能与 CLI
 
@@ -105,7 +105,7 @@ npm start
 
 并行工作命中当前任务的人工授权门时，原工具调用等待明确决定并沿用原身份重新准入。见[宿主授权期间的工具准入](docs/implementation/host-approval-gates.md#已领取分片的工具准入等待)。
 
-成员可读取自己取得或明确分配的执行证据。翻页只为首次取得且未随任务交接的页计费。重复读取与过界游标使用已保存的进度，连续无进展时以已有材料收尾。见[执行证据分页](docs/state-diagrams.md#执行证据分页与收尾)。后继工作接收已有正文和范围，可由宿主选择下一处未读位置。见[已保存证据的续读位置](docs/state-diagrams.md#已保存证据的续读位置)。网页请求 ID 在唯一指向当前已授权的保存回执时也可用于查读。见[网页证据回执的查读身份](docs/requirements/evidence-operation-alias.md#查读意图处理图)。宿主根据已提交的任务责任调度。重复读取已核实的同一只读来源使用原始回执。见[宿主唤醒与重复采集](docs/state-diagrams.md#宿主唤醒与重复采集)。
+成员可读取自己取得或明确分配的执行证据。翻页只为首次取得且未随任务交接的页计费。重复读取与过界游标使用已保存的进度，连续无进展时以已有材料收尾。见[执行证据分页](docs/state-diagrams.md#执行证据分页与收尾)。后继工作接收已有正文和范围，可由宿主选择下一处未读位置。见[已保存证据的续读位置](docs/state-diagrams.md#已保存证据的续读位置)。沿同一网址和格式请求后续网页偏移时，优先使用已授权的完整快照。重新请求第一页会再次联网。网页请求 ID 在唯一指向当前已授权的保存回执时也可用于查读。见[网页证据回执的查读身份](docs/requirements/evidence-operation-alias.md#查读意图处理图)。宿主根据已提交的任务责任调度。重复读取已核实的同一只读来源使用原始回执。见[宿主唤醒与重复采集](docs/state-diagrams.md#宿主唤醒与重复采集)。
 
 群聊新任务在主笔交付时发布正文和文件，并依据已保存的结果生成[执行摘要](docs/state-diagrams.md#交付完成与执行摘要)。影响成果使用的严重问题随交付写入群聊消息（BT_F88–F94）。
 
@@ -204,6 +204,8 @@ CLI 外部效果后的真实宿主终止沿用已领取操作 → uncertain → 
 
 KEJ-113/114 的持续推进与安全删除按[监督、凭证和删除模型](docs/state-diagrams.md#持续推进与安全删除kej-113114)实现：任务保留八阶段，固定处理窗口、人类门、冻结交付和独立清理责任由对应所有者保存；删除拥有独立持久生命周期，网页与任务记录在内存和文件模式下使用同一数据库。各模块文档分别记录真实模型、执行接线和验收范围。
 
+有效的修复协调决定建立新工作或保存人类门时结算本次修复时限。后继工作受原任务硬期限约束，同一工作的可信续接仍受原修复截止时间约束。见[修复与续办细图](docs/state-diagrams.md#明确续办与工作期限)（BT_Y113、BT_Y202、BT_Y263）。
+
 实际执行结果与有限保证范围见[KEJ-113/114 验证记录](docs/implementation/kej-113-114-verification.md)。
 
 所有默认模型工作共用[Agent行为规范](docs/implementation/shared-agent-behavior.md)，在原角色、能力和输出协议内约束证据、完成声明、纠错与推进。规范接入复用原状态事件；[流程与验证边界](docs/state-diagrams.md#共享-agent-行为规范)区分提示注入、宿主强制边界与真实模型效果。
@@ -217,6 +219,8 @@ KEJ-113/114 的持续推进与安全删除按[监督、凭证和删除模型](do
 监督协调在修复期限内提交有效的成员接手决定后，接手成员按正常工作时限执行并向主笔交接，仍受原任务硬期限约束。见 BT_Y202 和[固定处理窗口与有限修复](docs/implementation/kej-113-task-resilience.md#固定处理窗口与有限修复)。
 
 明确继续和宿主续办按新工作的时限派发，沿用原任务硬期限与已用额度。任务硬期限到期后，可通过网页授权新窗口再继续。见[明确续办与工作期限](docs/state-diagrams.md#明确续办与工作期限)（BT_Y203）。
+
+用户[继续任务并增加普通额度](docs/state-diagrams.md#继续时增加普通额度)时，增额最高保存为最大安全整数，累计消费保留。
 
 当旧工具在窗口到期时仍有效果未决，失败通知与监督均保留原工作的清理责任。冲突资源在可信回执结算后释放。见[固定处理窗口与独立清理](docs/state-diagrams.md#固定处理窗口与独立清理)（BT_Y206）。
 
@@ -285,13 +289,14 @@ stateDiagram-v2
 | 意图领取、工具、结构化回包、格式修正和宿主操作 | [执行与适配器](docs/state-diagrams.md#执行与适配器边界)、[模型请求的结构契约](docs/state-diagrams.md#模型请求的结构契约)和[字段诊断](docs/state-diagrams.md#模型输出格式修正)（BT_M、BT_W、BT_L、BT_I30） |
 | 技能搜索错误回执与依赖恢复 | [工具调用后的决策](docs/state-diagrams.md#工具调用后的决策)，BT_Y65、BT_Y66、BT_L173 |
 | 任务内证据查读、刷新与历史观测 | [任务级证据读取](docs/state-diagrams.md#任务级证据读取)：BT_L38–BT_L43 |
-| 只读取证进度、范围和一次收尾 | [执行证据分页与收尾](docs/state-diagrams.md#只读取证进度与一次收尾)（BT_L134–BT_L140、BT_L178） |
+| 只读取证进度、一次收尾和模型传输时限 | [执行证据分页与收尾](docs/state-diagrams.md#只读取证进度与一次收尾)（BT_L134–BT_L140、BT_L178、BT_L180–BT_L185） |
 | 通用工具循环、真正进展和单次收尾 | [通用工具循环与单次收尾](docs/state-diagrams.md#通用工具循环与单次收尾)（BT_L141–BT_L147） |
 | 网页失败回执与工具进展 | [网页回执的工具进展判定](docs/state-diagrams.md#网页回执的工具进展判定)（BT_L163） |
+| 长快照分页与命令回执的截断状态 | [已保存证据的续读位置](docs/state-diagrams.md#已保存证据的续读位置)（BT_L186、BT_L187） |
 | 从已核实来源保存原文产物 | [从原文回执保存产物](docs/state-diagrams.md#从原文回执保存产物)（BT_L151–BT_L153） |
 | 私有 CLI 用法发布和环境查询 | [私有 CLI 用法与查询路由](docs/state-diagrams.md#私有-cli-用法与查询路由)（BT_Y236–BT_Y241、BT_L157–BT_L159） |
 | 核验只读宿主 CLI、按次和会话审批、拒绝与恢复 | [宿主命令授权](docs/state-diagrams.md#宿主命令按次授权)（BT_L23–BT_L30、BT_L35–BT_L37、BT_L132–BT_L133） |
-| 沙箱失败后的主动申请、用户续办和遗留批次恢复 | [失败命令的宿主续办](docs/state-diagrams.md#失败命令的宿主续办)（BT_L31–BT_L34、BT_L45–BT_L55） |
+| 沙箱失败后的主动申请、用户续办和遗留批次恢复 | [失败命令的宿主续办](docs/state-diagrams.md#失败命令的宿主续办)（BT_L31–BT_L34、BT_L45–BT_L55、BT_Y264–BT_Y265） |
 | 成功交付后收起输入区的失败提示 | [沙箱失败提示](docs/state-diagrams.md#沙箱失败提示)（BT_L59） |
 | 模型请求、实际本地执行与耗时 | [执行测量](docs/state-diagrams.md#执行测量)：BT_Z01–BT_Z05；原业务状态不变 |
 | 工具与交付协议升级及旧任务续办 | [任务快照协议与回退](docs/state-diagrams.md#任务快照协议与回退)：BT_A27–BT_A28 |
@@ -357,7 +362,7 @@ CLOUDFLARE_API_TOKEN=你的API令牌
 
 ## 第三方模型配置
 
-模型服务统一在项目根目录的 `.env` 中配置，启动时自动读取，无需修改 TypeScript。成功响应默认最多读取实际解压后的 8 MiB；可设置正整数字节数 `MODEL_MAX_RESPONSE_BYTES`，各角色也支持同后缀覆盖（如 `CHECK_MODEL_MAX_RESPONSE_BYTES`），或在 `ModelService.maxResponseBytes` 配置。它独立于 `maxTokens`，超限会取消读取，明确报错并停止自动重试；不得将部分结果视为交付。先复制示例文件：
+模型服务统一在项目根目录的 `.env` 中配置，启动时自动读取。成功响应按实际解压后的字节数计量。环境配置未指定上限时使用最大安全整数。直接构造 `ModelService` 且省略 `maxResponseBytes` 时，适配器使用 8 MiB。可通过 `MODEL_MAX_RESPONSE_BYTES` 设置正整数字节数，各角色也支持同后缀覆盖，例如 `CHECK_MODEL_MAX_RESPONSE_BYTES`。响应字节上限独立于 `maxTokens`。超限会取消读取、明确报错，并按失败结算。先复制示例文件：
 
 ```sh
 cp .env.example .env
@@ -401,7 +406,7 @@ CHECK_MODEL_NAME=YOUR_CHECK_MODEL
 | `JSON_MODE` | `B_MODEL_JSON_MODE=false` | 是否发送 JSON 输出格式参数 |
 | `TEMPERATURE` | `MODEL_TEMPERATURE=0.2` | 温度 |
 | `MAX_TOKENS` | `MODEL_MAX_TOKENS=8192` | 单次输出 Token 上限；未设置时为 384000 |
-| `MAX_RESPONSE_BYTES` | `CHECK_MODEL_MAX_RESPONSE_BYTES=8388608` | 成功响应实际解压后字节上限，默认 8 MiB；超限取消并明确失败 |
+| `MAX_RESPONSE_BYTES` | `CHECK_MODEL_MAX_RESPONSE_BYTES=8388608` | 成功响应实际解压后的字节上限。超限时取消读取并报告失败 |
 | `CONTEXT_WINDOW_TOKENS` | `CHECK_MODEL_CONTEXT_WINDOW_TOKENS=131072` | 可选。完成检查发送固定材料前，按该模型上下文容量做保守预检 |
 | `EXTRA_BODY` | `MODEL_EXTRA_BODY={"enable_thinking":false}` | 供应商扩展 JSON 参数 |
 
@@ -409,7 +414,7 @@ CHECK_MODEL_NAME=YOUR_CHECK_MODEL
 
 未设置 `MAX_TOKENS` 时，每个模型的输出额度都是 384000。实际请求保留原始模型 ID，因此 `deepseek-v4.1-flash` 与 `deepseek-ai/DeepSeek-V4.1-Flash` 都会带上这份额度。显式 `MAX_TOKENS` 优先；`EXTRA_BODY` 里的 `max_tokens` 或 `max_completion_tokens` 会代替自动 `max_tokens`。
 
-非流式请求保持 `stream: false`。`MODEL_HEADERS_TIMEOUT_MS` 与 `MODEL_BODY_TIMEOUT_MS` 控制等待响应头和响应体的时间，未设置时均为 2147483647 毫秒，避免客户端在 Node fetch 默认的 300 秒响应头时限处中断长生成。这两个值不是模型签名的一部分。更短的工作期限和用户停止仍会取消请求。
+非流式请求使用 `stream: false`。`MODEL_HEADERS_TIMEOUT_MS` 控制等待响应头的时长，非流式供应商可能在生成结束后才发送响应头。`MODEL_BODY_TIMEOUT_MS` 控制接收响应体时连续无数据的最长等待时间。`.env.example` 已填入等待响应头 300 秒、等待响应体数据 60 秒，可用于验证耗时约 110 秒的月报。部署时请按供应商实测耗时调整。两项各自未设置或留空时使用 2,147,483,647 毫秒。收尾综合沿用当前模型配置。更短的工作期限和用户停止仍可取消请求。
 
 希望减少思考带来的延迟时，可显式设置 `MODEL_EXTRA_BODY={"enable_thinking":false}`，也支持各角色的同名后缀。默认不添加该参数；是否降低延迟、是否仍返回 reasoning 由提供商实现决定，不能据此保证完全关闭思考。
 
@@ -519,7 +524,7 @@ BT_I23–I24 要求解释和检查保留用户措辞的强度：“无需工具�
 
 交付缺口由当前检查员自行补救；无法补齐的事项写入正文并正常交付，不再自动退回负责人或重开检查（BT_F77–BT_F81、BT_H209–H212）。
 
-网页工具的已知失败可以在原工作中有界重选合法工具，恢复反馈最多2次且不扩大执行预算；见[网页失败的有界工具重选](docs/state-diagrams.md#网页失败的有界工具重选kej-111)（BT_M52–BT_M59）。
+网页工具的已知失败按同一路线最多反馈两次，第三次确定失败单独保存并结算。独立且已授权的路线可在原额度内继续；见[网页失败的有界工具重选](docs/state-diagrams.md#网页失败的有界工具重选kej-111)（BT_M52–BT_M59）。
 
 Map-Reduce 子 Agent 的成功和部分成功结果直接汇总，失败交付为空；负责人无需补救申报或逐片验收，按原任务要求普通交付。原失败状态保留，原任务的独立成员评审要求不变。见[子 Agent 直接交付](docs/state-diagrams.md#子-agent-直接交付)（BT_Q36–BT_Q49）。
 

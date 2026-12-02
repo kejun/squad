@@ -122,7 +122,7 @@ export interface Intent extends Fence {
   /** Bounded check failures, retained across recovery without rejected model text. */
   checkDiagnostics?: CheckDiagnosticRecord[];
   /** Known Web failures already returned for an alternative decision; never stores provider text. */
-  toolRecovery?: { failures: (ToolFailureFeedback & { requestId: string; attempt: number; at?: number })[] };
+  toolRecovery?: { failures: (ToolFailureFeedback & { requestId: string; attempt: number; at?: number; webRoute?: string })[] };
 }
 export interface Reply { ok: boolean; code: string; detail: string }
 export interface InputNote { id: string; text: string; applied: boolean }
@@ -210,7 +210,7 @@ export interface TaskContext extends Fence {
   resilience?: TaskResilience;
   schemaVersion: 1; taskId: string; owner: string; config: TeamConfig; goal: Goal;
   messages: Message[]; board: BoardEntry[]; boardHistory: BoardEntry[]; artifacts: Artifact[]; assists: Assistance[];
-  intents: Intent[]; trace: { event: string; detail: string; at: number }[];
+  intents: Intent[]; trace: { event: string; detail: string; at: number; webRoute?: string }[];
   inputs: InputNote[]; consumedResults: string[]; processedSignals: string[]; progressRefs: string[];
   lateResults: TaskEvent[];
   results: RecordedResult[];
@@ -286,7 +286,7 @@ export type TaskEvent = Envelope & (
   /** Host-only actor protocol; public command and sandbox adapters must not authorize it. */
   | { type: 'EXECUTION_START'; intentId: string; attempt: number }
   | { type: 'EXECUTION_RECONCILE' }
-  | { type: 'CONSUME'; intentId: string; capability?: 'web_search' | 'web_fetch'; readFinalization?: true }
+  | { type: 'CONSUME'; intentId: string; capability?: WebToolKind; webRoute?: string; readFinalization?: true }
   | { type: 'BEGIN_READ_FINALIZATION'; intentId: string; attempt: number; reason?: 'evidenceProtocol' }
   | { type: 'WORK_FAILED'; intentId: string; reason: string; transient: boolean; code?: string; resultUncertain?: boolean; checkDiagnostic?: CheckDiagnostic }
   | { type: 'RECOVER'; config: TeamConfig }

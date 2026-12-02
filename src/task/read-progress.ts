@@ -1,23 +1,24 @@
 import type { LocalAction, LocalOperation } from '../local-operation.js';
 import { sameResourceIdentity, verifiedResourceAcquisition, type HostAcquisition } from '../resource-acquisition.js';
 import type { Intent, TaskContext } from '../types.js';
-import { inheritedEvidencePages, workspaceTextSnapshot } from './evidence.js';
-import type { ToolLoopFinalization } from './tool-loop.js';
+import { evidenceSource, inheritedEvidencePages, isEvidenceReadStalled, workspaceTextSnapshot, type EvidenceStream } from './evidence.js';
+import type { SavedWebPage, ToolLoopFinalization } from './tool-loop.js';
 
 export const readExplorationLimit = 8;
 export const readStallMs = 90_000;
-export const readFinalizationMs = 30_000;
+export const evidencePageStallLimit = 2;
 export type ReadFinalizationReason = 'coverageComplete' | 'duplicateRead' | 'coverageStalled' | 'deadline' | 'evidenceProtocol' | ToolLoopFinalization;
 export interface ReadFinalization {
   reason: ReadFinalizationReason;
-  deadline: number;
   requestUsed: boolean;
 }
 export interface ReadProgress {
-  reservations: number;
+  operationsWithoutProgress?: number;
   duplicateOutputs: number;
   lastAdvancedAt?: number;
   advances?: number;
+  evidencePageStall?: { sourceOperationId: string; stream: EvidenceStream; count: number };
+  webPageCoverage?: Coverage[];
   scopeComplete?: true;
   finalization?: ReadFinalization;
 }
@@ -27,7 +28,7 @@ function tracksReads(work: Intent): boolean {
 }
 
 function readProgress(work: Intent): ReadProgress {
-  return work.readProgress ??= { reservations: 0, duplicateOutputs: 0 };
+  return work.readProgress ??= { duplicateOutputs: 0 };
 }
 
 export function activateReadProgress(work: Intent, at: number, action?: LocalAction): void {
@@ -52,9 +53,15 @@ export function inheritClosedReadScope(c: TaskContext, work: Intent): void {
   work.readProgress.finalization!.requestUsed = true;
 }
 
-export function reserveReadExploration(work: Intent): void {
+export function countReadOperation(work: Intent): void {
   const progress = work.readProgress;
-  if (progress?.lastAdvancedAt !== undefined && !progress.finalization) progress.reservations++;
+  if (progress?.lastAdvancedAt !== undefined && !progress.finalization)
+    progress.operationsWithoutProgress = (progress.operationsWithoutProgress ?? 0) + 1;
+}
+
+export function readStallDeadline(work: Intent): number | undefined {
+  const lastAdvancedAt = work.readProgress?.lastAdvancedAt;
+  return lastAdvancedAt === undefined ? undefined : lastAdvancedAt + readStallMs;
 }
 
 export function readFinalizationReason(work: Intent, at: number): ReadFinalizationReason | undefined {
@@ -64,20 +71,20 @@ export function readFinalizationReason(work: Intent, at: number): ReadFinalizati
   if (work.toolLoop?.stopReason) return work.toolLoop.stopReason;
   if (!progress) return;
   if (progress.duplicateOutputs >= 2) return 'duplicateRead';
-  if (progress.reservations >= readExplorationLimit) return 'coverageStalled';
-  if (progress.lastAdvancedAt !== undefined && at >= progress.lastAdvancedAt + readStallMs) return 'deadline';
+  if ((progress.operationsWithoutProgress ?? 0) >= readExplorationLimit) return 'coverageStalled';
+  const deadline = readStallDeadline(work);
+  if (deadline !== undefined && at >= deadline) return 'deadline';
 }
 
 export function beginReadFinalization(work: Intent, at: number, protocolFailure?: 'evidenceProtocol'): void {
   const reason = readFinalizationReason(work, at) ?? protocolFailure;
-  if (reason) readProgress(work).finalization ??= { reason, deadline: Math.min(work.deadline ?? Infinity, at + readFinalizationMs), requestUsed: false };
+  if (reason) readProgress(work).finalization ??= { reason, requestUsed: false };
 }
 
 export function readProgressWake(work: Intent, at: number): number | undefined {
   if (work.status !== 'inflight' || work.readProgress?.finalization) return;
   if (readFinalizationReason(work, at)) return at;
-  const advanced = work.readProgress?.lastAdvancedAt;
-  return advanced === undefined ? undefined : advanced + readStallMs;
+  return readStallDeadline(work);
 }
 
 interface Coverage { sourceId: string; sourceVersion: string; start: number; end: number }
@@ -116,8 +123,9 @@ function advance(work: Intent, at: number): void {
   const progress = readProgress(work);
   progress.lastAdvancedAt = at;
   progress.advances = (progress.advances ?? 0) + 1;
-  progress.reservations = 0;
+  progress.operationsWithoutProgress = 0;
   progress.duplicateOutputs = 0;
+  delete progress.evidencePageStall;
 }
 
 function assignedScopeComplete(work: Intent, operations: readonly LocalOperation[]): boolean {
@@ -170,8 +178,16 @@ export function observeSettledRead(c: TaskContext, work: Intent, operationId: st
       const prior = coverage(op);
       return prior && prior.sourceId === window.sourceId && prior.sourceVersion === window.sourceVersion ? [prior] : [];
     });
-    if (!reaches(previous, window.start, window.end)) advance(work, at);
-    return;
+    if (!reaches(previous, window.start, window.end)) {
+      advance(work, at);
+      return;
+    }
+  }
+  if (read.type === 'readEvidence' && (current.result?.code === 'EVIDENCE_PAGE' || isEvidenceReadStalled(current.result?.code))) {
+    const progress = readProgress(work), previous = progress.evidencePageStall;
+    const { sourceOperationId, stream } = read;
+    progress.evidencePageStall = { sourceOperationId, stream,
+      count: previous?.sourceOperationId === sourceOperationId && previous.stream === stream ? previous.count + 1 : 1 };
   }
   if (work.kind !== 'assistance') return;
   if (effectObserved(current) && work.readProgress?.lastAdvancedAt === undefined && work.readProgress) work.readProgress.duplicateOutputs = 0;
@@ -188,4 +204,28 @@ export function observeReadAcquisition(work: Intent, acquisition: HostAcquisitio
   const previous = work.hostAcquisitions?.some(item => verifiedResourceAcquisition(item)
     && sameResourceIdentity(item.resource, acquisition.resource) && item.contentHash === acquisition.contentHash);
   if (!previous) advance(work, at);
+}
+
+/** Web fetch offsets index the saved string. They do not use the local page's code-point units. */
+export function observeSavedWebPage(c: TaskContext, work: Intent, page: SavedWebPage, at: number, alreadyAdvanced: boolean): boolean {
+  if (!tracksReads(work) || work.readProgress?.finalization) return false;
+  const receipt = evidenceSource(c, work, page.evidenceId)?.acquisition;
+  if (receipt?.source !== 'webFetch' || receipt.resource?.kind !== 'url' || !receipt.contentHash
+    || !verifiedResourceAcquisition(receipt) || page.end > receipt.content.length) return false;
+  const progress = readProgress(work);
+  const window = { sourceId: receipt.resource.url, sourceVersion: receipt.contentHash, start: page.start, end: page.end };
+  const prior = progress.webPageCoverage ?? [];
+  const sameSource = (range: Coverage) => range.sourceId === window.sourceId && range.sourceVersion === window.sourceVersion;
+  if (prior.some(range => sameSource(range) && range.start <= window.start && range.end >= window.end)) return false;
+  const remaining: Coverage[] = [];
+  for (const range of prior) {
+    if (!sameSource(range) || range.end < window.start || range.start > window.end) remaining.push(range);
+    else {
+      window.start = Math.min(window.start, range.start);
+      window.end = Math.max(window.end, range.end);
+    }
+  }
+  progress.webPageCoverage = [...remaining, window];
+  if (!alreadyAdvanced) advance(work, at);
+  return true;
 }

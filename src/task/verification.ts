@@ -1,4 +1,5 @@
 import type { LocalAction, LocalOperation, LocalToolResult } from '../local-operation.js';
+import { cliOutputTruncated } from '../cli-output.js';
 import type { Intent, TaskContext } from '../types.js';
 
 type ValidationCommand = Extract<LocalAction, { type: 'runCli' }>;
@@ -86,9 +87,8 @@ export function deliveryVerificationEvidence(work: Intent): { id: string; worksp
   const evidence = { id: operation.id, ...(operation.workspaceRevision ? { workspaceRevision: operation.workspaceRevision } : {}),
     status: receipt.ok ? 'passed' as const : 'failed' as const, code: receipt.ok ? operation.result.code : receipt.code };
   const data = operation.result.data;
-  if (data.truncated !== false) return evidence;
-  return { ...evidence, ...(typeof data.stdout === 'string' ? { stdout: data.stdout } : {}),
-    ...(typeof data.stderr === 'string' ? { stderr: data.stderr } : {}) };
+  return { ...evidence, ...(typeof data.stdout === 'string' && cliOutputTruncated(data, 'stdout') === false ? { stdout: data.stdout } : {}),
+    ...(typeof data.stderr === 'string' && cliOutputTruncated(data, 'stderr') === false ? { stderr: data.stderr } : {}) };
 }
 
 function versionReceiptProblem(work: Intent, receipt: Extract<ValidationReceipt, { ok: true }>): string | null {
@@ -119,8 +119,6 @@ function versionActionAllowed(work: Intent, action: Extract<LocalAction, { type:
 }
 
 export function verificationActionProblem(work: Intent, action: LocalAction, workspaceId: string | undefined, currentId?: string): string | null {
-  if (work.kind !== 'check') return null;
-  if (action.type !== 'verifyWorkspace') return null;
-  if (action.type === 'verifyWorkspace' && versionActionAllowed(work, action, workspaceId, currentId)) return null;
-  return 'CHECK_LOCAL_TOOLS_NOT_ALLOWED';
+  if (work.kind !== 'check' || action.type !== 'verifyWorkspace') return null;
+  return versionActionAllowed(work, action, workspaceId, currentId) ? null : 'CHECK_LOCAL_TOOLS_NOT_ALLOWED';
 }

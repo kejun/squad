@@ -9,7 +9,7 @@ const webAction = { type: 'web_fetch', url: 'https://source.fixture.example/doc-
 const alternative = { type: 'runCli', executable: 'node', args: ['-e', 'console.log("T2: target document content")'] };
 const successfulAnswer = { type: 'answer', text: '已通过T2取得目标文档正文', status: 'success' };
 const privateMarker = 'sensitive-provider-body-token';
-export type RecoveryCase = 'fallback' | 'private' | 'limit' | 'cli' | 'no-alternative' | 'fatal-policy' | 'uncertain';
+export type RecoveryCase = 'fallback' | 'private' | 'limit' | 'independent' | 'cli' | 'no-alternative' | 'fatal-policy' | 'uncertain';
 
 /** Real runner/SQLite/process boundary; model and Web errors are controlled, no OS-isolation claim. */
 export async function webRecoveryAcceptance(kind: RecoveryCase, role = '并行成员') {
@@ -18,7 +18,9 @@ export async function webRecoveryAcceptance(kind: RecoveryCase, role = '并行�
   const work = f.h.engine.pending(f.h.room, f.h.task).find(item => item.kind === (role === '负责人' || kind === 'uncertain' ? 'owner' : 'assistance'))!;
   assert(work);
   const initialUsage = f.h.context().usage.ordinary;
-  if (kind === 'limit') f.replies.push(webAction, webAction, webAction, alternative);
+  if (kind === 'limit') f.replies.push(webAction, { ...webAction, offset: 10 }, webAction, alternative);
+  else if (kind === 'independent') f.replies.push(webAction, { ...webAction, offset: 10 },
+    { ...webAction, url: 'https://source.fixture.example/doc-2' }, alternative, successfulAnswer);
   else if (kind === 'cli') f.replies.push({ type: 'runCli', executable: 'node', args: ['-e', 'console.error("T1: unsupported");process.exit(2)'] }, alternative, successfulAnswer);
   else if (kind === 'no-alternative') f.replies.push(webAction, { type: 'answer', text: '没有其他获准的工具，未能取得目标资料', status: 'failed' });
   else f.replies.push(webAction, alternative, successfulAnswer);
@@ -63,7 +65,8 @@ export async function webRecoveryAcceptance(kind: RecoveryCase, role = '并行�
       else assert.equal(context.candidate?.text, successfulAnswer.text);
     } else if (kind === 'limit') {
       assert.equal(snapshot.modelRequests, 3); assert.equal(snapshot.webCalls, 3); assert.equal(snapshot.cliCalls, 0);
-      assert.equal(facts.length, 2); assert.equal(f.replies.length, 1);
+      assert.equal(facts.length, 3); assert.equal(f.replies.length, 1);
+      assert.equal(new Set(facts.map(fact => fact.webRoute)).size, 1);
       if (role === '负责人') {
         assert.equal(snapshot.phase, 'coordinating');
         assert.deepEqual(snapshot.pending, ['facilitator']);
@@ -75,6 +78,18 @@ export async function webRecoveryAcceptance(kind: RecoveryCase, role = '并行�
         assert.deepEqual(failed.artifactIds, []);
         assert(failed.reason?.includes('TOOL_RECOVERY_EXHAUSTED'));
       }
+    } else if (kind === 'independent') {
+      assert.equal(snapshot.modelRequests, 5);
+      assert.equal(snapshot.webCalls, 3);
+      assert.equal(snapshot.cliCalls, 1);
+      assert.equal(snapshot.ordinaryUsed, 9);
+      assert.equal(snapshot.retries, 0);
+      assert.equal(settled.status, 'done');
+      assert.equal(facts.length, 3);
+      assert.equal(facts[0]!.webRoute, facts[1]!.webRoute);
+      assert.notEqual(facts[1]!.webRoute, facts[2]!.webRoute);
+      assert.equal(context.intents.filter(item => item.id === work.id).length, 1);
+      assert.equal(context.candidate?.text, successfulAnswer.text);
     } else if (kind === 'no-alternative') {
       assert.equal(snapshot.modelRequests, 2); assert.equal(snapshot.cliCalls, 0); assert.equal(facts.length, 1);
       const failed = context.discussion!.results.find(result => result.target === work.target)!;

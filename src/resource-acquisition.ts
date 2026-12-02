@@ -1,4 +1,5 @@
 import { deliveryVerificationProblem } from './task/verification.js';
+import { cliOutputTruncated } from './cli-output.js';
 import type { ReadingPattern } from './task/execution-memory.js';
 import type { LocalOperation } from './local-operation.js';
 import type { Artifact, Intent, TaskContext } from './types.js';
@@ -34,9 +35,22 @@ export function hostEvidenceReference(receipt: HostAcquisition): HostEvidenceRef
     status: receipt.source === 'webFetch' ? effectiveWebAcquisitionStatus(receipt) : receipt.status };
 }
 
-type WebAcquisitionStatusInput = Pick<HostAcquisition, 'status'> & Partial<Pick<HostAcquisition, 'content' | 'complete'>>;
+type WebAcquisitionStatusInput = Pick<HostAcquisition, 'status'> & Partial<Pick<HostAcquisition, 'content' | 'complete' | 'sourceSnapshot'>>;
+
+export function webHttpDenial(status: unknown): 'authentication_required' | 'access_denied' | undefined {
+  if (status === 401) return 'authentication_required';
+  if (status === 403) return 'access_denied';
+}
 
 function effectiveWebAcquisitionStatus(receipt: WebAcquisitionStatusInput): AcquisitionStatus {
+  if (receipt.status === 'unknown' && receipt.sourceSnapshot) {
+    // Older hosts classified textual HTTP errors as unknown before checking the response status.
+    try {
+      const saved = JSON.parse(receipt.sourceSnapshot) as { hostCapture?: { status?: number }; output?: { status?: number } } | null;
+      const denied = webHttpDenial(saved?.hostCapture?.status ?? saved?.output?.status);
+      if (denied) return denied;
+    } catch { /* Older versions are allowed to omit response metadata. */ }
+  }
   // Older snapshots may have committed a denial or login page as acquired.
   if (receipt.status !== 'acquired' || receipt.complete === false || receipt.content === undefined) return receipt.status;
   if (authenticationPage(receipt.content)) return 'authentication_required';
@@ -53,7 +67,7 @@ export function webAcquisitionError(receipt?: WebAcquisitionStatusInput) {
 }
 export type AcquisitionObservationInput = Omit<HostAcquisition, 'status' | 'snapshot' | 'resource' | 'content' | 'contentHash' | 'verifier'> & {
   resource?: ResourceIdentity; content?: string; contentHash?: string | null; verifier?: AcquisitionVerifier | null;
-  executionSucceeded: boolean;
+  executionSucceeded: boolean; httpStatus?: number;
 };
 
 const identityText = (value: unknown): value is string => typeof value === 'string' && !!value.trim()
@@ -137,6 +151,8 @@ export function yuqueLoginRedirect(requested: ResourceIdentity, final: ResourceI
 }
 
 function observedStatus(input: AcquisitionObservationInput, content: string): AcquisitionStatus {
+  const denied = input.source === 'webFetch' && webHttpDenial(input.httpStatus);
+  if (denied) return denied;
   if (input.configuration?.authentication === 'required' || authenticationPage(content)) return 'authentication_required';
   if (!input.executionSucceeded || !input.verifier || !identityText(input.verifier.id) || !identityText(input.verifier.version)) return 'unknown';
   if (!input.resource || !sameResourceIdentity(input.requestedResource, input.resource)) return 'resource_mismatch';
@@ -149,7 +165,7 @@ function observedStatus(input: AcquisitionObservationInput, content: string): Ac
 
 /** Called by trusted host readers, never from parsed model output or CLI self-reported metadata. */
 export function observeResourceAcquisition(input: AcquisitionObservationInput): HostAcquisition {
-  const { executionSucceeded: _executionSucceeded, ...identity } = input;
+  const { executionSucceeded: _executionSucceeded, httpStatus: _httpStatus, ...identity } = input;
   const content = input.content ?? '';
   const status = observedStatus(input, content);
   const configuration = input.configuration ? { ...input.configuration,
@@ -197,7 +213,7 @@ export function acquisitionEventProblem(c: TaskContext, event: AcquisitionEvent)
       || op.requestHash !== receipt.requestHash || operationAcquisitionSnapshot(op) !== receipt.sourceSnapshot
       || !readingBindingMatches(receipt, op)) return 'ACQUISITION_SOURCE_UNAVAILABLE';
     if (receipt.attempt < work.attempt && (op.status !== 'succeeded' || !op.result?.ok
-      || typeof op.result.data.stdout !== 'string' || op.result.data.truncated !== false)) return 'ACQUISITION_SOURCE_UNAVAILABLE';
+      || typeof op.result.data.stdout !== 'string' || cliOutputTruncated(op.result.data, 'stdout') !== false)) return 'ACQUISITION_SOURCE_UNAVAILABLE';
     if (receipt.status === 'acquired' && (op.status !== 'succeeded' || !op.result?.ok)) return 'ACQUISITION_SOURCE_UNAVAILABLE';
   } else if (receipt.attempt !== work.attempt || receipt.source !== 'webFetch' || !receipt.operationId.startsWith(`request:${work.id}:${work.attempt}:web_fetch:`)
     || !c.trace.some(item => item.event === 'CONSUME' && item.detail === receipt.operationId))

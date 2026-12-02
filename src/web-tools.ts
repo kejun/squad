@@ -1,15 +1,18 @@
 import { createHTTPWebSearch, renderWebSearchResults, WebSearchError, type WebSearchToolInput, type WebSearchToolOutput, type WebSearchProvider } from 'agents/websearch';
-import { fetchWeb, windowWebFetchPage, renderWebFetchPage, WebFetchError, type DirectWebFetchOptions, type WebFetchToolInput, type WebFetchToolOutput } from 'agents/webfetch';
+import { createDirectWebFetch, windowWebFetchPage, renderWebFetchPage, WebFetchError, type DirectWebFetchOptions, type WebFetchToolInput, type WebFetchToolOutput } from 'agents/webfetch';
 import { WorkFailure } from './runner.js';
 import { readModelEnv, type ModelEnvironment } from './model-env.js';
-import type { HostEvidenceReference } from './resource-acquisition.js';
+import { webHttpDenial, type HostEvidenceReference } from './resource-acquisition.js';
 
 export type { WebSearchToolInput, WebSearchToolOutput, WebFetchToolInput, WebFetchToolOutput };
+export { renderWebFetchPage };
 export interface WebFetchHostCapture {
   url: string; finalUrl: string; status: number; content: string; totalChars: number;
-  headers: Record<string, string>; redirects: string[];
+  headers: Record<string, string>; redirects: string[]; pageChars?: number;
 }
-export interface WebToolResult<T> { output: T; text: string; hostCapture?: WebFetchHostCapture; hostEvidence?: HostEvidenceReference }
+export interface WebToolResult<T> {
+  output: T; text: string; hostCapture?: WebFetchHostCapture; hostEvidence?: HostEvidenceReference; savedPage?: true;
+}
 export interface WebTools {
   search(input: WebSearchToolInput, signal: AbortSignal): Promise<WebToolResult<WebSearchToolOutput>>;
   fetch(input: WebFetchToolInput, signal: AbortSignal): Promise<WebToolResult<WebFetchToolOutput>>;
@@ -24,6 +27,15 @@ export interface CloudflareWebToolsOptions {
 }
 
 export const webToolConstraints = { queryMaxLength: 1024, urlMaxLength: 2000, fetchFormats: ['auto', 'raw'] } as const;
+
+export const webSearchResultLimit = 5;
+
+export function windowSavedWebCapture(output: WebFetchToolOutput, body: string, offset: number, pageChars?: number) {
+  const { content: _window, offset: firstOffset, nextOffset, ...metadata } = output;
+  const storedWindow = (nextOffset ?? output.totalChars) - firstOffset;
+  return windowWebFetchPage({ ...metadata, content: body }, { offset,
+    pageChars: typeof pageChars === 'number' && Number.isSafeInteger(pageChars) && pageChars > 0 ? pageChars : Math.min(20_000, Math.max(1, storedWindow)) });
+}
 
 export function validWebSearchInput(input: unknown): input is WebSearchToolInput {
   return webSearchInputProblems(input).length === 0;
@@ -113,7 +125,7 @@ export class CloudflareWebTools implements WebTools {
         ...(provider ? { provider: provider as WebSearchProvider } : {}), ...(gateway ? { gateway } : {}), ...(byokAlias ? { byokAlias } : {}),
         fetch: (url, init) => this.transport(url, { ...init, redirect: 'error' }),
       });
-      const limit = Math.min(input.limit ?? 5, 5);
+      const limit = Math.min(input.limit ?? webSearchResultLimit, webSearchResultLimit);
       const response = await source.search({ query: input.query.trim(), limit }, { signal: requestSignal });
       const output: WebSearchToolOutput = { ...response, items: response.items.slice(0, limit), ...(source.provider ? { provider: source.provider } : {}) };
       return { output, text: renderWebSearchResults(output, { maxDescriptionChars: 600 }) };
@@ -122,7 +134,7 @@ export class CloudflareWebTools implements WebTools {
   async fetch(input: WebFetchToolInput, signal: AbortSignal): Promise<WebToolResult<WebFetchToolOutput>> {
     if (!validWebFetchInput(input)) throw new WorkFailure('invalid_web_fetch_input');
     return this.run('web_fetch', signal, async (requestSignal, env) => {
-      // fetchWeb only uses binding.toMarkdown. Bridge that method to the documented REST API.
+      // The direct fetch source only uses binding.toMarkdown. Bridge that method to the documented REST API.
       // Markdown, JSON, raw and plain-text responses do not invoke it and need no credentials.
       const binding = { toMarkdown: async (file: { name: string; blob: Blob }) => {
         const { accountId, apiToken } = this.credentials(env);
@@ -139,14 +151,19 @@ export class CloudflareWebTools implements WebTools {
         if (data?.success !== true || converted?.format !== 'markdown' || typeof converted.data !== 'string') throw new WorkFailure('web_fetch_conversion_failed');
         return { format: 'markdown', data: converted.data };
       } } as DirectWebFetchOptions['binding'];
-      const page = await fetchWeb({ url: input.url, ...(input.format ? { format: input.format } : {}) }, {
-        binding, fetch: (url, init) => this.transport(url, init), signal: requestSignal,
-        timeoutMs: this.timeoutMs, maxBytes: this.maxBytes, maxRedirects: 5,
-        ...(this.options.allowedHosts ? { allowedHosts: this.options.allowedHosts } : {}),
-      });
+      const source = createDirectWebFetch({ binding, fetch: async (url, init) => {
+        const response = await this.transport(url, init);
+        if (!webHttpDenial(response.status)) return response;
+        // The SDK preserves the final URL and redirect metadata only when a failed response has a textual body.
+        // Supply a private placeholder and remove it before handing the denial to the runner.
+        void response.body?.cancel().catch(() => {});
+        return new Response('.', { status: response.status, headers: { 'content-type': 'text/plain' } });
+      }, maxBytes: this.maxBytes, maxRedirects: 5, ...(this.options.allowedHosts ? { allowedHosts: this.options.allowedHosts } : {}) });
+      const fetched = await source.fetch({ url: input.url, ...(input.format ? { format: input.format } : {}) }, { signal: requestSignal });
+      const page = webHttpDenial(fetched.status) ? { ...fetched, content: '', totalChars: 0, bytes: 0 } : fetched;
       const output = windowWebFetchPage(page, { offset: input.offset ?? 0, pageChars: this.pageChars });
       return { output, text: renderWebFetchPage(output), hostCapture: { url: page.url, finalUrl: page.finalUrl,
-        status: page.status, content: page.content, totalChars: page.totalChars, headers: page.headers, redirects: page.redirects } };
+        status: page.status, content: page.content, totalChars: page.totalChars, headers: page.headers, redirects: page.redirects, pageChars: this.pageChars } };
     });
   }
 }

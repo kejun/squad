@@ -7,6 +7,7 @@ import { candidateJudgments, Harness, saveEvidence } from '../helpers.js';
 import { modelResponse, regenerationConfig, type CapturedModelRequest } from '../model-regeneration-fixture.js';
 import { outputSchemas, userMessages, type JsonSchema } from '../model-request-schema-fixture.js';
 import { MapReduceFixture } from '../map-reduce-fixture.js';
+import { sourceUrl, webFixture } from '../web-tools-fixture.js';
 import type { SpecWorld } from './steps.js';
 
 const locals = new WeakMap<SpecWorld, LocalFixture>();
@@ -218,22 +219,27 @@ Then('系统应在一次模型请求中接受该检查', function (this: SpecWor
 const savedMaterial = '第一次读取已找到的可信资料';
 const partialAnswer = '已保存第一次读取的资料，后续查询的结果仍待确认';
 const mapRecoveries = new WeakMap<SpecWorld, {
-  fixture: MapReduceFixture; requests: CapturedModelRequest[]; searches: string[];
+  fixture: MapReduceFixture; requests: CapturedModelRequest[]; searches: string[]; fetches: string[]; lateFinal: boolean;
 }>();
 After(function (this: SpecWorld) { mapRecoveries.get(this)?.fixture.close(); });
 
-async function prepareMapRecovery(world: SpecWorld, ordinary?: number) {
+async function prepareMapRecovery(world: SpecWorld, ordinary?: number, retries = 1) {
   const fixture = new MapReduceFixture();
-  fixture.config.limits.retries = 1;
+  fixture.config.limits.retries = retries;
+  fixture.config.limits.workTimeoutMs = 600_000;
   if (ordinary !== undefined) fixture.config.limits.ordinary = ordinary;
-  mapRecoveries.set(world, { fixture, requests: [], searches: [] });
+  mapRecoveries.set(world, { fixture, requests: [], searches: [], fetches: [], lateFinal: false });
   await fixture.recognize();
   assert.equal(fixture.pending('assistance').length, 2);
 }
 
-async function recoverMap(world: SpecWorld, badRepair: string, final: unknown) {
-  const { fixture, requests, searches } = mapRecoveries.get(world)!;
+async function recoverMap(world: SpecWorld, badRepair: string, final: unknown, lateFinal = false) {
+  const recovery = mapRecoveries.get(world)!;
+  const { fixture, requests, searches, fetches } = recovery;
+  recovery.lateFinal = lateFinal;
   const first = fixture.pending('assistance')[0]!;
+  const web = webFixture();
+  web.state.content = savedMaterial;
   const repairs = {
     无法修正: { type: 'unrepairable' },
     参数仍无效: { type: 'web_search', query: '补充资料', limit: '依然无效' },
@@ -242,25 +248,33 @@ async function recoverMap(world: SpecWorld, badRepair: string, final: unknown) {
   const repair = repairs[badRepair as keyof typeof repairs];
   assert(repair);
   const replies = [
-    { type: 'web_search', query: '初次资料' },
+    lateFinal ? { type: 'web_fetch', url: sourceUrl } : { type: 'web_search', query: '初次资料' },
     { type: 'web_search', query: '补充资料', limit: '无效' },
     repair,
     final,
   ];
   const adapter = new OpenAICompatibleAdapter(fixture.config, { clock: () => fixture.now, transport: async (_url, init) => {
     requests.push(JSON.parse(String(init?.body)));
+    if (lateFinal && requests.length === 4) fixture.now += 90_001;
     assert(replies.length, '一次局部修正和一次最终答复后应结算');
     return modelResponse(replies.shift());
   } });
   const runner = new WorkRunner(fixture.engine, adapter, () => fixture.now, undefined, {
     search: async ({ query }) => { searches.push(query); return { output: {} as never, text: savedMaterial }; },
-    fetch: async () => assert.fail('分片续办无需额外读取'),
+    fetch: async (input, signal) => {
+      assert(lateFinal, '常规分片已通过搜索取证');
+      fetches.push(input.url);
+      return web.tools.fetch(input, signal);
+    },
   });
   assert(await runner.runOne(fixture.room, fixture.task, first.id));
 }
 
 Given('独立分片已取得一份工具资料并发出了畸形工具动作', async function (this: SpecWorld) {
   await prepareMapRecovery(this);
+});
+Given('独立分片已取得一份工具资料并发出了畸形工具动作，任务初始有{int}次重试额度', async function (this: SpecWorld, retries: number) {
+  await prepareMapRecovery(this, undefined, retries);
 });
 When('局部修正返回{string}且原分片提交已有成果', async function (this: SpecWorld, badRepair: string) {
   await recoverMap(this, badRepair, { type: 'answer', text: partialAnswer, status: 'partial',
@@ -299,16 +313,19 @@ Then('分片的部分成果和缺口应保存并交回主笔', async function (t
   assert(JSON.stringify(owner.payload.discussion).includes(result.artifactIds[0]!));
 });
 
-When('分片的最终答复仍然要求调用工具', async function (this: SpecWorld) {
-  await recoverMap(this, '无法修正', { type: 'web_search', query: '不得再次执行' });
+When('分片在「{word}」返回的最终答复仍然要求调用工具', async function (this: SpecWorld, timing: string) {
+  await recoverMap(this, '无法修正', { type: 'web_search', query: '不得再次执行' }, timing === '等待期间跨过无进展边界后');
 });
-Then('系统应结算该分片并保留明确缺口且不调用工具', function (this: SpecWorld) {
-  const { fixture, requests, searches } = mapRecoveries.get(this)!;
+Then('系统应结算该分片并保留明确缺口且不调用工具或请求格式修复', function (this: SpecWorld) {
+  const { fixture, requests, searches, fetches, lateFinal } = mapRecoveries.get(this)!;
   const result = fixture.context().discussion?.results.find(item => item.partitionId === 'alpha');
   assert.equal(requests.length, 4);
-  assert.deepEqual(searches, ['初次资料']);
-  assert.equal(result?.status, 'failed');
-  assert.match(result.reason!, /INVALID_TOOL_REQUEST.*未能提交有效答复/);
+  assert.deepEqual(searches, lateFinal ? [] : ['初次资料']);
+  assert.deepEqual(fetches, lateFinal ? [sourceUrl] : []);
+  assert.equal(fixture.context().usage.retries, 1);
+  assert.equal(result?.status, lateFinal ? 'partial' : 'failed');
+  if (lateFinal) assert.match(result.answer, /未覆盖.*待核验.*可用回执/);
+  else assert.match(result.reason!, /INVALID_TOOL_REQUEST.*未能提交有效答复/);
   assert.deepEqual(result.artifactIds, []);
 });
 

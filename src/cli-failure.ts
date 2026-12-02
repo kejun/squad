@@ -25,6 +25,7 @@ export function cliInvocationKey(action: CliAction): string {
 }
 
 export interface MeasuredCliInput { path: string; sha256: string; bytes: number; environmentHash: string }
+export const knownCliFailureLimit = 2;
 export function repeatedCliFailures(work: Intent, action: CliAction, input?: MeasuredCliInput): number {
   // The same path can now contain repaired input. Pure request guards have not measured its bytes.
   if (action.stdin && !input) return 0;

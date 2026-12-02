@@ -46,6 +46,25 @@ for (const [readOnly, limit] of [[true, 2], [false, 3]] as const) {
 }
 
 const managedFailure = { digest: hash(720), useful: false, managedFailure: true } as const;
+const evidenceAlternate = { digest: hash(721), useful: false, evidenceAlternate: true } as const;
+{
+  const work = toolModel();
+  const empty = { digest: hash(722), useful: false };
+  work.run(31, true, empty);
+  work.run(32, true, empty);
+  work.run(31, true, empty);
+  work.run(32, true, evidenceAlternate);
+  assert.equal(work.reason(), undefined);
+  assert.equal(work.current().toolLoop?.noProgress, 4);
+  work.run(33, true, { digest: hash(723), useful: true, progress: true });
+  assert.equal(work.current().toolLoop?.noProgress, 0);
+}
+{
+  const work = toolModel();
+  for (let index = 0; index < 7; index++) work.run(40 + index, true, { digest: hash(740 + index), useful: false });
+  work.run(47, true, evidenceAlternate);
+  assert.equal(work.reason(), 'toolCallStalled');
+}
 {
   const work = toolModel();
   const admitted = work.admit(21, true);

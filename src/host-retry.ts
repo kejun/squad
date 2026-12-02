@@ -58,7 +58,8 @@ function sourceOf(c: TaskContext, workId: string, operationId: string) {
 }
 
 function minimumBudget(c: TaskContext, count: number) {
-  return c.usage.ordinary + count + 1 <= c.config.limits.ordinary && c.usage.checks + 1 <= c.config.limits.checks;
+  return c.usage.ordinary + count + 1 <= c.config.limits.ordinary
+    && (c.config.deliveryReport === 'summary' || c.usage.checks < c.config.limits.checks);
 }
 
 export function hostRetryProblem(c: TaskContext, sourceWorkId: string, sourceOperationId: string, sourceRequestHash: string, at: number): string | null {
@@ -74,7 +75,7 @@ export function hostRetryProblem(c: TaskContext, sourceWorkId: string, sourceOpe
   if (op.hostRetryIntentId) return 'HOST_RETRY_ALREADY_REQUESTED';
   if (work.kind === 'check' || work.discussionId || op.isolated) return 'HOST_RETRY_ISOLATED_SOURCE';
   if (!op.workspaceId) return 'WORKSPACE_REQUIRED';
-  if (!['owner', 'assistance', 'facilitator', 'check'].includes(work.kind)) return 'LOCAL_TOOLS_NOT_ALLOWED';
+  if (!['owner', 'assistance', 'facilitator'].includes(work.kind)) return 'LOCAL_TOOLS_NOT_ALLOWED';
   if (!localEnabled(c.config, c.owner) || !hostRetryMemberAllowed(c.config, work)) return 'LOCAL_TOOLS_DISABLED';
   if (!c.config.bots.some(bot => bot.id === c.owner)) return 'OWNER_UNAVAILABLE';
   if (c.intents.some(w => w.status === 'uncertain' || localPhysicalPending(w)

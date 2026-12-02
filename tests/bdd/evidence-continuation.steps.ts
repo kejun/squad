@@ -5,7 +5,7 @@ import { LocalFixture } from '../local-tools-fixture.js';
 import { userMessages, type SchemaRequest } from '../model-request-schema-fixture.js';
 import type { SpecWorld } from './steps.js';
 
-type Scenario = 'next' | 'repair' | 'alternate';
+type Scenario = 'next' | 'repair' | 'alternate' | 'repeat-alternate' | 'repeat-alternate-owner' | 'repeat-alternate-oscillation';
 type Source = 'A' | 'B';
 const bodyLength = 12_345;
 const alternateLength = 7_618;
@@ -90,17 +90,25 @@ class EvidenceContinuationScenario {
 
   async start() {
     const { h, replies, requests } = this.fixture;
-    if (this.scenario === 'alternate') await this.assignTwoSources();
+    const isAssistance = ['alternate', 'repeat-alternate', 'repeat-alternate-oscillation'].includes(this.scenario);
+    if (isAssistance) await this.assignTwoSources();
     this.requestBase = requests.length;
-    const success = { type: 'answer', text: finalAnswer, ...(this.scenario === 'alternate' ? { status: 'partial' } : {}) };
+    const success = { type: 'answer', text: finalAnswer, ...(isAssistance ? { status: 'partial' } : {}) };
     const actionA = () => this.read('A', 'next');
     const actionB = () => this.read('B', 'next');
+    const captureBoth = [() => capture('A', bodyLength), () => capture('B', alternateLength)];
+    const oscillates = this.scenario === 'repeat-alternate-oscillation';
+    const opaqueCommand = () => capture('A', 1);
+    const betweenReads = oscillates ? [opaqueCommand, () => this.read('A')] : [() => this.read('A')];
+    const repeat = [() => this.read('A'), ...betweenReads, ...betweenReads, actionB, actionB, () => success];
     const normal = this.scenario === 'next'
       ? [() => capture('A', bodyLength), () => this.read('A'), actionA, actionA, actionA, actionA, () => success]
       : this.scenario === 'repair'
         ? [() => capture('A', bodyLength), () => this.read('A'), () => this.read('A', 'issued'), () => this.read('A', 'invalid'), actionA, () => success]
-        : [() => this.read('A'), () => this.read('A', 'invalid'), actionB, actionB, () => success];
-    const pauseAt = this.scenario === 'next' ? 2 : this.scenario === 'repair' ? 3 : 1;
+        : this.scenario === 'alternate'
+          ? [() => this.read('A'), () => this.read('A', 'invalid'), actionB, actionB, () => success]
+          : this.scenario === 'repeat-alternate-owner' ? [...captureBoth, ...repeat] : repeat;
+    const pauseAt = this.scenario === 'next' ? 2 : this.scenario === 'repair' || this.scenario === 'repeat-alternate-owner' ? 3 : 1;
     let step = 0;
     this.fixture.beforeModelResponse = async request => {
       const blocks = userMessages(request as SchemaRequest);
@@ -169,7 +177,9 @@ class EvidenceContinuationScenario {
   }
 
   assertAlternate() {
-    assert.equal(this.feedback.length, 1);
+    const repeated = this.scenario.startsWith('repeat-alternate');
+    assert.equal(this.feedback.length, repeated ? 0 : 1);
+    if (repeated) assert.equal(this.work().localOperations?.filter(op => op.result?.code === 'EVIDENCE_PAGE_ALREADY_READ').length, 2);
     assert.equal(this.finalOnly, false);
     const [recovery] = this.recovery;
     assert.deepEqual(recovery?.action, this.read('B', 'next'));
@@ -177,8 +187,12 @@ class EvidenceContinuationScenario {
     assert.deepEqual(this.pages('A').map(op => op.result?.data.end), [4_000]);
     assert.deepEqual(this.pages('B').map(op => [op.result?.data.offset, op.result?.data.end]),
       [[0, 4_000], [4_000, alternateLength]]);
-    assert.equal(this.fixture.backend.calls.length, 2);
-    assert.equal(this.fixture.h.context().results.find(result => result.workId === this.workId)?.status, 'partial');
+    assert(this.fixture.requests.slice(this.requestBase).every(request => userMessages(request)
+      .filter(message => message.type === 'evidence_read_recovery').length <= 1));
+    assert.equal(this.fixture.backend.calls.length, this.scenario === 'repeat-alternate-oscillation' ? 4 : 2);
+    const context = this.fixture.h.context();
+    if (this.scenario === 'repeat-alternate-owner') assert.equal(context.candidate?.text, finalAnswer);
+    else assert.equal(context.results.find(result => result.workId === this.workId)?.status, 'partial');
   }
 
   async close() { this.proceed.release(); await this.execution?.catch(() => {}); await this.fixture.close(); }
@@ -307,3 +321,12 @@ Then('已交接的首页不重复扣费，查读也无需重新采集', function
 Given('两份已获准资料均有保存正文且第二份仍待查读', async function (this: SpecWorld) { await prepare(this, 'alternate'); });
 When('第一份的游标修正耗尽后模型转向第二份', async function (this: SpecWorld) { await scenario(this).complete(); });
 Then('应保留第一份已有正文并按原权限继续查读第二份', function (this: SpecWorld) { scenario(this).assertAlternate(); });
+
+Given('「{word}」已读取第一份资料的首页且第二份已保存的命令正文仍待查读，下一回合将「{word}」', async function (this: SpecWorld, role: string, actions: string) {
+  assert(role === '协助者' || role === '负责人');
+  assert(actions === '连续查读' || actions === '交替执行同一条无新增覆盖的命令');
+  await prepare(this, role === '负责人' ? 'repeat-alternate-owner'
+    : actions === '连续查读' ? 'repeat-alternate' : 'repeat-alternate-oscillation');
+});
+When('成员尝试续读第一份资料并收到两次重复页反馈', async function (this: SpecWorld) { await scenario(this).complete(); });
+Then('应提供一次第二份授权资料的续读机会并保留已读页', function (this: SpecWorld) { scenario(this).assertAlternate(); });

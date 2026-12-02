@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { Before, Given, When, Then } from '@cucumber/cucumber';
 import { runResilienceAcceptance, assertResilienceConsequence, type ResilienceProof } from '../task-resilience-acceptance.js';
 import { processingWindow } from '../../src/task/resilience.js';
-import { actOnExplicitContinuation, assertExplicitContinuation, prepareExplicitContinuation, prepareResilienceAssistHandoff, resilienceAssistHandoff } from '../task-resilience-model-fixture.js';
+import { actOnExplicitContinuation, assertExplicitContinuation, assertRepairSuccessor, coordinateRepairSuccessor, prepareExplicitContinuation, prepareResilienceAssistHandoff, resilienceAssistHandoff, type RepairSuccessorDecision } from '../task-resilience-model-fixture.js';
 import { Harness, configuration, saveEvidence } from '../helpers.js';
 import type { CommandResult } from '../../src/engine.js';
 
@@ -169,6 +169,14 @@ Then('原任务硬期限和已用修复额度不应因交接改变', function ()
   assert.equal(current.hardDeadline, window.hardDeadline);
   assert.equal(current.repairUsed, window.repairUsed);
   assert.equal(model.c.usage.retries, retries);
+});
+
+const repairSuccessorReplies = new WeakMap<object, ReturnType<typeof coordinateRepairSuccessor>>();
+When('协调员在{string}选择{string}且用户在适用时于原修复期限之后答复', function (timing: string, action: RepairSuccessorDecision) {
+  repairSuccessorReplies.set(this, coordinateRepairSuccessor(assistHandoff.get(this)!, action, timing === '修复期限到达'));
+});
+Then('系统应{string}并保留原任务硬期限和已用修复额度', function (outcome: string) {
+  assertRepairSuccessor(assistHandoff.get(this)!, repairSuccessorReplies.get(this)!, outcome === '拒绝迟到决定且不建立新工作');
 });
 
 const manualContinuation = new WeakMap<object, { fixture: ReturnType<typeof prepareExplicitContinuation>; action?: string; reply?: ReturnType<typeof actOnExplicitContinuation> }>();

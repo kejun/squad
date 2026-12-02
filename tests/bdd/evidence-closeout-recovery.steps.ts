@@ -2,6 +2,8 @@ import assert from 'node:assert/strict';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { mock } from 'node:test';
+import { setTimeout as delay } from 'node:timers/promises';
 import { After, Given, Then, When } from '@cucumber/cucumber';
 import { TeamEngine } from '../../src/engine.js';
 import { readSavedEvidence } from '../../src/evidence-reader.js';
@@ -9,13 +11,13 @@ import { LocalRuntime } from '../../src/local-runtime.js';
 import { OpenAICompatibleAdapter } from '../../src/model-adapter.js';
 import { WorkRunner } from '../../src/runner.js';
 import { SqliteStore } from '../../src/store.js';
-import type { Intent } from '../../src/types.js';
+import type { Intent, TaskContext } from '../../src/types.js';
 import { Harness, saveEvidence } from '../helpers.js';
 import { localConfig } from '../local-tools-fixture.js';
 import { modelResponse } from '../model-regeneration-fixture.js';
 import type { SpecWorld } from './steps.js';
 
-type Boundary = '收尾领取前重启' | '收尾领取后重启' | '收尾请求在途时停止';
+type Boundary = '收尾领取前重启' | '收尾领取后重启' | '收尾请求在途时停止' | '旧收尾阶段时限已过' | '生成跨过旧收尾阶段时限';
 const body = '经过工作授权分配且已保存的原始证据。';
 const realAnswer = '已从原始证据核对本次分配范围，未取得其他资料。';
 const lateAnswer = '迟到结果不得结算：late-closeout-reply';
@@ -111,6 +113,17 @@ class CloseoutRecoveryFixture {
     const begin = engine.beginReadFinalization(room, task, work);
     assert(begin.ok, begin.code);
     assert.equal(this.pendingFinalization().requestUsed, false);
+    if (this.boundary === '旧收尾阶段时限已过') {
+      const oldDeadline = this.h.now + 30_000;
+      this.store.transact(room, transaction => {
+        const stored = transaction.room.tasks[task] as { snapshot: { context: TaskContext } };
+        const oldWork = stored.snapshot.context.intents.find(item => item.id === work.id);
+        const finalization = oldWork?.readProgress?.finalization;
+        assert(finalization);
+        Object.assign(finalization, { deadline: oldDeadline });
+      });
+      this.h.now = oldDeadline + 1;
+    }
     if (this.boundary === '收尾领取后重启') {
       const reserve = this.h.event({ type: 'CONSUME', ...this.requestEvent(work), readFinalization: true });
       assert(reserve.ok, reserve.code);
@@ -175,10 +188,25 @@ class CloseoutRecoveryFixture {
     }
     await this.reopen();
     assert.equal(this.pendingFinalization().requestUsed, this.boundary === '收尾领取后重启');
-    this.runner = this.makeRunner(false);
-    await this.runner.runOne(this.h.room, this.h.task, this.workId);
+    if (this.boundary === '生成跨过旧收尾阶段时限') {
+      const timeout = AbortSignal.timeout.bind(AbortSignal);
+      // Advance the work clock while exercising a real, accelerated abort if a stage timer is reintroduced.
+      const accelerated = mock.method(AbortSignal, 'timeout', (ms: number) => timeout(ms === 30_000 ? 1 : ms));
+      try {
+        await this.startHeldRequest();
+        this.h.now += 110_000;
+        await delay(10);
+        this.providerReply.resolve(modelResponse({ type: 'answer', text: realAnswer }));
+        await this.running;
+      } finally {
+        accelerated.mock.restore();
+      }
+    } else {
+      this.runner = this.makeRunner(false);
+      await this.runner.runOne(this.h.room, this.h.task, this.workId);
+    }
     this.h.engine.flushResults(this.h.room, this.h.task);
-    assert.equal(await this.runner.runOne(this.h.room, this.h.task, this.workId), false);
+    assert.equal(await this.runner!.runOne(this.h.room, this.h.task, this.workId), false);
   }
 
   assertPreserved() {
@@ -192,13 +220,14 @@ class CloseoutRecoveryFixture {
     assert.equal(this.pendingFinalization().requestUsed, true);
     assert.equal(this.authorizedRequests, this.boundary === '收尾领取后重启' ? 0 : 1);
     assert.equal(this.modelRequests, this.reads + this.authorizedRequests);
-    assert.equal(context.usage.ordinary, this.ordinaryAtBoundary + (this.boundary === '收尾领取前重启' ? 1 : 0));
+    const unusedRecovery = this.boundary !== '收尾领取后重启' && this.boundary !== '收尾请求在途时停止';
+    assert.equal(context.usage.ordinary, this.ordinaryAtBoundary + (unusedRecovery ? 1 : 0));
     assert.equal(context.usage.retries, this.retriesAtBoundary);
     const assist = context.assists.find(item => item.id === 'verify-captured-evidence');
     assert(assist);
     assert.deepEqual(context.intents.filter(item => item.kind === 'assistance' && item.payload.requestId === assist.id)
       .map(item => item.id), [this.workId]);
-    if (this.boundary === '收尾领取前重启') {
+    if (unusedRecovery) {
       assert.equal(assist.status, 'success');
       assert.equal(assist.answer, realAnswer);
     } else if (this.boundary === '收尾领取后重启') {
@@ -242,6 +271,11 @@ function fixture(world: SpecWorld) {
 After(async function (this: SpecWorld) { await cases.get(this)?.close(); });
 
 Given('只读取证进入收尾时遇到「{word}」', async function (this: SpecWorld, boundary: Boundary) {
+  const current = new CloseoutRecoveryFixture(await mkdtemp(join(tmpdir(), 'squad-closeout-recovery-')), boundary);
+  cases.set(this, current);
+  await current.prepare();
+});
+Given('已保存的证据收尾遇到「{word}」', async function (this: SpecWorld, boundary: Boundary) {
   const current = new CloseoutRecoveryFixture(await mkdtemp(join(tmpdir(), 'squad-closeout-recovery-')), boundary);
   cases.set(this, current);
   await current.prepare();

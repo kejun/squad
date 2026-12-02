@@ -3,10 +3,12 @@ import { artifactForWork } from './task/delivery.js';
 import { hostSessionMatches } from './host-session.js';
 import { evidencePageFeedback, evidenceSource, selectEvidenceReadPosition, type EvidenceStream } from './task/evidence.js';
 import { verificationActionProblem } from './task/verification.js';
-import { readFinalizationReason } from './task/read-progress.js';
-import { repeatedCliFailures } from './cli-failure.js';
+import { countReadOperation, readFinalizationReason } from './task/read-progress.js';
+import { knownCliFailureLimit, repeatedCliFailures } from './cli-failure.js';
 import { unconfinedEffectsKey, type ResourceLease } from './local-resource-policy.js';
 import { savedToolCallPurpose } from './tool-call-purpose.js';
+import { savedPageCursor } from './saved-page.js';
+import { cliTruncationFlags } from './cli-output.js';
 /** Persisted child-operation contract. This module has no filesystem, process or network I/O. */
 import { localEnabled, type Intent, type TaskContext, type TaskEvent, type TeamConfig } from './types.js';
 export { localEnabled } from './types.js';
@@ -40,6 +42,7 @@ export interface HostApproval {
   id: string; digest: string; plan: HostCommandPlan; expiresAt: number; sessionGrantId?: string;
   status: 'pending' | 'approved' | 'denied' | 'expired';
 }
+export const hostApprovalLifetimeMs = 10 * 60_000;
 interface HostReadVerification { verifier: string; binding: string }
 export interface HostReadAuthorization extends HostReadVerification {
   kind: 'registered_read';
@@ -93,8 +96,8 @@ export const localActionFields = {
 export const localActionConstraints = {
   textMaxLength: 4096,
   receiptIdMaxLength: 1024,
-  evidenceCursor: /^[a-f0-9]{64}:[1-9][0-9]{0,5}$/,
-  artifactCursor: /^[a-f0-9]{64}:[1-9][0-9]{0,14}$/,
+  evidenceCursor: savedPageCursor,
+  artifactCursor: savedPageCursor,
   cliName: /^[A-Za-z0-9][A-Za-z0-9._+-]{0,63}$/,
   termsMaxItems: 64,
   termMaxLength: 256,
@@ -308,7 +311,7 @@ export function localEventProblem(c: TaskContext, e: TaskEvent, budget: (work: I
     const problem = localParentProblem(c, work, e.at, event.parentAttempt);
     if (problem) return problem;
     if (!e.fence || e.fence.epoch !== work.epoch || e.fence.goalVersion !== work.goalVersion) return 'STALE_FENCE';
-    if (readFinalizationReason(work, e.at)) return 'READ_FINALIZATION_REQUIRED';
+    if ((event.type === 'LOCAL_REQUEST' || !op?.attempt) && readFinalizationReason(work, e.at)) return 'READ_FINALIZATION_REQUIRED';
   }
   switch (event.type) {
     case 'LOCAL_REQUEST':
@@ -325,12 +328,11 @@ export function localEventProblem(c: TaskContext, e: TaskEvent, budget: (work: I
         return 'EVIDENCE_ARTIFACT_NOT_ALLOWED';
       if (work.payload.resultAggregation === 'group' && event.action.type !== 'readArtifact') return 'AGGREGATION_READ_ONLY';
       if (localUnsettled(work)) return 'LOCAL_OPERATION_PENDING';
-      if (event.action.type === 'runCli' && repeatedCliFailures(work, event.action) >= 2) return 'CLI_REPEAT_FAILURE_LIMIT';
+      if (event.action.type === 'runCli' && repeatedCliFailures(work, event.action) >= knownCliFailureLimit) return 'CLI_REPEAT_FAILURE_LIMIT';
       if (isSavedRead(event.action) && event.workspaceId !== undefined) return 'INVALID_LOCAL_REQUEST';
       if (event.action.type === 'verifyWorkspace' && work.kind !== 'check') return 'WORKSPACE_VALIDATION_NOT_ALLOWED';
       if (['runCli', 'verifyWorkspace', 'readWorkspaceText'].includes(event.action.type) && !event.workspaceId) return 'WORKSPACE_REQUIRED';
-      if (resourcePlanProblem(event)) return resourcePlanProblem(event);
-      return verificationActionProblem(work, event.action, event.workspaceId);
+      return resourcePlanProblem(event) ?? verificationActionProblem(work, event.action, event.workspaceId);
     case 'LOCAL_REJECTED':
       return op?.status === 'queued' && op.parentAttempt === event.parentAttempt && event.result?.ok === false ? null : 'LOCAL_NOT_QUEUED';
     case 'LOCAL_CLAIM': {
@@ -356,7 +358,8 @@ export function localEventProblem(c: TaskContext, e: TaskEvent, budget: (work: I
         || op.action.type !== 'runCli' || op.action.execution !== 'host') return 'HOST_APPROVAL_NOT_PREPARABLE';
       const a = event.approval, p = a?.plan;
       if (!a || a.sessionGrantId !== undefined || a.status !== 'pending' || typeof a.id !== 'string' || !a.id || a.id.length > 512 || !/^[a-f0-9]{64}$/.test(a.digest)
-        || !Number.isSafeInteger(a.expiresAt) || a.expiresAt <= e.at || a.expiresAt > e.at + 600_000 || work.deadline !== null && a.expiresAt > work.deadline || op.deadline !== undefined && a.expiresAt > op.deadline
+        || !Number.isSafeInteger(a.expiresAt) || a.expiresAt <= e.at || a.expiresAt > e.at + hostApprovalLifetimeMs
+        || work.deadline !== null && a.expiresAt > work.deadline || op.deadline !== undefined && a.expiresAt > op.deadline
         || !p || !validLocalAction({ type: 'runCli', executable: p.executable, args: p.args, cwd: p.cwd })
         || (op.action.stdin === undefined ? p.stdin !== undefined : !p.stdin || p.stdin.path !== op.action.stdin.path
           || Object.keys(p.stdin).some(key => !['path', 'sha256', 'bytes'].includes(key))
@@ -443,7 +446,7 @@ function finishOperation(work: Intent, op: LocalOperation, result: LocalToolResu
   if (work.localCheckpoint?.pendingOperationId === op.id) {
     const checkpointResult: LocalToolResult = op.hostRetryRequestId ? { ok: result.ok, code: result.code, data: {
       execution: 'host', ...(typeof result.data.exitCode === 'number' ? { exitCode: result.data.exitCode } : {}),
-      ...(typeof result.data.truncated === 'boolean' ? { truncated: result.data.truncated } : {}),
+      ...cliTruncationFlags(result.data),
       ...(result.data.artifact ? { artifact: result.data.artifact } : {}),
     } } : checkpointReceipt(op) ? { ok: result.ok, code: result.code, data: { persistedMetadataOperationId: op.id } } : result;
     const request = work.localCheckpoint.messages.at(-1);
@@ -475,6 +478,7 @@ export function applyLocalEvent(c: TaskContext, e: TaskEvent & LocalEvent): void
         c.usage.ordinary++;
         if (op!.hostRetryRequestId) op!.executionCharged = true;
       }
+      if (op!.attempt === 0 && c.outcome === null) countReadOperation(work);
       op!.status = 'claimed'; op!.sessionId = e.sessionId; op!.parentAttempt = work.attempt; op!.attempt++;
       delete op!.preparedAt;
       delete op!.workspaceWait;

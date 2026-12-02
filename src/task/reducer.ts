@@ -5,6 +5,7 @@ import { bindDeliveryCheck, deliveryCandidate, resetDeliveryMaterials, settleDel
 import { mapReduceCapacity, mapReduceConcurrency } from './map-reduce-capacity.js';
 import { mapClaimDeadline } from './map-queue.js';
 import { hostSessionActive, revokeHostSession } from '../host-session.js';
+import { maximumCount } from '../budget-defaults.js';
 import { artifactSourceMetadata, type BoardEntry, type Decision, type Intent, type TaskContext, type TaskEvent } from '../types.js';
 import { permissionProblem } from './policy.js';
 import { canRetireDiscussionWork, capabilities, completeProblem, discussionActive, fence, fresh, hasOrdinary, inflight, ok, recoveryIssue, reject } from './facts.js';
@@ -21,11 +22,11 @@ import { applyHostRetry, cancelHostRetries, claimHostRetryOwner, expireHostRetry
 import { deliveryEvidence } from './evidence.js';
 import { deliveryVerificationPlan } from './verification.js';
 import { preserveSourceReference } from '../input-intent.js';
-import { ownerWebRecoveryExhausted, recordToolFailure } from './tool-recovery.js';
+import { ownerWebRecoveryExhausted, recordToolFailure, webRecoveryExhausted } from './tool-recovery.js';
 import { ensureResilience, openHumanGate, decideHumanGate, executionNotStarted, freezeIncomplete, taskHumanGate, directTaskGate, answerTaskGate, syncLocalApprovalGate, recordApprovalExplanation, requiredHumanFailure, modelServiceFailureCode, authorizationFailure,
   windowExpired, requestNewWindow, archiveFrozen, beginManualContinuation, replaceProcessingWindow, adoptCleanup, settleCleanup, resiliencePolicy, processingWindow, safeFailureRetry, requeueSafeWork, settleRepairCoordination } from './resilience.js';
 import { recordAcquisition, resourceAcquisitionProblem } from '../resource-acquisition.js';
-import { activateReadProgress, beginReadFinalization, observeReadAcquisition, observeSettledRead, reserveReadExploration } from './read-progress.js';
+import { activateReadProgress, beginReadFinalization, observeReadAcquisition, observeSavedWebPage, observeSettledRead } from './read-progress.js';
 import { applyToolLoopEvent, retireToolLoopAdmission } from './tool-loop.js';
 import { savedEvidenceArtifactSource } from './evidence-artifact.js';
 
@@ -100,7 +101,7 @@ export function reduce(original: TaskContext, e: TaskEvent): TaskContext {
   ok(c); c.lastActivityAt = e.at;
   ensureResilience(c);
   if (e !== received) c.lateResults.push(received);
-  c.trace.push({ event: e.type, detail: e.id, at: e.at });
+  c.trace.push({ event: e.type, detail: e.id, at: e.at, ...(e.type === 'CONSUME' && e.webRoute ? { webRoute: e.webRoute } : {}) });
   if (e.type.startsWith('LOCAL_')) {
     const local = e as TaskEvent & LocalEvent;
     const work = c.intents.find(item => item.id === local.intentId);
@@ -108,8 +109,8 @@ export function reduce(original: TaskContext, e: TaskEvent): TaskContext {
     applyLocalEvent(c, saveEvidenceArtifact(c, saveCliArtifact(c, local, work!), work!));
     if (work && work.epoch === c.epoch && work.goalVersion === c.goalVersion && !c.stopped && c.outcome === null) {
       if (local.type === 'LOCAL_REQUEST') activateReadProgress(work, e.at, local.action);
-      if (local.type === 'LOCAL_CLAIM') reserveReadExploration(work);
-      if (local.type === 'LOCAL_RESULT' && local.settled && local.effectsKnown) observeSettledRead(c, work, local.operationId, e.at);
+      if (local.type === 'LOCAL_REJECTED' || local.type === 'LOCAL_RESULT' && local.settled && local.effectsKnown)
+        observeSettledRead(c, work, local.operationId, e.at);
     }
     if (c.resilience?.frozen && work) {
       cancelLocalOperations(work);
@@ -136,9 +137,13 @@ export function reduce(original: TaskContext, e: TaskEvent): TaskContext {
       break;
     }
     case 'BEGIN_READ_FINALIZATION': beginReadFinalization(c.intents.find(item => item.id === e.intentId)!, e.at, e.reason); break;
-    case 'ADMIT_TOOL_CALL': case 'OBSERVE_TOOL_CALL':
-      applyToolLoopEvent(c.intents.find(item => item.id === e.intentId)!, e);
+    case 'ADMIT_TOOL_CALL': case 'OBSERVE_TOOL_CALL': {
+      const work = c.intents.find(item => item.id === e.intentId)!;
+      const verifiedProgress = e.type === 'OBSERVE_TOOL_CALL' && !!e.observation.savedWebPage
+        && observeSavedWebPage(c, work, e.observation.savedWebPage, e.at, e.observation.progress === true);
+      applyToolLoopEvent(work, e, verifiedProgress);
       break;
+    }
     case 'REVOKE_HOST_SESSION': revokeHostSession(c, e.id); break;
     case 'REQUEST_HOST_RETRY':
       adoptLegacyTerminalConfig(c, e.currentConfig);
@@ -224,7 +229,7 @@ export function reduce(original: TaskContext, e: TaskEvent): TaskContext {
       break;
     case 'COORDINATE': {
       const d: Decision = e.decision;
-      settleRepairCoordination(c, e);
+      if (d.action === 'assist' || d.action === 'replan' || d.action === 'askUser') settleRepairCoordination(c, e);
       c.trace.push({ event: 'COORDINATION_DECISION', at: e.at, detail: JSON.stringify({ decision: d,
         basis: { reason: c.reason, ...fence(c), boardRefs: c.board.map(entry => entry.id), artifactRefs: c.artifacts.map(artifact => artifact.id), repeat: c.repeat } }) });
       if (d.action === 'review') {
@@ -465,11 +470,11 @@ export function reduce(original: TaskContext, e: TaskEvent): TaskContext {
         bindDeliveryCheck(c, work);
         break;
       }
+      if (e.extraOrdinary) c.config.limits.ordinary = Math.min(maximumCount, c.config.limits.ordinary + e.extraOrdinary);
       if (e.currentConfig?.deliveryReport === 'summary') c.config.deliveryReport = 'summary';
       if (e.newWindowMs !== undefined && c.outcome === null && !c.stopped && windowExpired(c, e.at)) {
         requestNewWindow(c, e);
         const gate = taskHumanGate(c)!;
-        if (e.extraOrdinary) c.config.limits.ordinary += e.extraOrdinary;
         decideHumanGate(c, { id: e.id, at: e.at, type: 'HUMAN_GATE_DECISION', gateId: gate.id,
           decision: 'newWindow', newWindowMs: e.newWindowMs, ...(e.text ? { text: e.text } : {}) });
         break;
@@ -484,7 +489,6 @@ export function reduce(original: TaskContext, e: TaskEvent): TaskContext {
       ensureResilience(c).nextSupervisionAt = Math.min(ensureResilience(c).window.hardDeadline, e.at + resiliencePolicy(c).repairTimeoutMs);
       adoptLegacyTerminalConfig(c, e.currentConfig);
       if (e.text) message(c, e, 'user', e.text, 'user');
-      if (e.extraOrdinary) c.config.limits.ordinary += e.extraOrdinary;
       retainLegacyPublication(c, e.at);
       c.epoch++; c.stopped = false; c.outcome = null; c.reason = '';
       c.deliveryCycle = newDeliveryCycle();
@@ -537,7 +541,7 @@ export function reduce(original: TaskContext, e: TaskEvent): TaskContext {
       retireToolLoopAdmission(work);
       if (!isBoundedCheck(work)) work.requestCount = 0;
       activateReadProgress(work, e.at);
-      if (!claimHostRetryOwner(c, work, previousRequests) && work.bucket !== 'none' && !isBoundedCheck(work) && !work.readProgress?.finalization) c.usage[work.bucket]++;
+      if (!claimHostRetryOwner(c, work, previousRequests) && work.bucket !== 'none' && !isBoundedCheck(work) && !work.readProgress?.finalization && !webRecoveryExhausted(work)) c.usage[work.bucket]++;
       if (work.kind === 'interpretation') {
         c.inputAnalyses!.find(input => input.workId === work.id)!.status = 'inflight';
         if (typeof work.payload.maxPartitions === 'number') {
@@ -555,7 +559,6 @@ export function reduce(original: TaskContext, e: TaskEvent): TaskContext {
         if (hasDeliveryRetryPermit(c, work)) c.deliveryCycle!.retry!.status = 'used';
       } else if ((work.requestCount > 0 || e.readFinalization) && work.bucket !== 'none') c.usage[work.bucket]++;
       if (e.readFinalization) work.readProgress!.finalization!.requestUsed = true;
-      else reserveReadExploration(work);
       work.requestCount++;
       syncLocalApprovalGate(c, e);
       break;
@@ -708,7 +711,7 @@ export function reduce(original: TaskContext, e: TaskEvent): TaskContext {
         if (localPhysicalPending(work) || work.replay === 'unsafe') { work.status = 'uncertain'; c.reason = 'Reconcile uncertain external result'; }
         else if (isBoundedCheck(work) && deliveryInterruptionPending(c)) release(c, work.id);
         else {
-          if (isBoundedCheck(work) && work.requestCount > 0 && !hasDeliveryRetryPermit(c, work)) reserveDeliveryRetry(c, work);
+          if (isBoundedCheck(work) && !webRecoveryExhausted(work) && work.requestCount > 0 && !hasDeliveryRetryPermit(c, work)) reserveDeliveryRetry(c, work);
           work.status = 'pending';
           if (work.kind === 'interpretation') c.inputAnalyses!.find(input => input.workId === work.id)!.status = 'pending';
         }

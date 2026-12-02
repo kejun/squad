@@ -1,6 +1,7 @@
 import { maximumTimeoutMs } from './budget-defaults.js';
 import { prepareCliStdin, type PreparedCliStdin } from './local-stdin.js';
-import { repeatedCliFailures } from './cli-failure.js';
+import { knownCliFailureLimit, repeatedCliFailures } from './cli-failure.js';
+import { cliOutputTruncated, cliTruncationFlags } from './cli-output.js';
 import { discoverHostCapabilities } from './host-capabilities.js';
 import { CliCatalogError, requiredHostCliReason, type CliCatalogEntry } from './cli-catalog.js';
 import type { CliDescriptionInput } from './cli-discovery-usage.js';
@@ -25,7 +26,7 @@ import { chmod, copyFile, lstat, mkdir, open, readFile, readdir, realpath, rm, s
 import { dirname, isAbsolute, join, relative, resolve } from 'node:path';
 import type { Intent, TaskContext, TeamConfig } from './types.js';
 import { attachCapturedEvidence, workspaceTextReceipt } from './evidence-reader.js';
-import { cliArtifactMaxBytes, hostReadAuthorization, type CapturedCliArtifact, type HostApproval, type HostCommandPlan, type LocalOperation, type LocalStartedMetadata, type LocalToolResult, type SkillBinding } from './local-operation.js';
+import { cliArtifactMaxBytes, hostApprovalLifetimeMs, hostReadAuthorization, type CapturedCliArtifact, type HostApproval, type HostCommandPlan, type LocalOperation, type LocalStartedMetadata, type LocalToolResult, type SkillBinding } from './local-operation.js';
 import { digest, LocalToolError, within, type RegistryOptions, type SkillPage } from './local-skills.js';
 import type { ResidentCatalog } from './skill-gateway.js';
 import { CliJournal, cliSearchPath, executableObservation, hostCliEnvironment, hostIdentity, identityAlive, minimalCliEnvironment, processIdentity, resolveExecutable, runProcess, SandboxCliBackend, type CliBackend, type CliCompletion } from './local-cli.js';
@@ -394,11 +395,17 @@ export class LocalRuntime {
     if (JSON.stringify(cleaned).length <= 90_000) return cleaned;
     const data = cleaned.data;
     if ('exitCode' in data) {
-      const bounded = { ...cleaned, data: { ...data, stdout: String(data.stdout ?? '').slice(0, 6000), stderr: String(data.stderr ?? '').slice(0, 6000),
+      const stdout = String(data.stdout ?? ''), stderr = String(data.stderr ?? '');
+      const boundedStreams = (limit: number) => ({
+        stdout: stdout.slice(0, limit), stderr: stderr.slice(0, limit),
+        stdoutTruncated: stdout.length > limit || cliOutputTruncated(data, 'stdout'),
+        stderrTruncated: stderr.length > limit || cliOutputTruncated(data, 'stderr'),
+      });
+      const bounded = { ...cleaned, data: { ...data, ...boundedStreams(6000),
         outputFiles: Array.isArray(data.outputFiles) ? data.outputFiles.slice(0, 20) : [], truncated: true, outputFilesTruncated: true } };
       if (JSON.stringify(bounded).length <= 90_000) return bounded;
-      return { ok: cleaned.ok, code: cleaned.code, data: { exitCode: data.exitCode, signal: data.signal, truncated: true, outputFilesTruncated: true,
-        stdout: String(data.stdout ?? '').slice(0, 4000), stderr: String(data.stderr ?? '').slice(0, 4000),
+      return { ok: cleaned.ok, code: cleaned.code, data: { exitCode: data.exitCode, signal: data.signal,
+        ...cliTruncationFlags(data), ...boundedStreams(4000), truncated: true, outputFilesTruncated: true,
         ...(data.artifactStatus ? { artifactStatus: data.artifactStatus } : {}) } };
     }
     return { ok: false, code: 'LOCAL_RESULT_LIMIT', data: { originalCode: cleaned.code } };
@@ -532,7 +539,7 @@ export class LocalRuntime {
       const environmentHash = digest(JSON.stringify(Object.entries(env).sort(([a], [b]) => a.localeCompare(b))));
       if (action.stdin) stdin = await prepareCliStdin(workspace.path, action.stdin, this.options.dataRoot, signal);
       invocation = { executable, args, cwd, execution: host ? 'host' : 'sandbox', environmentHash, ...(stdin ? { stdin: stdin.plan } : {}) };
-      if (stdin && repeatedCliFailures(work, action, { ...stdin.plan, environmentHash }) >= 2) throw new LocalToolError('CLI_REPEAT_FAILURE_LIMIT');
+      if (stdin && repeatedCliFailures(work, action, { ...stdin.plan, environmentHash }) >= knownCliFailureLimit) throw new LocalToolError('CLI_REPEAT_FAILURE_LIMIT');
       let hostRead: LocalStartedMetadata['hostRead'];
       if (host) {
         const executableHash = await executableDigest(executable, signal);
@@ -560,7 +567,8 @@ export class LocalRuntime {
           const commandDigest = digest(JSON.stringify({ plan, action, requestHash: op.requestHash, workId: work.id, epoch: work.epoch, goalVersion: work.goalVersion }));
           const now = (this.options.clock ?? Date.now)();
           if (!op.approval) {
-            const approval: HostApproval = { id: randomUUID(), digest: commandDigest, plan, status: 'pending', expiresAt: Math.min(now + 600_000, work.deadline ?? Infinity, op.deadline ?? Infinity) };
+            const approval: HostApproval = { id: randomUUID(), digest: commandDigest, plan, status: 'pending',
+              expiresAt: Math.min(now + hostApprovalLifetimeMs, work.deadline ?? Infinity, op.deadline ?? Infinity) };
             const prepared = { result: { ok: false, code: 'HOST_APPROVAL_REQUIRED', data: {} }, settled: true, effectsKnown: true };
             await this.journal.write({ operationId: op.id, sessionId, phase: 'settled', completion: prepared });
             finishPreparation();
@@ -606,7 +614,7 @@ export class LocalRuntime {
       const stderr = result.result.data.stderr;
       const yuqueRead = action.executable === 'yuque' && args[0] === 'show' && args[1] === 'doc';
       const sandboxReadFailure = !host && (yuqueRead || boundReader?.reading?.sandboxStartupPs === true)
-        && result.settled && !result.result.ok && result.result.code === 'failed' && result.result.data.truncated === false
+        && result.settled && !result.result.ok && result.result.code === 'failed' && cliOutputTruncated(result.result.data, 'stderr') === false
         && typeof result.result.data.exitCode === 'number' && result.result.data.exitCode !== 0 && !result.result.data.signal
         && typeof stderr === 'string' && /(?:^|\s)(?:spawn(?:Sync)?\s+\/bin\/ps\s+(?:EPERM|EACCES)|\/bin\/ps:\s*(?:Operation not permitted|Permission denied))/i.test(stderr);
       // A terminated sandbox may have written files. Their bounded content fingerprint makes the effect

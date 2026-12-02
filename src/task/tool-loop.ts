@@ -1,6 +1,7 @@
 import type { Intent, TaskContext, TaskEvent } from '../types.js';
 
 export interface ToolLoopCall { fingerprint: string; readOnly: boolean; exploratory?: true }
+export interface SavedWebPage { evidenceId: string; start: number; end: number }
 export interface ToolLoopObservation {
   digest: string;
   similarity?: { facts: string; vector: [feature: number, weight: number][] };
@@ -8,6 +9,9 @@ export interface ToolLoopObservation {
   progress?: boolean;
   /** A recognized failure or refusal handled by a tool-specific recovery rule. */
   managedFailure?: true;
+  /** An authorized alternate can still advance a stalled evidence read. */
+  evidenceAlternate?: true;
+  savedWebPage?: SavedWebPage;
 }
 export type ToolLoopFinalization = 'toolCallRepeated' | 'toolCallOscillation' | 'toolCallStalled';
 export type ToolLoopEvent = { intentId: string; attempt: number; callId: string } & (
@@ -23,7 +27,9 @@ export interface ToolLoopState {
   stopReason?: ToolLoopFinalization;
 }
 
-const historyLimit = 8;
+const maxPatternPeriod = 4;
+const historyLimit = 2 * maxPatternPeriod;
+const noProgressLimit = 8;
 const sha256 = /^[a-f0-9]{64}$/;
 const digest = (value: unknown): value is string => typeof value === 'string' && sha256.test(value);
 const record = (value: unknown): value is Record<string, unknown> => !!value && typeof value === 'object' && !Array.isArray(value);
@@ -48,11 +54,20 @@ function validSimilarity(value: unknown): value is NonNullable<ToolLoopObservati
   return true;
 }
 
+function validSavedWebPage(value: unknown): value is SavedWebPage {
+  return record(value) && Object.keys(value).every(key => ['evidenceId', 'start', 'end'].includes(key))
+    && typeof value.evidenceId === 'string' && !!value.evidenceId
+    && typeof value.start === 'number' && Number.isSafeInteger(value.start) && value.start >= 0
+    && typeof value.end === 'number' && Number.isSafeInteger(value.end) && value.end > value.start;
+}
+
 function validObservation(value: unknown): value is ToolLoopObservation {
-  return record(value) && Object.keys(value).every(key => ['digest', 'similarity', 'useful', 'progress', 'managedFailure'].includes(key))
+  return record(value) && Object.keys(value).every(key => ['digest', 'similarity', 'useful', 'progress', 'managedFailure', 'evidenceAlternate', 'savedWebPage'].includes(key))
     && digest(value.digest) && typeof value.useful === 'boolean'
     && (value.progress === undefined || typeof value.progress === 'boolean')
     && (value.managedFailure === undefined || value.managedFailure === true && !value.useful && value.progress !== true)
+    && (value.evidenceAlternate === undefined || value.evidenceAlternate === true && !value.useful && value.progress !== true)
+    && (value.savedWebPage === undefined || value.managedFailure === undefined && validSavedWebPage(value.savedWebPage))
     && (value.similarity === undefined || validSimilarity(value.similarity));
 }
 
@@ -106,7 +121,7 @@ function recurrence(history: readonly ToolLoopRecord[]): ToolLoopFinalization | 
   const limit = latest.readOnly ? 2 : 3;
   if (settled.length >= limit && settled.slice(-limit).every(item => item.call.fingerprint === latest.fingerprint
     && item.call.readOnly === latest.readOnly && !item.observation?.managedFailure)) return 'toolCallRepeated';
-  for (let period = 2; period <= 4 && settled.length >= period * 2; period++) {
+  for (let period = 2; period <= maxPatternPeriod && settled.length >= period * 2; period++) {
     const recent = settled.slice(-period * 2);
     const pattern = recent.slice(0, period);
     if (new Set(pattern.map(item => item.call.fingerprint)).size <= 1) continue;
@@ -121,10 +136,10 @@ function recurrence(history: readonly ToolLoopRecord[]): ToolLoopFinalization | 
 function append(state: ToolLoopState, item: ToolLoopRecord): void {
   state.history.push(item);
   if (state.history.length > historyLimit) state.history.shift();
-  if (state.noProgress >= historyLimit) state.stopReason ??= 'toolCallStalled';
+  if (state.noProgress >= noProgressLimit) state.stopReason ??= 'toolCallStalled';
 }
 
-export function applyToolLoopEvent(work: Intent, e: TaskEvent & ToolLoopEvent): void {
+export function applyToolLoopEvent(work: Intent, e: TaskEvent & ToolLoopEvent, verifiedProgress = false): void {
   const state = work.toolLoop ??= { sequence: 0, history: [], noProgress: 0 };
   if (e.type === 'ADMIT_TOOL_CALL') {
     state.sequence++;
@@ -132,6 +147,7 @@ export function applyToolLoopEvent(work: Intent, e: TaskEvent & ToolLoopEvent): 
     return;
   }
   const item = { call: state.pending!.call, observation: structuredClone(e.observation) };
+  if (verifiedProgress) item.observation.progress = true;
   delete state.pending;
   if (state.stopReason) return;
   if (item.observation.progress) {
@@ -144,7 +160,7 @@ export function applyToolLoopEvent(work: Intent, e: TaskEvent & ToolLoopEvent): 
   // Search results help choose a source. A changing result list alone does not verify one.
   state.noProgress = novel && !item.call.exploratory ? 0 : state.noProgress + 1;
   append(state, item);
-  if (novel && item.call.exploratory) return;
+  if (item.observation.evidenceAlternate || novel && item.call.exploratory) return;
   const progressIndex = state.history.findIndex(prior => prior.observation?.progress === true);
   const pattern = recurrence(state.history.slice(progressIndex + 1));
   if (pattern) state.stopReason = pattern;
