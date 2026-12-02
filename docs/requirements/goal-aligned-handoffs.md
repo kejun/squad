@@ -121,3 +121,5 @@ GA-10 将 GA-08 的独立性判定限定在每个产出可以开始的时点，�
 真实模型之外，在同一源码上运行 BT_I31、BT_I32、BT_Q71 及相关回归，39 个定向 Gherkin 场景、3,960 个步骤、60 项 Vitest 和 TypeScript 检查通过。命令、输入摘要及输出保存在 `reports/intent-analysis-iteration-2026-12-02/`。真实模型结论限于本轮固定用例和对照，未验证后续成员执行与交付质量。
 
 最终源码通过九个本地形式化入口及独立读回。对应审查确认覆盖源码的差异限于输入理解提示文案，保留原有有限域、性质和故障对照。协调核心每种存储回放 2,881 条边，协调扩展每种存储回放 3,729 条边。完整命令、源码指纹、见证和读回摘要在 `reports/intent-analysis-iteration-formal-candidate3/verification-summary.json`。这些结果验证宿主管理与状态转移，真实模型的语义判断使用两轮独立试验验收。
+
+在 `605bdad` 上另行完成可委派容量与独立工作包的对照，复核分类命中、来源绑定、约束和分片独立性。证据与复算命令见[意图容量评测](../testing/intent-capacity-evaluation/README.md)。
