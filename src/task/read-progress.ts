@@ -1,11 +1,12 @@
 import type { LocalAction, LocalOperation } from '../local-operation.js';
 import { sameResourceIdentity, verifiedResourceAcquisition, type HostAcquisition } from '../resource-acquisition.js';
 import type { Intent, TaskContext } from '../types.js';
-import { inheritedEvidencePages, workspaceTextSnapshot } from './evidence.js';
+import { inheritedEvidencePages, isEvidenceReadStalled, workspaceTextSnapshot, type EvidenceStream } from './evidence.js';
 import type { ToolLoopFinalization } from './tool-loop.js';
 
 export const readExplorationLimit = 8;
 export const readStallMs = 90_000;
+export const evidencePageStallLimit = 2;
 export type ReadFinalizationReason = 'coverageComplete' | 'duplicateRead' | 'coverageStalled' | 'deadline' | 'evidenceProtocol' | ToolLoopFinalization;
 export interface ReadFinalization {
   reason: ReadFinalizationReason;
@@ -16,6 +17,7 @@ export interface ReadProgress {
   duplicateOutputs: number;
   lastAdvancedAt?: number;
   advances?: number;
+  evidencePageStall?: { sourceOperationId: string; stream: EvidenceStream; count: number };
   scopeComplete?: true;
   finalization?: ReadFinalization;
 }
@@ -122,6 +124,7 @@ function advance(work: Intent, at: number): void {
   progress.advances = (progress.advances ?? 0) + 1;
   progress.operationsWithoutProgress = 0;
   progress.duplicateOutputs = 0;
+  delete progress.evidencePageStall;
 }
 
 function assignedScopeComplete(work: Intent, operations: readonly LocalOperation[]): boolean {
@@ -174,8 +177,16 @@ export function observeSettledRead(c: TaskContext, work: Intent, operationId: st
       const prior = coverage(op);
       return prior && prior.sourceId === window.sourceId && prior.sourceVersion === window.sourceVersion ? [prior] : [];
     });
-    if (!reaches(previous, window.start, window.end)) advance(work, at);
-    return;
+    if (!reaches(previous, window.start, window.end)) {
+      advance(work, at);
+      return;
+    }
+  }
+  if (read.type === 'readEvidence' && (current.result?.code === 'EVIDENCE_PAGE' || isEvidenceReadStalled(current.result?.code))) {
+    const progress = readProgress(work), previous = progress.evidencePageStall;
+    const { sourceOperationId, stream } = read;
+    progress.evidencePageStall = { sourceOperationId, stream,
+      count: previous?.sourceOperationId === sourceOperationId && previous.stream === stream ? previous.count + 1 : 1 };
   }
   if (work.kind !== 'assistance') return;
   if (effectObserved(current) && work.readProgress?.lastAdvancedAt === undefined && work.readProgress) work.readProgress.duplicateOutputs = 0;

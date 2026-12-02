@@ -230,10 +230,6 @@ export function unreadEvidenceAlternative(c: TaskContext, work: Intent, excluded
     const { operation } = source;
     if (operation.id === excluded || !canSeeEvidence(c, work, source) || operation.status !== 'succeeded'
       || typeof operation.result?.data.stdout !== 'string' || !operation.result.data.stdout.length) continue;
-    const assigned = work.evidenceRefs?.includes(operation.id);
-    const acquisitions = source.acquisition ? [source.acquisition]
-      : operation.action.type === 'runCli' ? acquisitionsForOperation(c, source.work, operation as LocalOperation) : [];
-    if (!assigned && !acquisitions.some(verifiedResourceAcquisition)) continue;
     const read = { type: 'readEvidence', sourceOperationId: operation.id, stream: 'stdout' } as const;
     const progress = evidencePageFeedback(c, work, { ...read, cursor: null });
     if (progress?.data.nextUnreadCursor !== null) return { ...read, position: 'next' };

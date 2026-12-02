@@ -6,7 +6,7 @@ import { deliveryObservations, initialModelRequestId, publishObservation, type E
 import { readSavedArtifact, readSavedEvidence } from './evidence-reader.js';
 import { deliveryCheckEvidence, deliveryEvidence, evidenceIndex, inheritedEvidencePages, savedEvidencePageForModel,
   selectEvidenceReadPosition, unreadEvidenceAlternative } from './task/evidence.js';
-import { readFinalizationReason, readStallDeadline, type ReadFinalization } from './task/read-progress.js';
+import { evidencePageStallLimit, readFinalizationReason, readStallDeadline, type ReadFinalization, type ReadProgress } from './task/read-progress.js';
 import { nextToolCallId } from './task/tool-loop.js';
 import { recoverableWebFailure } from './task/tool-recovery.js';
 import { toolLoopInputKey, toolLoopOutput } from './tool-loop-fingerprint.js';
@@ -79,7 +79,7 @@ export interface WorkScope {
   runToolCall?<T>(tool: string, args: unknown, readOnly: boolean, run: () => Promise<T> | T, signal?: AbortSignal): Promise<T>;
   readFinalization?(): ReadFinalization | undefined;
   beginReadFinalization?(): ReadFinalization | undefined;
-  readProgressDeadline?(): number | undefined;
+  evidencePageStall?(): ReadProgress['evidencePageStall'];
   unreadEvidenceAlternative?(excludedSourceId: string): Extract<LocalAction, { type: 'readEvidence' }> | undefined;
   /** Authorize and persist a format repair before another request; absent hosts fail closed. */
   regenerateModelOutput?(issue: ModelOutputIssue): void;
@@ -397,9 +397,14 @@ export class WorkRunner {
       const settle = (after: Intent, { value, options, managedFailure }: ToolLoopProjection) => {
         const progress = !managedFailure && (options?.progress === true || (after.readProgress?.advances ?? 0) > (before.readProgress?.advances ?? 0));
         const evidenceWithoutProgress = tool === 'readEvidence' && !progress;
+        const stall = after.readProgress?.evidencePageStall;
+        const evidenceAlternate = evidenceWithoutProgress && stall?.count === evidencePageStallLimit
+          && !!scope.unreadEvidenceAlternative?.(stall.sourceOperationId);
         const observation = toolLoopOutput(value, { ...options, ...(managedFailure || evidenceWithoutProgress ? { useful: false } : {}), progress })
           ?? { digest: createHash('sha256').update(`unavailable-tool-output:${callId}`).digest('hex'), useful: false, progress };
-        return this.engine.observeToolCall(roomId, taskId, work, callId, managedFailure ? { ...observation, managedFailure } : observation);
+        return this.engine.observeToolCall(roomId, taskId, work, callId, {
+          ...observation, ...(managedFailure ? { managedFailure } : {}), ...(evidenceAlternate ? { evidenceAlternate: true } : {}),
+        });
       };
       let result: T;
       try { result = await run(); }
@@ -442,10 +447,8 @@ export class WorkRunner {
       if (observation.phase === 'model.protocol' && observation.valid && observation.terminal) modelRequestId = observation.requestId;
       report(observation);
     }, readFinalization: () => beginReadCloseout(), beginReadFinalization: () => beginReadCloseout('evidenceProtocol'),
-    readProgressDeadline: () => {
-      const member = currentWork();
-      return member.readProgress?.finalization ? undefined : readStallDeadline(member);
-    }, authorizeAdditionalRequest: (requestId, purpose) => {
+    evidencePageStall: () => currentWork().readProgress?.evidencePageStall,
+    authorizeAdditionalRequest: (requestId, purpose) => {
       controller.signal.throwIfAborted();
       const response = send({ type: 'CONSUME', intentId: work.id, id: `request:${work.id}:${work.attempt}:${requestId}`, at: this.clock(),
         ...(purpose === 'readFinalization' ? { readFinalization: true as const } : {}), fence: { epoch: work.epoch, goalVersion: work.goalVersion } });
@@ -725,7 +728,7 @@ export class WorkRunner {
               || isSavedRead(op.action) && ['EVIDENCE_UNAVAILABLE', 'ARTIFACT_UNAVAILABLE'].includes(result.code))) return result;
             throw new WorkFailure(claim.response.code);
           }
-          const due = op.attempt === 0 ? scope.readProgressDeadline?.() : undefined;
+          const due = op.attempt === 0 ? readStallDeadline(member) : undefined;
           const waitSignal = due === undefined ? signal
             : AbortSignal.any([signal, AbortSignal.timeout(Math.max(0, Math.min(due - this.clock(), maximumTimeoutMs)))]);
           try { await runtime.waitForWorkspace(waitKey!, generation, waitSignal); }
@@ -885,8 +888,12 @@ export class WorkRunner {
             const denied = localParentProblem(context, member, this.clock(), work.attempt);
             if (denied) throw new WorkFailure(denied);
             const selected = runtime.documentAction(context, member!, action, namespace);
-            if (selected === 'exhausted') return runToolCall(action.type, toolCallArguments(action, binding, skillInputs), false,
-              () => ({ ok: false, code: 'EVIDENCE_ACQUISITION_STALLED', data: { acquired: false } }), combined);
+            if (selected === 'exhausted') {
+              const result = await runToolCall(action.type, toolCallArguments(action, binding, skillInputs), false,
+                () => ({ ok: false, code: 'EVIDENCE_ACQUISITION_STALLED', data: { acquired: false } }), combined);
+              beginReadCloseout('evidenceProtocol');
+              return result;
+            }
             action = selected;
           }
           let operationId: string | undefined;
@@ -959,8 +966,8 @@ export class WorkRunner {
         ? await runToolCall('externalTool', work.payload, false, () => this.adapter.execute(work, controller.signal, scope), controller.signal,
           value => ({ value, options: { useful: false } }))
         : await this.adapter.execute(work, controller.signal, scope);
-      if (!controller.signal.aborted && scope.readFinalization?.() && (!validWorkOutput(response) || response.type === 'help'
-        || response.type === 'decision' && response.decision.action !== 'continue')) return evidenceCloseoutOutput(work, scope);
+      if (!controller.signal.aborted && (!validWorkOutput(response) || response.type === 'help'
+        || response.type === 'decision' && response.decision.action !== 'continue') && scope.readFinalization?.()) return evidenceCloseoutOutput(work, scope);
       return response;
     };
     try {

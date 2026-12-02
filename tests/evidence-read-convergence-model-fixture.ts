@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { readSavedEvidence, workspaceTextReceipt } from '../src/evidence-reader.js';
+import { unreadEvidenceAlternative } from '../src/task/evidence.js';
 import { resolveLocalResourcePolicy } from '../src/local-resource-policy.js';
 import { readExplorationLimit, readFinalizationReason, readStallMs } from '../src/task/read-progress.js';
 import { readFinalizationWake } from '../src/task/scheduling.js';
@@ -298,4 +299,35 @@ function handoff(m: LocalModel, requestId: string) {
   assert.equal(readFinalizationReason(current(m), m.at), 'coverageComplete');
 }
 
-console.log('Evidence read convergence: assigned range, opaque duplicates, real coverage, deadline, single final request, recovery and stop, re-delegation and explicit retry passed.');
+// Re-reading a page twice establishes a source-local stall even with unverified CLI output between reads.
+{
+  const m = model();
+  command(m, 'read-source-a', 'reader', '甲'.repeat(4_001));
+  command(m, 'read-source-b', 'reader', '乙'.repeat(4_001));
+  delegate(m, ['read-source-a', 'read-source-b']);
+  assert.equal(page(m, 'read-a-first', 'read-source-a').code, 'EVIDENCE_PAGE');
+  assert.equal(page(m, 'read-a-duplicate', 'read-source-a').code, 'EVIDENCE_PAGE_ALREADY_READ');
+  command(m, 'unverified-stdout', 'reader', '另一个普通命令回显');
+  assert.equal(page(m, 'read-a-duplicate-next', 'read-source-a').code, 'EVIDENCE_PAGE_ALREADY_READ');
+  assert.deepEqual(current(m).readProgress?.evidencePageStall, { sourceOperationId: 'read-source-a', stream: 'stdout', count: 2 });
+  assert.deepEqual(unreadEvidenceAlternative(m.c, current(m), 'read-source-a'),
+    { type: 'readEvidence', sourceOperationId: 'read-source-b', stream: 'stdout', position: 'next' });
+  assert.equal(page(m, 'read-b-first', 'read-source-b').code, 'EVIDENCE_PAGE');
+  assert.equal(current(m).readProgress?.evidencePageStall, undefined);
+}
+
+// Crossing the read deadline rejects a new tool but accepts a valid result from admitted model work.
+{
+  const m = model();
+  command(m, 'read-deadline-source', 'reader', '一次查读');
+  page(m, 'read-deadline-page', 'read-deadline-source');
+  assert(reserve(m).ok);
+  m.at += readStallMs + 1;
+  assert.equal(m.request().code, 'READ_FINALIZATION_REQUIRED');
+  assert(close(m).ok);
+  assert(m.send({ type: 'DELIVER', workId: m.work.id, fence: m.work, text: '合法答复', artifactIds: [] }).ok);
+  assert.equal(m.c.candidate?.text, '合法答复');
+  assert.equal(current(m).readProgress?.finalization?.requestUsed, false);
+}
+
+console.log('Evidence read convergence: coverage, duplicate feedback, authorized alternatives, deadlines, recovery and single final request passed.');

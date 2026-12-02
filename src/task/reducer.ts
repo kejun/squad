@@ -109,7 +109,8 @@ export function reduce(original: TaskContext, e: TaskEvent): TaskContext {
     applyLocalEvent(c, saveEvidenceArtifact(c, saveCliArtifact(c, local, work!), work!));
     if (work && work.epoch === c.epoch && work.goalVersion === c.goalVersion && !c.stopped && c.outcome === null) {
       if (local.type === 'LOCAL_REQUEST') activateReadProgress(work, e.at, local.action);
-      if (local.type === 'LOCAL_RESULT' && local.settled && local.effectsKnown) observeSettledRead(c, work, local.operationId, e.at);
+      if (local.type === 'LOCAL_REJECTED' || local.type === 'LOCAL_RESULT' && local.settled && local.effectsKnown)
+        observeSettledRead(c, work, local.operationId, e.at);
     }
     if (c.resilience?.frozen && work) {
       cancelLocalOperations(work);

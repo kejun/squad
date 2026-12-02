@@ -8,6 +8,8 @@ export interface ToolLoopObservation {
   progress?: boolean;
   /** A recognized failure or refusal handled by a tool-specific recovery rule. */
   managedFailure?: true;
+  /** An authorized alternate can still advance a stalled evidence read. */
+  evidenceAlternate?: true;
 }
 export type ToolLoopFinalization = 'toolCallRepeated' | 'toolCallOscillation' | 'toolCallStalled';
 export type ToolLoopEvent = { intentId: string; attempt: number; callId: string } & (
@@ -51,10 +53,11 @@ function validSimilarity(value: unknown): value is NonNullable<ToolLoopObservati
 }
 
 function validObservation(value: unknown): value is ToolLoopObservation {
-  return record(value) && Object.keys(value).every(key => ['digest', 'similarity', 'useful', 'progress', 'managedFailure'].includes(key))
+  return record(value) && Object.keys(value).every(key => ['digest', 'similarity', 'useful', 'progress', 'managedFailure', 'evidenceAlternate'].includes(key))
     && digest(value.digest) && typeof value.useful === 'boolean'
     && (value.progress === undefined || typeof value.progress === 'boolean')
     && (value.managedFailure === undefined || value.managedFailure === true && !value.useful && value.progress !== true)
+    && (value.evidenceAlternate === undefined || value.evidenceAlternate === true && !value.useful && value.progress !== true)
     && (value.similarity === undefined || validSimilarity(value.similarity));
 }
 
@@ -146,7 +149,7 @@ export function applyToolLoopEvent(work: Intent, e: TaskEvent & ToolLoopEvent): 
   // Search results help choose a source. A changing result list alone does not verify one.
   state.noProgress = novel && !item.call.exploratory ? 0 : state.noProgress + 1;
   append(state, item);
-  if (novel && item.call.exploratory) return;
+  if (item.observation.evidenceAlternate || novel && item.call.exploratory) return;
   const progressIndex = state.history.findIndex(prior => prior.observation?.progress === true);
   const pattern = recurrence(state.history.slice(progressIndex + 1));
   if (pattern) state.stopReason = pattern;

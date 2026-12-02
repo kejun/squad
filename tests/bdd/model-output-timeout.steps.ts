@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { After, Given, Then, When } from '@cucumber/cucumber';
 import { modelTransportTimeouts } from '../../src/model-adapter.js';
+import { readStallMs } from '../../src/task/read-progress.js';
 import { createTeamConfig } from '../../team.config.js';
 import { ModelTimeoutFixture, type ModelTimeoutReport } from '../model-output-timeout-fixture.js';
 import type { SpecWorld } from './steps.js';
@@ -116,6 +117,40 @@ Then('综合应转为已有材料结算且不再次请求模型', async function
   assert.match(report.reason, /证据读取已停止/);
   const received = report.requests[0] as { messages?: { content: string }[] };
   assert(received.messages?.some(message => message.content.includes('evidence_read_limit')));
+});
+
+Given('负责人有已保存的查读进展且待发模型请求将返回「{word}」', slow, async function (this: SpecWorld, output: string) {
+  assert(output === '合法答复' || output === '新取证请求' || output === '无效回包');
+  const fixture = await new ModelTimeoutFixture({ readDeadline: output === '合法答复' ? 'answer' : output === '新取证请求' ? 'tool' : 'malformed',
+    headerDelayMs: 300, workTimeoutMs: 120_000 }).start();
+  fixtures.set(this, fixture);
+});
+When('请求在读取停滞界限前发出并跨过该界限', slow, async function (this: SpecWorld) {
+  const fixture = fixtures.get(this);
+  assert(fixture);
+  const running = fixture.run();
+  await fixture.received;
+  fixture.h.now = readStallMs + 1;
+  await running;
+  reports.set(this, fixture.report());
+});
+Then('应按现有期限结算为「{word}」', function (this: SpecWorld, expected: string) {
+  const report = reports.get(this);
+  assert(report);
+  assert.equal(report.candidate, '完整方案已给出');
+  assert.equal(report.webRequests, 0);
+  assert.equal(report.retries, 0);
+  assert.equal(report.closedBeforeResponse, false);
+  const synthesized = report.requests.filter(request => (request as { messages?: { content: string }[] }).messages
+    ?.some(message => message.content.includes('evidence_read_limit')));
+  if (expected === '直接接受原答复且无需综合') {
+    assert.equal(report.requests.length, 1);
+    assert.equal(synthesized.length, 0);
+  } else {
+    assert.equal(expected, '不启动工具且仅综合一次');
+    assert.equal(report.requests.length, 2);
+    assert.equal(synthesized.length, 1);
+  }
 });
 function acceptComplete(world: SpecWorld): void {
   const report = reports.get(world);

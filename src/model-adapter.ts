@@ -1,6 +1,6 @@
 import { registeredCliHelp, skillInputJsonSchema } from './skill-gateway.js';
 import { defaultModelTransportTimeoutMs, maximumTimeoutMs } from './budget-defaults.js';
-import { localActionFields, localActionProblems, localEnabled, validLocalAction, type LocalMessage, type LocalToolResult } from './local-operation.js';
+import { localActionFields, localActionProblems, localEnabled, validLocalAction, type LocalMessage } from './local-operation.js';
 import { projectModelToolResults } from './receipt-projection.js';
 import { planningDiscoveryMessage } from './planning-tool-discovery.js';
 import { serializeModelInventory } from './model-inventory-format.js';
@@ -23,7 +23,8 @@ import { recoverableWebFailure } from './task/tool-recovery.js';
 import { webAcquisitionError, type HostEvidenceReference } from './resource-acquisition.js';
 import { sharedAgentBehavior } from './agent-behavior.js';
 import { groupResultBytes } from './task/result-aggregation.js';
-import { isEvidenceReadStalled, savedEvidencePageForModel } from './task/evidence.js';
+import { savedEvidencePageForModel } from './task/evidence.js';
+import { evidencePageStallLimit } from './task/read-progress.js';
 import { savedToolCallPurpose, toolCallPurpose } from './tool-call-purpose.js';
 
 export interface ModelAdapterOptions {
@@ -501,13 +502,6 @@ async function synthesizeBeforeAbort<T>(signal: AbortSignal, request: () => Prom
   finally { signal.removeEventListener('abort', abort); }
 }
 
-function evidenceStallsAfter(previous: number, result: LocalToolResult) {
-  if (result.code === 'EVIDENCE_ACQUISITION_STALLED') return 2;
-  if (isEvidenceReadStalled(result.code)) return previous + 1;
-  if (result.ok && (result.code === 'EVIDENCE_PAGE' || typeof result.data.stdout === 'string' && result.data.stdout.length > 0)) return 0;
-  return previous;
-}
-
 /** OpenAI-compatible Chat Completions transport. All calls run under WorkRunner's persisted budget. */
 export class OpenAICompatibleAdapter implements WorkAdapter {
   readonly supportsReadFinalization = true;
@@ -706,52 +700,36 @@ export class OpenAICompatibleAdapter implements WorkAdapter {
     let latestToolError: OutputValidationError | undefined;
     let finalizingPartition = false;
     let evidenceRepairFailed = false;
-    let stalledReads = 0;
-    let stalledSource: string | undefined;
-    let offeredAlternateEvidence = false;
-    const observeEvidenceReceipt = (result: LocalToolResult, source?: string) => {
-      const previous = stalledReads;
-      stalledReads = evidenceStallsAfter(stalledReads, result);
-      if (stalledReads === 0) stalledSource = undefined;
-      else if (stalledReads > previous || result.code === 'EVIDENCE_ACQUISITION_STALLED') stalledSource = source;
-    };
-    const savedReceipts = scope.receiptSources?.();
-    const savedOperations = savedReceipts?.operations ?? work.localOperations ?? [];
-    for (const op of savedOperations) {
-      if (op.action.type === 'readEvidence' && savedReceipts?.unavailableEvidenceIds?.includes(op.action.sourceOperationId)) continue;
-      if (op.result) observeEvidenceReceipt(op.result, op.action.type === 'readEvidence' ? op.action.sourceOperationId : undefined);
-    }
+    let evidenceRepairSource: string | undefined;
+    let offeredAlternateEvidence = messages.some(message => message.role === 'user' && message.content.startsWith('{"type":"evidence_read_recovery",'));
     let reusableObservations: Set<string> | undefined;
     let repairInventory: NonNullable<WorkScope['localTools']>['catalogInventory'];
     const selectedSkillInputs = new Map<string, JsonSchemaObject>();
     while (true) {
       assertWorkActive();
-      let stalledEvidence = evidenceRepairFailed || stalledReads >= 2;
+      const stalledPage = scope.evidencePageStall?.();
+      const stalledSource = evidenceRepairFailed ? evidenceRepairSource : stalledPage?.sourceOperationId;
+      let stalledEvidence = evidenceRepairFailed || (stalledPage?.count ?? 0) >= evidencePageStallLimit;
       let finalization = scope.readFinalization?.();
       if (stalledEvidence && !finalization && !closingEvidence && stalledSource && !offeredAlternateEvidence) {
         const action = scope.unreadEvidenceAlternative?.(stalledSource);
         if (action) {
           offeredAlternateEvidence = true;
-          stalledReads = 0;
           evidenceRepairFailed = false;
           stalledEvidence = false;
           messages.push({ role: 'user', content: JSON.stringify({ type: 'evidence_read_recovery', sourceOperationId: stalledSource,
             action, instruction: 'The previous request did not advance its source. Use the host-selected next page of this other authorized saved source. Keep the earlier pages and report any unresolved gap.' }) });
-          stalledSource = undefined;
         }
       }
       if (stalledEvidence && !finalization) finalization = scope.beginReadFinalization?.();
       const finishEvidence = !!finalization || stalledEvidence || closingEvidence;
       if (finishEvidence && (closingEvidence || finalization?.requestUsed)) return evidenceLimitResult();
+      const lateReadCutoff = () => !finishEvidence && !finalizingPartition && !!scope.readFinalization?.();
       if (finishEvidence) {
         closingEvidence = true;
         repair = undefined;
         latestRewrite = undefined;
       }
-      const attemptDeadline = finishEvidence ? undefined : scope.readProgressDeadline?.();
-      const requestSignal = attemptDeadline === undefined ? workSignal
-        : AbortSignal.any([workSignal, AbortSignal.timeout(Math.max(0, Math.min(attemptDeadline - (this.options.clock ?? Date.now)(), maximumTimeoutMs)))]);
-      const assertRequestActive = () => { assertWorkActive(); requestSignal.throwIfAborted(); };
       const allowed: readonly WorkOutput['type'][] = finalizingPartition ? ['answer']
         : finishEvidence ? outputs[work.kind].filter(type => type !== 'help') : outputs[work.kind];
       const includeInventoryDetails = canUseLocal && !repair && !finalizingPartition && !aggregationGroup && (!aggregationOwner || turn > 0);
@@ -796,7 +774,7 @@ export class OpenAICompatibleAdapter implements WorkAdapter {
             : 'Evidence paging cannot advance with that request. Finish this work now using this schema and the saved pages and sources. Report any remaining gap. Do not request another tool or delegate.' }) });
       }
       const lastProgress = receipts?.operations.at(-1)?.result;
-      if (receipts && (finishEvidence || stalledReads > 0 && lastProgress?.data.nextUnreadCursor === null)) {
+      if (receipts && (finishEvidence || stalledPage && lastProgress?.data.nextUnreadCursor === null)) {
         // Prior tool bodies were compacted. Restore up to three distinct saved pages for synthesis, nearest first.
         const pages = receipts.operations.filter(op => op.action.type === 'readEvidence' && op.result?.code === 'EVIDENCE_PAGE'
           && !receipts.unavailableEvidenceIds?.includes(op.action.sourceOperationId)
@@ -838,7 +816,7 @@ export class OpenAICompatibleAdapter implements WorkAdapter {
       const requestId = turn === 0 && finalization ? 'read-finalization:0' : turn === 0 ? initialModelRequestId : `model:${turn}`;
       if (finalization) scope.authorizeAdditionalRequest(requestId, 'readFinalization');
       else if (turn > 0) scope.authorizeAdditionalRequest(requestId);
-      assertRequestActive();
+      assertWorkActive();
       turn++;
       const report = (observation: ModelObservation) => publishObservation(scope.observeModel, observation);
       const protocol = (valid: boolean, code?: string, terminal?: boolean, invalidFields?: readonly string[]) => report({
@@ -853,7 +831,7 @@ export class OpenAICompatibleAdapter implements WorkAdapter {
       let startedAt: number | null = null;
       try {
         const input: RequestInit = {
-          method: 'POST', signal: requestSignal, redirect: 'error',
+          method: 'POST', signal: workSignal, redirect: 'error',
           headers: { 'content-type': 'application/json', ...providerHeaders, ...(key ? { authorization: `Bearer ${key}` } : {}) },
           body: JSON.stringify({ ...(cacheKey ? { prompt_cache_key: cacheKey } : {}), ...providerBody,
             model: service.model, messages: requestMessages, stream: false,
@@ -866,9 +844,9 @@ export class OpenAICompatibleAdapter implements WorkAdapter {
         startedAt = performance.now();
         report({ phase: 'model.transport', requestId, serviceId, model: service.model });
         const send = () => (this.options.transport ?? globalThis.fetch)(endpoint, input);
-        response = await (finishEvidence ? synthesizeBeforeAbort(requestSignal, send) : send());
+        response = await (finishEvidence ? synthesizeBeforeAbort(workSignal, send) : send());
       } catch {
-        if (startedAt !== null) report({ phase: requestSignal.aborted ? 'model.interrupted' : 'model.transportFailed', requestId, durationMs: performance.now() - startedAt });
+        if (startedAt !== null) report({ phase: workSignal.aborted ? 'model.interrupted' : 'model.transportFailed', requestId, durationMs: performance.now() - startedAt });
         if (signal.aborted) signal.throwIfAborted();
         if (deadline.aborted) throw new WorkFailure('Model request deadline exceeded', false, false, undefined, 'WORK_TIMEOUT');
         // Provider/network error strings may contain credentials. Persist only a sanitized message.
@@ -885,7 +863,7 @@ export class OpenAICompatibleAdapter implements WorkAdapter {
       if (!response.ok) {
         let diagnostic: Awaited<ReturnType<typeof providerDiagnostic>>;
         const read = () => providerDiagnostic(response);
-        try { diagnostic = await (finishEvidence ? synthesizeBeforeAbort(requestSignal, read) : read()); }
+        try { diagnostic = await (finishEvidence ? synthesizeBeforeAbort(workSignal, read) : read()); }
         finally { responseBody(); }
         if ((fixedInput || aggregationGroup || aggregationOwner) && (diagnostic.contextLimit || response.status === 413))
           throw new WorkFailure(contextFailure().message, false, false, undefined, 'MODEL_CONTEXT_LIMIT');
@@ -901,20 +879,21 @@ export class OpenAICompatibleAdapter implements WorkAdapter {
           retryTransport && (response.status === 408 || response.status === 429 || response.status >= 500), false, undefined, `MODEL_HTTP_${response.status}`);
       }
       let data: unknown;
-      const read = () => readSuccessBody(response, service.maxResponseBytes ?? 8 * 1024 * 1024, requestSignal);
-      try { data = await (finishEvidence ? synthesizeBeforeAbort(requestSignal, read) : read()); } catch (error) {
+      const read = () => readSuccessBody(response, service.maxResponseBytes ?? 8 * 1024 * 1024, workSignal);
+      try { data = await (finishEvidence ? synthesizeBeforeAbort(workSignal, read) : read()); } catch (error) {
         if (signal.aborted) signal.throwIfAborted();
         if (deadline.aborted) throw new WorkFailure('Model request deadline exceeded', false, false, undefined, 'WORK_TIMEOUT');
         if (error instanceof WorkFailure) { protocol(false, 'response_byte_limit'); throw error; }
         if (transportTimedOut(error)) throw new WorkFailure(`Model network request failed (${serviceId})`, retryTransport, false, undefined, 'MODEL_NETWORK_ERROR');
         protocol(false, 'invalid_response_body');
+        if (lateReadCutoff()) continue;
         throw new WorkFailure(`Invalid model response (${serviceId})`, !!materials && retryTransport, false, materials ? { code: 'CHECK_INVALID_RESULT' } : undefined);
       } finally { responseBody(); }
       report({ phase: 'model.usage', requestId, usage: providerUsage(data) });
-      assertRequestActive();
-      if (!finishEvidence && scope.readFinalization?.()) continue;
+      assertWorkActive();
       if (!data || typeof data !== 'object') {
         protocol(false, 'invalid_response_body');
+        if (lateReadCutoff()) continue;
         throw new WorkFailure('Invalid model response', !!materials && retryTransport, false, materials ? { code: 'CHECK_INVALID_RESULT' } : undefined);
       }
       const choices = (data as { choices?: unknown }).choices;
@@ -922,6 +901,7 @@ export class OpenAICompatibleAdapter implements WorkAdapter {
         { finish_reason?: string; message?: { content?: unknown; tool_calls?: unknown; function_call?: unknown } } | undefined;
       if (choice?.finish_reason === 'length') {
         protocol(false, 'output_limit');
+        if (lateReadCutoff()) continue;
         throw new WorkFailure(`${materials ? 'CHECK' : 'MODEL'}_OUTPUT_LIMIT: model response reached the output token limit`);
       }
       const nativeCall = choice?.finish_reason === 'tool_calls' || choice?.finish_reason === 'function_call'
@@ -929,6 +909,7 @@ export class OpenAICompatibleAdapter implements WorkAdapter {
       if (choice?.finish_reason !== 'stop' && !nativeCall) {
         protocol(false, 'incomplete_response');
         if (finishEvidence) return evidenceLimitResult();
+        if (lateReadCutoff()) continue;
         throw new WorkFailure('Model response incomplete or unsupported', !!materials && retryTransport, false, materials ? { code: 'CHECK_INVALID_RESULT' } : undefined);
       }
       const repairing = repair;
@@ -950,6 +931,9 @@ export class OpenAICompatibleAdapter implements WorkAdapter {
           delete output.purpose;
         }
         output = normalizeUnusedSkillId(output);
+        if ((!allowed.includes(output.type as WorkOutput['type']) || output.type === 'help'
+          || output.type === 'decision' && (output.decision as { action?: string } | undefined)?.action !== 'continue')
+          && lateReadCutoff()) continue;
         if (finishEvidence && !allowed.includes(output.type as WorkOutput['type'])) {
           throw new OutputValidationError('invalid_type', allowedTypeRequirements(allowed));
         }
@@ -1100,9 +1084,6 @@ export class OpenAICompatibleAdapter implements WorkAdapter {
           let operationId: string | undefined;
           const result = await scope.localTools.invoke(output, messages.slice(2) as LocalMessage[], workSignal, id => { operationId = id; });
           assertWorkActive();
-          const canonical = result.data.sourceOperationId;
-          const requestedSource = output.type === 'readEvidence' ? output.sourceOperationId : undefined;
-          observeEvidenceReceipt(result, requestedSource && typeof canonical === 'string' ? canonical : requestedSource);
           messages.push(receipt({ type: 'local_tool_result', untrusted: true, ...result, operationId }));
           continue;
         }
@@ -1138,7 +1119,6 @@ export class OpenAICompatibleAdapter implements WorkAdapter {
             continue;
           }
           assertWorkActive();
-          if (hostEvidence?.status === 'acquired') { stalledReads = 0; stalledSource = undefined; }
           const sourceError = webAcquisitionError(hostEvidence);
           const result = sourceError ? { ok: false, code: sourceError, acquired: false,
             instruction: 'Use an authorized reader configured for the exact requested resource. This Web response did not provide the requested source.' } : { text };
@@ -1178,8 +1158,9 @@ export class OpenAICompatibleAdapter implements WorkAdapter {
       } catch (error) {
         if (!(error instanceof OutputValidationError)) throw error;
         protocol(false, error.issue, undefined, error.invalidFields);
-        assertRequestActive();
+        assertWorkActive();
         if (finishEvidence) return evidenceLimitResult();
+        if (lateReadCutoff()) continue;
         const detail = error.invalidFields.join(', ') || error.issue;
         const tool = error instanceof ToolActionValidationError ? error : repairing;
         if (tool && !finishEvidence && !finalizingPartition) {
@@ -1200,7 +1181,7 @@ export class OpenAICompatibleAdapter implements WorkAdapter {
             }
           }
           if (tool.tool === 'readEvidence') {
-            stalledSource = typeof tool.action.sourceOperationId === 'string' ? tool.action.sourceOperationId : undefined;
+          evidenceRepairSource = typeof tool.action.sourceOperationId === 'string' ? tool.action.sourceOperationId : undefined;
             evidenceRepairFailed = true;
             continue;
           }
