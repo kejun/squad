@@ -84,7 +84,7 @@ const inputsByAction = {
         description: cliStdinInstructions },
       artifactPath: { type: 'string', maxLength: limits.pathMaxLength,
         pattern: '^' + artifactSegment + '(?:/' + artifactSegment + ')*$',
-        description: 'Use a workspace-relative file path with no empty, dot or parent components.' },
+        description: 'Declare only a file this command creates or modifies. Use a workspace-relative path with no empty, dot or parent components. Omit for stdout-only commands.' },
     }, ['executable', 'args']),
     if: { properties: { execution: { const: 'host' } }, required: ['execution'] },
     then: { required: ['reason'], properties: { reason: { maxLength: limits.hostReasonMaxLength } } },

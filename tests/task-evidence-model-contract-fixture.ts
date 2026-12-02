@@ -193,6 +193,40 @@ assert.equal(response.ok, true);
 assert.deepEqual(m.work.evidenceRefs, [firstSource]);
 }
 
+export async function* grantsOnlyASelectedReceiptInACoordinatedAssignment() {
+  const m = newSource();
+  const unassigned = 'unassigned-source';
+  assert(request(m, runAction, unassigned).ok);
+  const running = m.send({ type: 'LOCAL_CLAIM', intentId: m.work.id, operationId: unassigned, sessionId: unassigned,
+    parentAttempt: m.work.attempt, leaseAvailable: true, fence: m.work });
+  assert(running.ok);
+  assert(m.send({ type: 'LOCAL_RESULT', intentId: m.work.id, operationId: unassigned, sessionId: unassigned,
+    result: receipt, settled: true, effectsKnown: true }).ok);
+  assert(m.send({ type: 'BLOCKED', workId: m.work.id, fence: m.work, reason: '需要独立核对回执' }).ok);
+  claimLatest(m);
+  yield 'prepared';
+
+  assert(m.send({ type: 'COORDINATE', workId: m.work.id, fence: m.work, decision: {
+    action: 'assist', target: 'B', question: '核对指定资料', expected: '返回依据', reason: '需要独立核对', refs: [firstSource],
+  } }).ok);
+  claimLatest(m);
+  const available = evidenceIndex(m.c, m.work);
+  const beforeReads = m.c.usage.ordinary;
+  assert(request(m, readAction(unassigned), 'unassigned-page').ok);
+  const denied = claim(m, 'unassigned-page');
+  assert(m.send({ type: 'LOCAL_REJECTED', intentId: m.work.id, operationId: 'unassigned-page', parentAttempt: m.work.attempt,
+    fence: m.work, result: { ok: false, code: denied.code, data: {} } }).ok);
+  assert(request(m, readAction()).ok);
+  const granted = claim(m);
+  yield 'observed';
+
+  assert.deepEqual(m.work.payload.refs, [firstSource]);
+  assert.deepEqual(available.map(source => source.evidenceId), [firstSource]);
+  assert.equal(denied.code, 'EVIDENCE_UNAVAILABLE');
+  assert.equal(granted.ok, true);
+  assert.equal(m.c.usage.ordinary - beforeReads, 1);
+}
+
 export async function* cancelsAQueuedReadWithoutConsumingItsBudget() {
 const m = newSource();
 assert(request(m, readAction()).ok);

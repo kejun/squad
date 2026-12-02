@@ -237,7 +237,7 @@ export interface TaskInput { skillCatalogId?: string; taskId: string; owner: str
 export interface Envelope { id: string; at: number; fence?: Fence; workId?: string; attempt?: number }
 export type Decision =
   | { action: 'continue'; reason: string }
-  | { action: 'assist'; target: string; question: string; expected: string; reason: string }
+  | { action: 'assist'; target: string; question: string; expected: string; reason: string; refs?: string[] }
   | { action: 'review'; question: string; expected: string; reason: string }
   | { action: 'replan'; plan: string; reason: string }
   | { action: 'askUser'; question: string; reason: string }

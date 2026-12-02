@@ -6,6 +6,7 @@ import { runPageSequence, assertPages } from '../evidence-pagination-acceptance.
 import { delegatedEvidence } from '../evidence-pagination-model-fixture.js';
 import { cachedFraction } from '../prompt-cache-acceptance.js';
 import { LocalFixture } from '../local-tools-fixture.js';
+import { outputSchemas, readRequestSchema, userMessages } from '../model-request-schema-fixture.js';
 import { directHostInventoryAcceptance, hostInventoryEntry } from '../unified-tool-context-acceptance.js';
 import type { CliCatalogEntry } from '../../src/cli-catalog.js';
 import type { SpecWorld } from './steps.js';
@@ -15,6 +16,8 @@ const reads = new WeakMap<SpecWorld, ReturnType<typeof readSavedEvidence>[]>();
 const runs = new WeakMap<SpecWorld, LocalFixture>();
 const hostEntries = new WeakMap<SpecWorld, CliCatalogEntry>();
 const hostRuns = new WeakMap<SpecWorld, Awaited<ReturnType<typeof directHostInventoryAcceptance>>>();
+const coordinatedSources = new WeakMap<SpecWorld, string>();
+const coordinatedBody = '协调员交接的已保存正文';
 After(async function(this: SpecWorld) { await runs.get(this)?.close(); });
 
 Given('两名成员各有已结算的命令回执而协助者未获分配对方回执', function(this: SpecWorld) {
@@ -30,6 +33,58 @@ Then('自己的正文应可见且可读，对方的正文应不可见且不可�
   const [own, other] = reads.get(this)!;
   assert.equal(own?.data.text, 'own-source');
   assert.deepEqual(other, { ok: false, code: 'EVIDENCE_UNAVAILABLE', data: {} });
+});
+
+Given('负责人已取得一份正文并请求协调补查', async function(this: SpecWorld) {
+  const f = await LocalFixture.create('方案师', true);
+  runs.set(this, f);
+  f.replies.push({ type: 'runCli', executable: 'node', args: ['-e', `process.stdout.write(${JSON.stringify(coordinatedBody)})`] },
+    { type: 'blocked', reason: '需要其他成员核对已取得的正文' });
+  const owner = f.h.engine.pending(f.h.room, f.h.task).find(work => work.kind === 'owner');
+  assert(owner);
+  assert(await f.runner().runOne(f.h.room, f.h.task, owner.id));
+  const capture = f.h.context().intents.find(work => work.id === owner.id)?.localOperations?.find(op => op.action.type === 'runCli');
+  assert.equal(capture?.result?.data.stdout, coordinatedBody);
+  coordinatedSources.set(this, capture!.id);
+});
+
+When('协调员将已保存回执选为协助材料且成员按分配读取', async function(this: SpecWorld) {
+  const f = runs.get(this)!, source = coordinatedSources.get(this)!;
+  const facilitator = f.h.engine.pending(f.h.room, f.h.task).find(work => work.kind === 'facilitator');
+  assert(facilitator);
+  f.replies.push({ type: 'decision', decision: { action: 'assist', target: 'B',
+    question: '核对分配的来源', expected: '提供正文依据', reason: '需要独立核对', refs: [source] } });
+  const coordinatorRequest = f.requests.length;
+  assert(await f.runner().runOne(f.h.room, f.h.task, facilitator.id));
+  const captured = f.requests[coordinatorRequest]!;
+  assert.equal(outputSchemas(readRequestSchema(captured)).decision?.properties?.decision?.properties?.refs?.type, 'array');
+  assert.partialDeepStrictEqual(userMessages(captured).find(message => message.context)?.context, {
+    evidenceIndex: [{ evidenceId: source }],
+  });
+  const helper = f.h.engine.pending(f.h.room, f.h.task).find(work => work.kind === 'assistance');
+  assert(helper);
+  f.replies.push({ type: 'readEvidence', sourceOperationId: source, stream: 'stdout' },
+    { type: 'answer', text: '已核对分配的正文' });
+  assert(await f.runner().runOne(f.h.room, f.h.task, helper.id));
+});
+
+Then('成员应在协助中看到该回执并读到原正文', function(this: SpecWorld) {
+  const f = runs.get(this)!, source = coordinatedSources.get(this)!;
+  const request = f.requests.find(item => item.messages[0]?.content.includes('executing assistance work'));
+  assert(request);
+  const { refs, evidenceIndex: index } = userMessages(request).find(message => message.context)?.context as {
+    refs: string[]; evidenceIndex: { evidenceId: string }[];
+  };
+  assert.deepEqual(refs, [source]);
+  assert.deepEqual(index.map(entry => entry.evidenceId), [source]);
+  const results = f.requests.flatMap(userMessages).filter(message => message.code === 'EVIDENCE_PAGE');
+  assert.partialDeepStrictEqual(results, [{ data: { text: coordinatedBody } }]);
+});
+
+Then('应直接使用已保存正文且无需重新采集', function(this: SpecWorld) {
+  const f = runs.get(this)!;
+  assert.equal(f.backend.calls.length, 1);
+  assert.equal(f.h.context().usage.retries, 0);
 });
 
 Given('负责人有一份超过两页的已保存正文', async function(this: SpecWorld) {

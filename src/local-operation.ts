@@ -321,7 +321,6 @@ export function localEventProblem(c: TaskContext, e: TaskEvent, budget: (work: I
         || event.action.skillId !== event.gatewayBinding.skillId
         || c.legacyCatalogPins?.some(pin => pin.skillId === event.gatewayBinding!.skillId && pin.skillVersion !== event.gatewayBinding!.skillVersion))) return 'SKILL_BINDING_MISMATCH';
       if (op) return op.requestHash === event.requestHash ? 'LOCAL_ALREADY_REQUESTED' : 'LOCAL_REQUEST_CONFLICT';
-      if (event.action.type === 'runCli' && event.action.artifactPath && (work.kind !== 'owner' || work.target !== c.owner)) return 'CLI_ARTIFACT_NOT_ALLOWED';
       if (event.action.type === 'saveEvidenceArtifact' && (work.kind !== 'owner' || work.target !== c.owner || event.workspaceId !== undefined))
         return 'EVIDENCE_ARTIFACT_NOT_ALLOWED';
       if (work.payload.resultAggregation === 'group' && event.action.type !== 'readArtifact') return 'AGGREGATION_READ_ONLY';

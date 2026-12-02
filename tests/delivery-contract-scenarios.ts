@@ -66,6 +66,7 @@ export const deliveryScenarios: DeliveryScenario[] = [
   { label: "本地回执证据", condition: "来源回执属于旧目标", operation: "在新目标中请求来源正文", result: "拒绝来源且当前证据目录为空", create: task_evidence_model.refusesAPriorGoalReceiptFromTheNewActiveWork },
   { label: "本地回执证据", condition: "协作者任务没有分配已有来源", operation: "请求读取该来源正文", result: "拒绝来源且不增加费用", create: task_evidence_model.refusesAnExistingSourceAbsentFromTheAssignment },
   { label: "本地回执证据", condition: "主持人已在当前协作任务选定来源", operation: "领取已获分配来源的读取工作", result: "只保留已知获分配来源引用", create: task_evidence_model.admitsAHostSelectedSourceInTheCurrentAssignment },
+  { label: "本地回执证据", condition: "协调员选定一份已保存回执", operation: "领取协调派发的协助并分别读取已分配与未分配的来源", result: "只呈现和允许读取已分配的来源", create: task_evidence_model.grantsOnlyASelectedReceiptInACoordinatedAssignment },
   { label: "本地回执证据", condition: "分页读取已排队但尚未开始", operation: "停止任务", result: "取消排队读取且不扣读取费用", create: task_evidence_model.cancelsAQueuedReadWithoutConsumingItsBudget },
   { label: "本地回执证据", condition: "普通请求额度已耗尽", operation: "首次请求分页读取", result: "拒绝读取且费用保持原值", create: task_evidence_model.refusesAFirstReadWhenOrdinaryBudgetIsExhausted },
   { label: "本地回执证据", condition: "分页读取已成功并结算", operation: "恢复任务", result: "保留相同正文回执和已有费用", create: task_evidence_model.preservesTheCompletedReadAndItsChargeOnRecovery },

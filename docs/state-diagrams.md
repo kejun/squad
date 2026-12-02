@@ -411,18 +411,24 @@ flowchart TD
 
 检查与负责人接续使用完整候选、核查文本和产物，不使用展示摘要替代。报告按事件和工作确定身份，重复回执不重复保存。旧协议长结果可在同一结果事务中生成报告；旧快照新增字段均可省略。未生成报告的短答不创建空文档。首次与后续外部请求沿用现有预算，生成本地产物不调用额外模型。
 
-**图型：事务处理流程；所有者：`taskMachine / TeamEngine`。BT_A67–BT_A69。**
+### 命令产物的交接
+
+**图型：事务处理流程；所有者：`taskMachine / TeamEngine`。BT_A67–BT_A69、BT_A78–BT_A79。**
 
 ```mermaid
 flowchart LR
-    R[LOCAL_RESULT 或 LOCAL_RECONCILE] --> V{现任负责人且当前目标的命令<br/>返回声明文件的可信成功回执}
+    R[LOCAL_RESULT 或 LOCAL_RECONCILE] --> V{当前获准工作的命令<br/>返回声明文件的可信成功回执}
     V -->|是| T[同一事务保存回执及文件原文]
     V -->|否| H[只结算命令]
+    H -->|进程成功且有正文| O[保留正文并说明声明文件不可用]
+    O -->|RECORD_RESULT| F1[按既有流程交接正文]
+    T -->|RECORD_RESULT| A[协助答复携带已保存的产物 ID]
+    A -->|DELIVER 选取此 ID| C
     T -->|DELIVER| C[复用文件身份进入既有验收]
     T -->|WORK_FAILED| F[沿用失败或继续流程<br/>失败消息提供下载入口]
 ```
 
-工作区执行器在释放资源租约前核对声明路径、输出清单及 UTF‑8 原文。仅当前有效的会话回执可生成附件。文件入口只说明文件已生成，检查仍按正常流程结算。群内预览与下载沿用以下投影。
+工作区执行器在释放资源租约前核对声明路径、输出清单及 UTF‑8 原文。当前有效的会话回执可保存合格产物。负责人提交已保存的文件进入正常交付检查。用户明确要求文件时，按实际附件核对。群内预览与下载沿用以下投影。
 
 **图型：UI 投影；所有者：`Workspace / Details 的固定 taskId 和产物引用`。**
 
@@ -681,7 +687,7 @@ BT_M80–M85 补充模型返回的结构化反馈。每次格式无效都用当�
 
 ### 协调决策校验与等待原因
 
-BT_M23–BT_M29。**图型：真实 XState 的既有转移与执行器协议；所有者：`taskMachine / Intent.payload / OpenAICompatibleAdapter`；验收范围：当前负责人身份、受控重生成、最终拒绝与可见等待原因。**
+BT_M23–BT_M29、BT_L61、BT_L177。**图型：真实 XState 的既有转移与执行器协议；所有者：`taskMachine / Intent.payload / OpenAICompatibleAdapter`；验收范围：当前负责人身份、受控重生成、协助材料分配、最终拒绝与可见等待原因。**
 
 ```mermaid
 stateDiagram-v2
@@ -690,7 +696,7 @@ stateDiagram-v2
     coordinating --> coordinating: REGENERATE_MODEL_OUTPUT [valid] / 保存invalid_decision并消耗retries
     coordinating --> coordinating: CONSUME [valid] / 保存下一次普通请求授权
     coordinating --> running: COORDINATE [decisionRun] / 应用有效继续决策
-    coordinating --> waitingAssistance: COORDINATE [decisionAssist] / 向其他成员保存协助意图
+    coordinating --> waitingAssistance: COORDINATE [decisionAssist] / 保存协助意图及所选回执引用
     coordinating --> waitingHuman: COORDINATE [isCurrent且前序分支未命中] / 拒绝并保存中文原因与通知
     coordinating --> waitingHuman: WORK_FAILED [valid且前序分支未命中] / 保存失败原因，安全失败通知
 ```
@@ -698,6 +704,8 @@ stateDiagram-v2
 上图摘录现有状态和分支；没有新增状态或业务事件，完整分支仍以真实任务机器为准。适配器读取领取事务已经保存的当前 `payload.owner`，不能用 defaultBot、work.target 或历史消息猜负责人；新协调意图创建时写入，旧意图在 CLAIM 时补齐。恢复后的安全意图先重新领取再调用模型。已持久保存的负责人不能被模型输出改变，HANDOFF 仍遵守现有执行边界。自定义宿主若绕过领取直接调用适配器且缺少有效负责人，则在首次模型 HTTP 请求前以 COORDINATION_OWNER_MISSING 明确失败，不猜身份或消耗修正循环。
 
 `assist` 的目标必须是已配置且不同于当前负责人的成员。违反这一输出协议时，在提交 COORDINATE 前请求既有 `invalid_decision` 修正；反馈只含宿主生成的安全规则，不保存或回显无效原文。模型可重新选择有效 continue 或 assist，不由程序强行改写判断。后台讨论仍遵守 review 协议及原授权目标，不能利用本次校验扩大讨论范围。
+
+当 `assist` 携带 `refs` 时，状态机沿用普通求助，把当前已保存来源的匹配项写入协助意图。协助领取后凭该授权查读，按原规则处理停止、额度、来源权限和结果结算。问题文字只描述工作范围。参见[协调派发的回执引用](requirements/evidence-continuation.md#协调派发的回执引用)。
 
 首次领取和后续请求沿用 ordinary 额度，修正另消耗共享 retries；停止、期限、旧目标版本、存储失败和无权限边界继续由既有模型校验，未获授权不得发出下一次 I/O。最终无效 COORDINATE 仍由 SELF_DEPENDENCY 等领域规则拒绝；中文等待原因只绑定当前协调结果回退到 waitingHuman 的分支，不让其它状态或迟到结果覆盖已有问题。后续 ACTIVITY 等命令可改写 reply，但必须保留 reason 和通知。网页使用既有 reason 和群消息投影，不把最近命令回执当作持久等待原因。结果未知或不安全重放的协调工作仍保留原有核对与结算要求；新增失败通知只覆盖已知安全的普通协调失败，不改变讨论或取消路径。
 

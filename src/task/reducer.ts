@@ -32,7 +32,7 @@ import { savedEvidenceArtifactSource } from './evidence-artifact.js';
 function saveCliArtifact(c: TaskContext, event: TaskEvent & LocalEvent, work: Intent): TaskEvent & LocalEvent {
   if (event.type !== 'LOCAL_RESULT' && event.type !== 'LOCAL_RECONCILE' || !event.artifact || !event.result) return event;
   if (c.stopped || c.outcome !== null || localRecoveryBlocked(c) || work.epoch !== c.epoch || work.goalVersion !== c.goalVersion
-    || work.kind !== 'owner' || work.target !== c.owner || !['inflight', 'uncertain'].includes(work.status)
+    || !['inflight', 'uncertain'].includes(work.status)
     || !localEnabled(c.config, work.target) || !work.localOperations?.some(op => op.id === event.operationId && ['running', 'uncertain'].includes(op.status))) return event;
   const { path, content, sha256 } = event.artifact;
   const name = path.split('/').at(-1)!;
@@ -183,7 +183,8 @@ export function reduce(original: TaskContext, e: TaskEvent): TaskContext {
     case 'RECORD_RESULT': {
       const h = c.assists.find(h => h.id === e.requestId)!;
       const failed = e.status === 'failed' || e.status === 'timeout';
-      const artifactIds = failed ? [] : saveReports(c, e, e.answer, h.target, e.artifacts);
+      const work = c.intents.find(item => item.id === e.workId && item.kind === 'assistance' && item.payload.requestId === h.id);
+      const artifactIds = failed ? [] : [...cliArtifactIds(work), ...saveReports(c, e, e.answer, h.target, e.artifacts)];
       h.status = 'answered';
       if (failed) h.reason = e.answer;
       c.results.push({ requestId: e.requestId, resultId: e.resultId, status: e.status, answer: failed ? '' : e.answer, consumed: false, artifactIds,
@@ -231,7 +232,7 @@ export function reduce(original: TaskContext, e: TaskEvent): TaskContext {
         advanceReview(c, e);
       }
       if (d.action === 'continue') continueOwner(c, e, d.reason);
-      if (d.action === 'assist') startHelp(c, e, `${c.taskId}:help:${c.nextSeq++}`, d.target, d.question, d.expected, [], true);
+      if (d.action === 'assist') startHelp(c, e, `${c.taskId}:help:${c.nextSeq++}`, d.target, d.question, d.expected, d.refs ?? [], true);
       if (d.action === 'replan') {
         c.usage.replans++; c.localSkillVersions = [];
         c.board.push({ id: `${c.taskId}:plan:${c.usage.replans}`, kind: 'opinion', author: 'facilitator', text: d.plan, sources: [], verified: false, revision: 1, goalVersion: c.goalVersion });

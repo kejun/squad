@@ -398,7 +398,8 @@ export class LocalRuntime {
         outputFiles: Array.isArray(data.outputFiles) ? data.outputFiles.slice(0, 20) : [], truncated: true, outputFilesTruncated: true } };
       if (JSON.stringify(bounded).length <= 90_000) return bounded;
       return { ok: cleaned.ok, code: cleaned.code, data: { exitCode: data.exitCode, signal: data.signal, truncated: true, outputFilesTruncated: true,
-        stdout: String(data.stdout ?? '').slice(0, 4000), stderr: String(data.stderr ?? '').slice(0, 4000) } };
+        stdout: String(data.stdout ?? '').slice(0, 4000), stderr: String(data.stderr ?? '').slice(0, 4000),
+        ...(data.artifactStatus ? { artifactStatus: data.artifactStatus } : {}) } };
     }
     return { ok: false, code: 'LOCAL_RESULT_LIMIT', data: { originalCode: cleaned.code } };
   }
@@ -610,10 +611,14 @@ export class LocalRuntime {
         && typeof stderr === 'string' && /(?:^|\s)(?:spawn(?:Sync)?\s+\/bin\/ps\s+(?:EPERM|EACCES)|\/bin\/ps:\s*(?:Operation not permitted|Permission denied))/i.test(stderr);
       // A terminated sandbox may have written files. Their bounded content fingerprint makes the effect
       // observable; it is still not a proof of arbitrary network effects (network is denied by default).
+      const artifactUnavailable = !!action.artifactPath && result.result.ok && !artifact;
+      const stdout = result.result.data.stdout;
+      const useStdout = artifactUnavailable && typeof stdout === 'string' && !!stdout.trim();
       const resultCode = validationInputsChanged ? 'CHECK_INPUTS_CHANGED'
-        : action.artifactPath && result.result.ok && !artifact ? 'CLI_ARTIFACT_UNAVAILABLE' : undefined;
+        : artifactUnavailable && !useStdout ? 'CLI_ARTIFACT_UNAVAILABLE' : undefined;
       completion = { ...result, ...(artifact ? { artifact } : {}), result: attachCapturedEvidence(this.boundedResult({ ...result.result, ...(resultCode ? { ok: false, code: resultCode } : {}), data: { ...result.result.data, workspaceRevision: workspace.revision, isolated: workspace.isolated,
         outputFiles, outputFilesTruncated, validationInputsChanged, invocation, execution: host ? 'host' : 'sandbox',
+        ...(useStdout ? { artifactStatus: 'CLI_ARTIFACT_UNAVAILABLE' } : {}),
         ...(documentReaderBinding ? { documentReaderBinding } : {}), ...(readingPattern ? { readingPattern } : {}), ...(sandboxReadFailure ? { sandboxReadFailure: true } : {}) } })), workspaceRevision: workspace.revision, isolated: workspace.isolated };
     } catch (error) {
       finishPreparation();
