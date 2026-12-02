@@ -409,7 +409,7 @@ CHECK_MODEL_NAME=YOUR_CHECK_MODEL
 
 未设置 `MAX_TOKENS` 时，每个模型的输出额度都是 384000。实际请求保留原始模型 ID，因此 `deepseek-v4.1-flash` 与 `deepseek-ai/DeepSeek-V4.1-Flash` 都会带上这份额度。显式 `MAX_TOKENS` 优先；`EXTRA_BODY` 里的 `max_tokens` 或 `max_completion_tokens` 会代替自动 `max_tokens`。
 
-非流式请求使用 `stream: false`。`MODEL_HEADERS_TIMEOUT_MS` 控制等待响应头的时长，非流式供应商可能在生成结束后才发送响应头。`MODEL_BODY_TIMEOUT_MS` 控制接收响应体时连续无数据的最长等待时间。环境变量未设置时，两者均为 2,147,483,647 毫秒。部署时按实测生成耗时和可接受的等待时长显式配置。对于实测耗时约 110 秒的月报，可先用 `MODEL_HEADERS_TIMEOUT_MS=300000` 和 `MODEL_BODY_TIMEOUT_MS=60000` 验证。收尾综合沿用这两项配置。更短的工作期限和用户停止仍可取消请求。
+非流式请求使用 `stream: false`。`MODEL_HEADERS_TIMEOUT_MS` 控制等待响应头的时长，非流式供应商可能在生成结束后才发送响应头。`MODEL_BODY_TIMEOUT_MS` 控制接收响应体时连续无数据的最长等待时间。`.env.example` 已填入等待响应头 300 秒、等待响应体数据 60 秒，可用于验证耗时约 110 秒的月报。部署时请按供应商实测耗时调整。两项各自未设置或留空时使用 2,147,483,647 毫秒。收尾综合沿用当前模型配置。更短的工作期限和用户停止仍可取消请求。
 
 希望减少思考带来的延迟时，可显式设置 `MODEL_EXTRA_BODY={"enable_thinking":false}`，也支持各角色的同名后缀。默认不添加该参数；是否降低延迟、是否仍返回 reasoning 由提供商实现决定，不能据此保证完全关闭思考。
 
