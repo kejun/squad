@@ -15,7 +15,6 @@ import { checkModelInput, checkSourceFields, checkSourceReadProblems, readCheckS
 import { modelSignature, resolveModel } from './model-config.js';
 import { initialModelRequestId, providerUsage, publishObservation, type ModelObservation } from './measurement.js';
 import { evidenceCloseoutOutput, validWorkOutput, WorkFailure, type WorkAdapter, type WorkOutput, type WorkScope } from './runner.js';
-import { readFinalizationMs } from './task/read-progress.js';
 import { validateConfig, type ArtifactSource, type DiscussionRound, type InputAnalysis, type InputReference, type Intent, type ModelOutputIssue, type ModelService, type TeamConfig } from './types.js';
 import { inputIntentProblems } from './input-intent.js';
 import { validArtifactDrafts, validSummary } from './presentation.js';
@@ -743,16 +742,15 @@ export class OpenAICompatibleAdapter implements WorkAdapter {
       }
       if (stalledEvidence && !finalization) finalization = scope.beginReadFinalization?.();
       const finishEvidence = !!finalization || stalledEvidence || closingEvidence;
-      const now = (this.options.clock ?? Date.now)();
-      if (finishEvidence && (closingEvidence || finalization?.requestUsed || finalization && finalization.deadline <= now)) return evidenceLimitResult();
+      if (finishEvidence && (closingEvidence || finalization?.requestUsed)) return evidenceLimitResult();
       if (finishEvidence) {
         closingEvidence = true;
         repair = undefined;
         latestRewrite = undefined;
       }
-      const attemptDeadline = finishEvidence ? finalization?.deadline ?? now + readFinalizationMs : scope.readProgressDeadline?.();
+      const attemptDeadline = finishEvidence ? undefined : scope.readProgressDeadline?.();
       const requestSignal = attemptDeadline === undefined ? workSignal
-        : AbortSignal.any([workSignal, AbortSignal.timeout(Math.max(0, Math.min(attemptDeadline - now, maximumTimeoutMs)))]);
+        : AbortSignal.any([workSignal, AbortSignal.timeout(Math.max(0, Math.min(attemptDeadline - (this.options.clock ?? Date.now)(), maximumTimeoutMs)))]);
       const assertRequestActive = () => { assertWorkActive(); requestSignal.throwIfAborted(); };
       const allowed: readonly WorkOutput['type'][] = finalizingPartition ? ['answer']
         : finishEvidence ? outputs[work.kind].filter(type => type !== 'help') : outputs[work.kind];
@@ -988,7 +986,7 @@ export class OpenAICompatibleAdapter implements WorkAdapter {
               requirements: { 'invokeSkill.inputs.name': `Provide only the exact selected skill name or selector as a nonempty string of at most ${toolNameMaxLength} characters.` },
             });
             const result = await scope.localTools.invoke({ type: 'describeTool', name: output.inputs.name }, [], workSignal);
-            assertRequestActive();
+            assertWorkActive();
             const inputs = result.code === 'SKILL_INPUT_SCHEMA' ? skillInputJsonSchema(result.data.inputs) : undefined;
             const selected = result.data.name;
             protocol(true);
@@ -1010,7 +1008,7 @@ export class OpenAICompatibleAdapter implements WorkAdapter {
               });
             }
             const result = await scope.localTools.invoke({ type: 'describeCli', ...(inputs as unknown as CliDescriptionInput) }, [], workSignal);
-            assertRequestActive();
+            assertWorkActive();
             protocol(true);
             messages.push({ role: 'assistant', content }, receipt({ type: 'local_tool_result', untrusted: true, ...result }));
             continue;
@@ -1077,7 +1075,7 @@ export class OpenAICompatibleAdapter implements WorkAdapter {
           let operationId: string | undefined;
           const result = await scope.localTools.invoke({ type: 'invokeSkill', name, inputs },
             [...messages.slice(2) as LocalMessage[], actionMessage], workSignal, id => { operationId = id; });
-          assertRequestActive();
+          assertWorkActive();
           if (result.code === 'SKILL_INPUT_INVALID') throw skillInputError(output, name, inputs, result.data);
           protocol(true);
           messages.push(actionMessage, receipt({ type: 'local_tool_result', untrusted: true, ...result, operationId }));
@@ -1101,7 +1099,7 @@ export class OpenAICompatibleAdapter implements WorkAdapter {
           }
           let operationId: string | undefined;
           const result = await scope.localTools.invoke(output, messages.slice(2) as LocalMessage[], workSignal, id => { operationId = id; });
-          assertRequestActive();
+          assertWorkActive();
           const canonical = result.data.sourceOperationId;
           const requestedSource = output.type === 'readEvidence' ? output.sourceOperationId : undefined;
           observeEvidenceReceipt(result, requestedSource && typeof canonical === 'string' ? canonical : requestedSource);
@@ -1120,7 +1118,7 @@ export class OpenAICompatibleAdapter implements WorkAdapter {
               if (Object.keys(output).some(key => key !== 'type' && !fields.includes(key))) invalid.push('additionalProperties');
               if (invalid.length || !validWebSearchInput(output)) throw new ToolActionValidationError(toolType, invalid, output, fields);
               protocol(true);
-              text = (await scope.webSearch({ query: output.query, ...(output.limit === undefined ? {} : { limit: output.limit }) }, requestSignal)).text;
+              text = (await scope.webSearch({ query: output.query, ...(output.limit === undefined ? {} : { limit: output.limit }) }, workSignal)).text;
             } else {
               if (!canFetchWeb) throw new WorkFailure('WEB_TOOLS_NOT_ALLOWED');
               const fields = ['url', 'offset', 'format'];
@@ -1128,18 +1126,18 @@ export class OpenAICompatibleAdapter implements WorkAdapter {
               if (Object.keys(output).some(key => key !== 'type' && !fields.includes(key))) invalid.push('additionalProperties');
               if (invalid.length || !validWebFetchInput(output)) throw new ToolActionValidationError(toolType, invalid, output, fields);
               protocol(true);
-              const fetched = await scope.webFetch({ url: output.url, ...(output.offset === undefined ? {} : { offset: output.offset }), ...(output.format === undefined ? {} : { format: output.format }) }, requestSignal);
+              const fetched = await scope.webFetch({ url: output.url, ...(output.offset === undefined ? {} : { offset: output.offset }), ...(output.format === undefined ? {} : { format: output.format }) }, workSignal);
               text = fetched.text; hostEvidence = fetched.hostEvidence;
             }
           } catch (error) {
-            assertRequestActive();
+            assertWorkActive();
             const code = error instanceof WorkFailure && !error.resultUncertain ? recoverableWebFailure(toolType, error.message) : undefined;
             if (!code || !scope.recordToolFailure) throw error;
             scope.recordToolFailure({ tool: toolType, code });
             messages.push({ role: 'assistant', content }, receipt({ type: `${toolType}_result`, untrusted: true, ok: false, code, acquired: false }));
             continue;
           }
-          assertRequestActive();
+          assertWorkActive();
           if (hostEvidence?.status === 'acquired') { stalledReads = 0; stalledSource = undefined; }
           const sourceError = webAcquisitionError(hostEvidence);
           const result = sourceError ? { ok: false, code: sourceError, acquired: false,
@@ -1157,14 +1155,14 @@ export class OpenAICompatibleAdapter implements WorkAdapter {
           protocol(true);
           let result;
           try {
-            result = { results: await scope.findSkills(output.query as string, requestSignal) };
+            result = { results: await scope.findSkills(output.query as string, workSignal) };
           } catch (error) {
             if (!(error instanceof WorkFailure) || error.resultUncertain || error.transient
               || error.code === 'SKILL_SEARCH_HTTP_401' || error.code === 'SKILL_SEARCH_HTTP_403'
               || !/^SKILL_SEARCH_(?:INVALID_RESPONSE|HTTP_[1-5][0-9]{2})$/.test(error.code ?? '')) throw error;
             result = { ok: false, code: error.code };
           }
-          assertRequestActive();
+          assertWorkActive();
           messages.push({ role: 'assistant', content }, receipt({ type: 'skillSearchResults', untrusted: true, ...result }));
           continue;
         }

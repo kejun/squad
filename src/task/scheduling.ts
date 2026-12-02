@@ -13,7 +13,7 @@ export const windowExpiryUnobserved = (c: TaskContext) => c.outcome === null && 
 export function readFinalizationWake(c: TaskContext, work: Intent, at: number): number | undefined {
   const wake = readProgressWake(work, at);
   if (wake === undefined) return;
-  if (c.stopped || c.outcome !== null || taskHumanGate(c) || localUnsettled(work)
+  if (c.stopped || c.outcome !== null || taskHumanGate(c) || localUnsettled(work) || work.toolLoop?.pending
     || work.epoch !== c.epoch || work.goalVersion !== c.goalVersion || windowExpired(c, at)
     || work.deadline !== null && at >= work.deadline) return;
   return wake;

@@ -10,6 +10,9 @@ import { requiredResources, missingResourceAcquisitions, resourceAcquisitionSour
 import { ResilientPartitionModel } from './partition-resilience-model-fixture.js';
 import { deliveryEvidence } from '../src/task/evidence.js';
 import { publicationIds } from '../src/task/delivery.js';
+import { readFinalizationReason, readStallMs } from '../src/task/read-progress.js';
+import { readFinalizationWake } from '../src/task/scheduling.js';
+import { nextToolCallId } from '../src/task/tool-loop.js';
 import type { Intent, TaskEvent } from '../src/types.js';
 
 export const documentFive = { kind: 'document', service: 'documents.example', namespace: 'team', id: 'five' } as const satisfies ResourceIdentity;
@@ -62,6 +65,40 @@ export function recordWebObservation(m: LocalModel, options: Partial<Acquisition
     at: m.at, sourceSnapshot: JSON.stringify({ url: documentUrl, content }), ...options });
   const reply = m.send({ type: 'RECORD_ACQUISITION', intentId: work.id, receipt, fence: work, attempt: work.attempt });
   return { receipt, reply };
+}
+
+export function pendingWebCloseout() {
+  const m = new LocalModel(input => { input.config.limits.workTimeoutMs = 600_000; });
+  const first = recordWebObservation(m);
+  assert(first.reply.ok);
+  const work = currentReceiptWork(m);
+  const scope = { intentId: work.id, attempt: work.attempt, fence: work };
+  const callId = nextToolCallId(work);
+  const operationId = `request:${work.id}:${work.attempt}:web_fetch:2`;
+  assert(m.send({ ...scope, type: 'ADMIT_TOOL_CALL', callId, call: { fingerprint: sha(operationId), readOnly: true } }).ok);
+  assert(m.send({ ...scope, type: 'CONSUME', id: operationId, capability: 'web_fetch' }).ok);
+  return () => {
+    m.at += readStallMs + 1;
+    const wake = readFinalizationWake(m.c, currentReceiptWork(m), m.at);
+    const close = m.send({ ...scope, type: 'BEGIN_READ_FINALIZATION' });
+    const content = '第二次请求核验到的新正文';
+    const receipt = observeResourceAcquisition({ ...first.receipt, id: `${operationId}:host-reading`, operationId,
+      requestHash: sha(operationId), content, contentHash: sha(content), at: m.at,
+      sourceSnapshot: JSON.stringify({ url: documentUrl, content }), executionSucceeded: true });
+    assert(m.send({ ...scope, type: 'RECORD_ACQUISITION', receipt }).ok);
+    assert(m.send({ ...scope, type: 'OBSERVE_TOOL_CALL', callId, observation: { digest: sha(content), useful: true, progress: true } }).ok);
+    const settled = currentReceiptWork(m);
+    return { wake, close, reason: readFinalizationReason(settled, m.at), after: settled.readProgress?.lastAdvancedAt, settledAt: m.at,
+      saved: settled.hostAcquisitions?.some(item => item.id === receipt.id && item.content === content) };
+  };
+}
+
+export function assertPendingWebCloseout(result: ReturnType<ReturnType<typeof pendingWebCloseout>>) {
+  assert.equal(result.wake, undefined);
+  assert.equal(result.close.code, 'TOOL_CALL_PENDING');
+  assert.equal(result.saved, true);
+  assert.equal(result.after, result.settledAt);
+  assert.equal(result.reason, undefined);
 }
 
 export function submitReceiptCandidate(m: LocalModel, content = '文档五的报告') {

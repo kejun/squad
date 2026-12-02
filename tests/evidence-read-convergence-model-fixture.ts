@@ -4,7 +4,7 @@ import { resolveLocalResourcePolicy } from '../src/local-resource-policy.js';
 import { readExplorationLimit, readFinalizationReason, readStallMs } from '../src/task/read-progress.js';
 import { readFinalizationWake } from '../src/task/scheduling.js';
 import { taskPhase } from '../src/task.machine.js';
-import type { LocalAction, LocalToolResult } from '../src/local-operation.js';
+import type { HostApproval, LocalAction, LocalToolResult } from '../src/local-operation.js';
 import { requestPageOperation, settlePageOperation } from './evidence-pagination-model-fixture.js';
 import { LocalModel } from './local-model-fixture.js';
 
@@ -70,10 +70,10 @@ function handoff(m: LocalModel, requestId: string) {
   assert.equal((result.data.evidence as { completeness: string }).completeness, 'truncated');
   assert.equal(readFinalizationReason(current(m), m.at), 'coverageComplete');
   assert(close(m).ok);
-  const finalAt = current(m).readProgress!.finalization!.deadline;
+  const finalization = structuredClone(current(m).readProgress!.finalization);
   m.at++;
   assert(close(m).ok);
-  assert.equal(current(m).readProgress!.finalization!.deadline, finalAt);
+  assert.deepEqual(current(m).readProgress!.finalization, finalization);
   assert.equal(reserve(m).code, 'READ_FINALIZATION_REQUIRED');
   assert(reserve(m, true).ok);
   assert.equal(reserve(m, true).code, 'READ_FINALIZATION_UNAVAILABLE');
@@ -93,6 +93,27 @@ function handoff(m: LocalModel, requestId: string) {
   assert(!m.send({ type: 'RECORD_RESULT', workId: m.work.id, requestId: 'inspect', resultId: 'after-stop',
     status: 'partial', answer: '已有证据', fence: m.work }).ok);
   assert.equal(m.c.results.length, 0);
+}
+
+// A restored, unused closeout keeps its single authorized synthesis after the old stage timer elapsed.
+{
+  const m = model();
+  command(m, 'legacy-closeout-source', 'reader', '已保存资料');
+  delegate(m, ['legacy-closeout-source']);
+  page(m, 'legacy-closeout-page', 'legacy-closeout-source');
+  assert(close(m).ok);
+  const oldStageDeadline = m.at + 30_000;
+  Object.assign(current(m).readProgress!.finalization!, { deadline: oldStageDeadline });
+  m.at = oldStageDeadline + 1;
+  assert(m.send({ type: 'RECOVER', config: m.c.config }).ok);
+  assert(m.send({ type: 'CLAIM', intentId: m.work.id }).ok);
+  const before = m.c.usage.ordinary;
+  const authorized = reserve(m, true);
+  assert(authorized.ok, authorized.code);
+  assert.equal(m.c.usage.ordinary - before, 1);
+  assert.equal(reserve(m, true).code, 'READ_FINALIZATION_UNAVAILABLE');
+  m.at = current(m).deadline!;
+  assert.equal(reserve(m, true).code, 'WORK_EXPIRED');
 }
 
 // Captured content identity survives different operation IDs and intervening opaque command routes.
@@ -142,13 +163,13 @@ function handoff(m: LocalModel, requestId: string) {
   const m = model();
   command(m, 'first-capture', 'reader', 'a'.repeat(8001));
   const first = page(m, 'first-page', 'first-capture');
-  assert.equal(current(m).readProgress!.reservations, 0);
+  assert.equal(current(m).readProgress!.operationsWithoutProgress, 0);
   m.at += 10;
   assert(reserve(m).ok);
   const second = page(m, 'second-page', 'first-capture', String(first.data.nextCursor));
   assert(second.ok);
   assert.equal(current(m).readProgress!.lastAdvancedAt, m.at);
-  assert.equal(current(m).readProgress!.reservations, 0);
+  assert.equal(current(m).readProgress!.operationsWithoutProgress, 0);
   m.at += 10;
   command(m, 'replacement-capture', 'reader', 'b'.repeat(8001));
   page(m, 'replacement-page', 'replacement-capture');
@@ -159,12 +180,60 @@ function handoff(m: LocalModel, requestId: string) {
   const duplicate = page(m, 'duplicate-page', 'duplicate-capture');
   assert(duplicate.ok);
   assert.equal(current(m).readProgress!.advances, 3);
+  for (let index = 1; index < readExplorationLimit - 2; index++) command(m, `no-page-${index}`, 'reader', '');
+  assert.equal(current(m).readProgress!.operationsWithoutProgress, readExplorationLimit - 1);
   page(m, 'duplicate-new-page', 'duplicate-capture', String(duplicate.data.nextCursor));
   assert.equal(current(m).readProgress!.advances, 4);
-  const reservationCount = current(m).readProgress!.reservations;
-  for (let i = reservationCount; i < readExplorationLimit; i++) assert(reserve(m).ok);
+  assert.equal(current(m).readProgress!.operationsWithoutProgress, 0);
+  assert.equal(readFinalizationReason(current(m), m.at), undefined);
+}
+
+// The first successful claim counts even if the new operation returns a duplicate body.
+// A pending operation at the threshold can still be approved and reclaimed after recovery.
+{
+  const m = model();
+  command(m, 'initial-source', 'reader', '已有资料');
+  page(m, 'initial-page', 'initial-source');
+  const oldProgress = current(m).readProgress!;
+  delete oldProgress.operationsWithoutProgress;
+  Object.assign(oldProgress, { reservations: readExplorationLimit });
+  assert(reserve(m).ok, 'A mixed old-format reservation count cannot close the new operation counter');
+  for (let count = 1; count < readExplorationLimit; count++) {
+    assert(reserve(m).ok);
+    command(m, `duplicate-${count}`, 'reader', '同一正文');
+    assert.equal(current(m).readProgress?.operationsWithoutProgress, count);
+  }
+
+  const reason = '读取宿主已授权资料';
+  assert(m.request({ type: 'runCli', executable: 'reader', execution: 'host', reason, args: [] }).ok);
+  assert.equal(m.claim(false).code, 'WORKSPACE_BUSY');
+  assert.equal(current(m).readProgress?.operationsWithoutProgress, readExplorationLimit - 1);
+  assert(m.claim().ok);
+  assert.equal(current(m).readProgress?.operationsWithoutProgress, readExplorationLimit);
+  assert.equal(close(m).code, 'LOCAL_OPERATION_PENDING');
+  assert.equal(readFinalizationWake(m.c, current(m), m.at), undefined);
+  const approval: HostApproval = { id: 'limit-approval', digest: 'a'.repeat(64), status: 'pending', expiresAt: 200_000,
+    plan: { executable: '/bin/reader', cwd: '/task', args: [], reason, host: 'test-host', account: 'test-user',
+      workspaceRevision: 'b'.repeat(64), executableHash: 'c'.repeat(64), environmentHash: 'd'.repeat(64) } };
+  assert(m.send({ type: 'LOCAL_APPROVAL_REQUIRED', intentId: m.work.id, operationId: 'op1', sessionId: 'session1', approval, fence: m.work }).ok);
+  assert(m.send({ type: 'RECOVER', config: m.c.config }).ok);
+  m.at += readStallMs + 1;
+  const pending = current(m).localOperations!.at(-1)!;
+  assert.equal(pending.status, 'awaitingApproval');
+  assert(m.send({ type: 'LOCAL_APPROVAL_DECISION', intentId: m.work.id, operationId: pending.id,
+    approvalId: pending.approval!.id, decision: 'approve', fence: m.work }).ok);
+  assert(m.send({ type: 'CLAIM', intentId: m.work.id }).ok);
+  m.work = current(m);
+  assert(m.claim().ok);
+  assert.equal(current(m).localOperations!.at(-1)!.attempt, 2);
+  assert.equal(current(m).readProgress?.operationsWithoutProgress, readExplorationLimit);
+  assert(m.started().ok);
+  assert(m.result().ok);
+  assert.equal(current(m).localOperations!.at(-1)!.status, 'succeeded');
   assert.equal(reserve(m).code, 'READ_FINALIZATION_REQUIRED');
+  assert.equal(m.request().code, 'READ_FINALIZATION_REQUIRED');
   assert.equal(readFinalizationReason(current(m), m.at), 'coverageStalled');
+  assert(close(m).ok);
 }
 
 // An authorized handed-off page contributes to coverage without advancing the new work.

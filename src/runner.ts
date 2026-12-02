@@ -675,10 +675,6 @@ export class WorkRunner {
         const remaining = Math.min(work.deadline ?? Infinity, retryDeadline ?? Infinity) - this.clock();
         const maxWait = Number.isFinite(remaining) ? remaining : this.engine.config.limits.workTimeoutMs;
         const signal = AbortSignal.any([controller.signal, externalSignal, AbortSignal.timeout(Math.max(1, Math.min(maxWait, 2_147_483_647)))]);
-        const withProgressDeadline = () => {
-          const due = scope.readProgressDeadline?.();
-          return due === undefined ? signal : AbortSignal.any([signal, AbortSignal.timeout(Math.max(0, Math.min(due - this.clock(), 2_147_483_647)))]);
-        };
         const expireRetry = () => {
           const response = send({ type: 'LOCAL_RETRY_EXPIRED', id: `host-retry-expiry:${operationId}`, at: this.clock(), intentId: work.id, operationId });
           if (!response.ok) throw new WorkFailure(response.code);
@@ -691,13 +687,6 @@ export class WorkRunner {
           const member = currentWork(savedContext);
           op = member.localOperations?.find(o => o.id === operationId);
           if (!op) throw new WorkFailure('LOCAL_OPERATION_MISSING');
-          if (op.status === 'queued' && readFinalizationReason(member, this.clock())) {
-            const result = { ok: false, code: 'READ_FINALIZATION_REQUIRED', data: {} };
-            const rejected = send({ type: 'LOCAL_REJECTED', id: `read-cutoff:${op.id}:${work.attempt}`, at: this.clock(), intentId: work.id,
-              operationId: op.id, parentAttempt: op.parentAttempt, result });
-            if (!rejected.ok) throw new WorkFailure(rejected.code);
-            return result;
-          }
           externalSignal.throwIfAborted();
           if (['succeeded', 'failed', 'cancelled'].includes(op.status) && op.result) {
             if (op.action.type === 'readEvidence' && op.result.ok && unavailableWebEvidenceIds(savedContext,
@@ -730,13 +719,17 @@ export class WorkRunner {
             const result = { ok: false, code: claim.response.code, data: {} };
             const rejected = send({ type: 'LOCAL_REJECTED', id: `local-reject:${randomUUID()}`, at: this.clock(), intentId: work.id,
               operationId: op.id, parentAttempt: op.parentAttempt, result });
-            if (rejected.ok && (op.hostRetryRequestId || isSavedRead(op.action) && ['EVIDENCE_UNAVAILABLE', 'ARTIFACT_UNAVAILABLE'].includes(result.code))) return result;
+            if (rejected.ok && (op.hostRetryRequestId || result.code === 'READ_FINALIZATION_REQUIRED'
+              || isSavedRead(op.action) && ['EVIDENCE_UNAVAILABLE', 'ARTIFACT_UNAVAILABLE'].includes(result.code))) return result;
             throw new WorkFailure(claim.response.code);
           }
-          try { await runtime.waitForWorkspace(waitKey!, generation, withProgressDeadline()); }
+          const due = op.attempt === 0 ? scope.readProgressDeadline?.() : undefined;
+          const waitSignal = due === undefined ? signal
+            : AbortSignal.any([signal, AbortSignal.timeout(Math.max(0, Math.min(due - this.clock(), 2_147_483_647)))]);
+          try { await runtime.waitForWorkspace(waitKey!, generation, waitSignal); }
           catch (error) {
             if (retryDeadline !== undefined && this.clock() >= retryDeadline && !controller.signal.aborted && !externalSignal.aborted) continue;
-            if (!controller.signal.aborted && readFinalizationReason(currentWork(), this.clock())) continue;
+            if (op.attempt === 0 && !controller.signal.aborted && readFinalizationReason(currentWork(), this.clock())) continue;
             throw error;
           }
         }
@@ -760,7 +753,7 @@ export class WorkRunner {
             execution = { result, settled: true, effectsKnown: true };
           } else {
             enteredRuntime = true;
-            execution = await runtime.execute(currentWork(), operation, withProgressDeadline(), metadata => {
+            execution = await runtime.execute(currentWork(), operation, signal, metadata => {
               if (!localEnabled(this.engine.config, work.target) || !hostRetrySourceAllowed(context, operation, this.engine.config))
                 throw new LocalToolError('LOCAL_TOOLS_DISABLED');
               if (metadata.hostRead && (metadata.hostRead.configVersion !== this.engine.config.version
@@ -948,10 +941,16 @@ export class WorkRunner {
       } satisfies LocalWorkTools, enumerable: true });
     }
     const executeAdapter = async (): Promise<WorkOutput> => {
+      const local = scope.localTools;
+      const pendingOperationId = local?.checkpoint?.pendingOperationId;
+      // A recovered claim may settle or advance coverage before a new model request is needed.
+      if (local && pendingOperationId && readFinalizationReason(currentWork(), this.clock())) {
+        await local.resume(pendingOperationId, controller.signal);
+      }
       const finalization = scope.readFinalization?.();
       if (finalization) {
         if (work.kind === 'tool') throw new WorkFailure('TOOL_LOOP_FINALIZATION_REQUIRED');
-        if (!this.adapter.supportsReadFinalization || finalization.requestUsed || finalization.deadline <= this.clock())
+        if (!this.adapter.supportsReadFinalization || finalization.requestUsed)
           return evidenceCloseoutOutput(work, scope);
       } else scope.authorizeAdditionalRequest(initialModelRequestId);
       const response = work.kind === 'tool'

@@ -79,6 +79,14 @@ function timeoutOf(label: string): { headersTimeout?: string; bodyTimeout?: stri
 Given('模型{string}且客户端时限为{string}', slow, async function (this: SpecWorld, wait: string, limit: string) {
   fixtures.set(this, await new ModelTimeoutFixture({ ...waitOf(wait), ...timeoutOf(limit) }).start());
 });
+Given('一次证据综合待发且模型{string}的传输时限为{string}', slow, async function (this: SpecWorld, wait: string, limit: string) {
+  const fixture = await new ModelTimeoutFixture({ ...waitOf(wait), ...timeoutOf(limit) }).start();
+  fixtures.set(this, fixture);
+  const { h } = fixture;
+  const owner = h.claim('owner');
+  assert(h.engine.beginReadFinalization(h.room, h.task, owner, 'evidenceProtocol').ok);
+  h.engine.recover(h.room);
+});
 When('成员通过真实传输请求模型', slow, async function (this: SpecWorld) {
   const fixture = fixtures.get(this);
   assert(fixture);
@@ -95,6 +103,19 @@ Then('传输结果应为{string}', async function (this: SpecWorld, expected: st
     return rejectPartial(this);
   }
   throw new Error(`未知传输结果：${expected}`);
+});
+Then('综合应转为已有材料结算且不再次请求模型', async function (this: SpecWorld) {
+  const fixture = fixtures.get(this);
+  assert(fixture);
+  await waitUntilClosed(fixture);
+  const report = fixture.report();
+  assert.equal(report.requests.length, 1);
+  assert.equal(report.closedBeforeResponse, true);
+  assert.equal(report.retries, 0);
+  assert.equal(report.candidate, null);
+  assert.match(report.reason, /证据读取已停止/);
+  const received = report.requests[0] as { messages?: { content: string }[] };
+  assert(received.messages?.some(message => message.content.includes('evidence_read_limit')));
 });
 function acceptComplete(world: SpecWorld): void {
   const report = reports.get(world);

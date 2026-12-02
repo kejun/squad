@@ -159,6 +159,7 @@ export function permissionProblem(c: TaskContext, e: TaskEvent): string | null {
       if (windowExpired(c, e.at)) return 'WINDOW_EXPIRED';
       if (work.deadline !== null && e.at >= work.deadline) return 'WORK_EXPIRED';
       if (localUnsettled(work)) return 'LOCAL_OPERATION_PENDING';
+      if (work.toolLoop?.pending) return 'TOOL_CALL_PENDING';
       if (taskHumanGate(c)) return 'HUMAN_GATE_REQUIRED';
       return readFinalizationReason(work, e.at) || e.reason === 'evidenceProtocol' && ['owner', 'assistance', 'facilitator', 'check'].includes(work.kind)
         ? null : 'READ_FINALIZATION_NOT_REQUIRED';
@@ -183,7 +184,7 @@ export function permissionProblem(c: TaskContext, e: TaskEvent): string | null {
       if (e.readFinalization) {
         const finalization = i.readProgress?.finalization;
         if (!e.fence || e.attempt !== i.attempt || c.outcome !== null || e.capability || !finalization
-          || finalization.requestUsed || e.at >= finalization.deadline) return 'READ_FINALIZATION_UNAVAILABLE';
+          || finalization.requestUsed) return 'READ_FINALIZATION_UNAVAILABLE';
         if (localUnsettled(i)) return 'LOCAL_OPERATION_PENDING';
         if (taskHumanGate(c)) return 'HUMAN_GATE_REQUIRED';
         return requestBudgetProblem(c, i);

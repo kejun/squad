@@ -6,15 +6,13 @@ import type { ToolLoopFinalization } from './tool-loop.js';
 
 export const readExplorationLimit = 8;
 export const readStallMs = 90_000;
-export const readFinalizationMs = 30_000;
 export type ReadFinalizationReason = 'coverageComplete' | 'duplicateRead' | 'coverageStalled' | 'deadline' | 'evidenceProtocol' | ToolLoopFinalization;
 export interface ReadFinalization {
   reason: ReadFinalizationReason;
-  deadline: number;
   requestUsed: boolean;
 }
 export interface ReadProgress {
-  reservations: number;
+  operationsWithoutProgress?: number;
   duplicateOutputs: number;
   lastAdvancedAt?: number;
   advances?: number;
@@ -27,7 +25,7 @@ function tracksReads(work: Intent): boolean {
 }
 
 function readProgress(work: Intent): ReadProgress {
-  return work.readProgress ??= { reservations: 0, duplicateOutputs: 0 };
+  return work.readProgress ??= { duplicateOutputs: 0 };
 }
 
 export function activateReadProgress(work: Intent, at: number, action?: LocalAction): void {
@@ -52,9 +50,10 @@ export function inheritClosedReadScope(c: TaskContext, work: Intent): void {
   work.readProgress.finalization!.requestUsed = true;
 }
 
-export function reserveReadExploration(work: Intent): void {
+export function countReadOperation(work: Intent): void {
   const progress = work.readProgress;
-  if (progress?.lastAdvancedAt !== undefined && !progress.finalization) progress.reservations++;
+  if (progress?.lastAdvancedAt !== undefined && !progress.finalization)
+    progress.operationsWithoutProgress = (progress.operationsWithoutProgress ?? 0) + 1;
 }
 
 export function readFinalizationReason(work: Intent, at: number): ReadFinalizationReason | undefined {
@@ -64,13 +63,13 @@ export function readFinalizationReason(work: Intent, at: number): ReadFinalizati
   if (work.toolLoop?.stopReason) return work.toolLoop.stopReason;
   if (!progress) return;
   if (progress.duplicateOutputs >= 2) return 'duplicateRead';
-  if (progress.reservations >= readExplorationLimit) return 'coverageStalled';
+  if ((progress.operationsWithoutProgress ?? 0) >= readExplorationLimit) return 'coverageStalled';
   if (progress.lastAdvancedAt !== undefined && at >= progress.lastAdvancedAt + readStallMs) return 'deadline';
 }
 
 export function beginReadFinalization(work: Intent, at: number, protocolFailure?: 'evidenceProtocol'): void {
   const reason = readFinalizationReason(work, at) ?? protocolFailure;
-  if (reason) readProgress(work).finalization ??= { reason, deadline: Math.min(work.deadline ?? Infinity, at + readFinalizationMs), requestUsed: false };
+  if (reason) readProgress(work).finalization ??= { reason, requestUsed: false };
 }
 
 export function readProgressWake(work: Intent, at: number): number | undefined {
@@ -116,7 +115,7 @@ function advance(work: Intent, at: number): void {
   const progress = readProgress(work);
   progress.lastAdvancedAt = at;
   progress.advances = (progress.advances ?? 0) + 1;
-  progress.reservations = 0;
+  progress.operationsWithoutProgress = 0;
   progress.duplicateOutputs = 0;
 }
 

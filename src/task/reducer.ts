@@ -25,7 +25,7 @@ import { ownerWebRecoveryExhausted, recordToolFailure } from './tool-recovery.js
 import { ensureResilience, openHumanGate, decideHumanGate, executionNotStarted, freezeIncomplete, taskHumanGate, directTaskGate, answerTaskGate, syncLocalApprovalGate, recordApprovalExplanation, requiredHumanFailure, modelServiceFailureCode, authorizationFailure,
   windowExpired, requestNewWindow, archiveFrozen, beginManualContinuation, replaceProcessingWindow, adoptCleanup, settleCleanup, resiliencePolicy, processingWindow, safeFailureRetry, requeueSafeWork, settleRepairCoordination } from './resilience.js';
 import { recordAcquisition, resourceAcquisitionProblem } from '../resource-acquisition.js';
-import { activateReadProgress, beginReadFinalization, observeReadAcquisition, observeSettledRead, reserveReadExploration } from './read-progress.js';
+import { activateReadProgress, beginReadFinalization, observeReadAcquisition, observeSettledRead } from './read-progress.js';
 import { applyToolLoopEvent, retireToolLoopAdmission } from './tool-loop.js';
 import { savedEvidenceArtifactSource } from './evidence-artifact.js';
 
@@ -108,7 +108,6 @@ export function reduce(original: TaskContext, e: TaskEvent): TaskContext {
     applyLocalEvent(c, saveEvidenceArtifact(c, saveCliArtifact(c, local, work!), work!));
     if (work && work.epoch === c.epoch && work.goalVersion === c.goalVersion && !c.stopped && c.outcome === null) {
       if (local.type === 'LOCAL_REQUEST') activateReadProgress(work, e.at, local.action);
-      if (local.type === 'LOCAL_CLAIM') reserveReadExploration(work);
       if (local.type === 'LOCAL_RESULT' && local.settled && local.effectsKnown) observeSettledRead(c, work, local.operationId, e.at);
     }
     if (c.resilience?.frozen && work) {
@@ -555,7 +554,6 @@ export function reduce(original: TaskContext, e: TaskEvent): TaskContext {
         if (hasDeliveryRetryPermit(c, work)) c.deliveryCycle!.retry!.status = 'used';
       } else if ((work.requestCount > 0 || e.readFinalization) && work.bucket !== 'none') c.usage[work.bucket]++;
       if (e.readFinalization) work.readProgress!.finalization!.requestUsed = true;
-      else reserveReadExploration(work);
       work.requestCount++;
       syncLocalApprovalGate(c, e);
       break;

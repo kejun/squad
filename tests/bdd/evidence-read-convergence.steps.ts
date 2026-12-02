@@ -1,9 +1,12 @@
 import assert from 'node:assert/strict';
 import { After, Given, Then, When } from '@cucumber/cucumber';
 import { EvidenceReadConvergenceFixture } from '../evidence-read-convergence-fixture.js';
+import { assertPendingWebCloseout, pendingWebCloseout } from '../execution-receipts-model-fixture.js';
 import type { SpecWorld } from './steps.js';
 
 const fixtures = new WeakMap<SpecWorld, EvidenceReadConvergenceFixture>();
+const webPending = new WeakMap<SpecWorld, ReturnType<typeof pendingWebCloseout>>();
+const webSettled = new WeakMap<SpecWorld, ReturnType<ReturnType<typeof pendingWebCloseout>>>();
 function fixture(world: SpecWorld) { const current = fixtures.get(world); assert(current); return current; }
 
 After(async function (this: SpecWorld) { await fixtures.get(this)?.close(); });
@@ -29,6 +32,20 @@ When('模型交替调用本地命令网页和网关且成功回执始终无新�
 Then('达到无进展界限后应停止取证并保留已有材料', async function (this: SpecWorld) { await fixture(this).assertOpaqueBound(); });
 
 Then('收尾结果无效时应直接按已有证据和缺口结算', function (this: SpecWorld) { fixture(this).assertDeterministicResult(); });
+
+Given('只读取证已使用七项无进展操作且第八项操作正在等待宿主批准', async function (this: SpecWorld) {
+  const current = await EvidenceReadConvergenceFixture.create('terminal');
+  fixtures.set(this, current);
+  await current.reachClaimLimitApproval();
+});
+
+When('服务重启后用户批准第八项操作且回执仍未增加可信覆盖', async function (this: SpecWorld) {
+  await fixture(this).recoverAndApproveClaimLimit();
+});
+
+Then('第八项操作应结算并保留回执', function (this: SpecWorld) { fixture(this).assertClaimLimitReceipt(); });
+
+Then('系统应在累计八项操作后收尾且不启动新的取证操作', function (this: SpecWorld) { fixture(this).assertClaimLimitCloseout(); });
 
 Given('协助工作分配了可完整查读的多页证据', async function (this: SpecWorld) {
   fixtures.set(this, await EvidenceReadConvergenceFixture.create('multiple'));
@@ -73,3 +90,7 @@ Given('协助者已对指定证据结算部分结果', async function (this: Spe
 When('负责人再次自动分派同一批证据', async function (this: SpecWorld) { await fixture(this).delegateSameEvidenceAgain(); });
 
 Then('应保留原部分结果并结算本次协助且不再次调用协助模型或启动命令', function (this: SpecWorld) { fixture(this).assertSameEvidenceNotReopened(); });
+
+Given('工作已有证据进展且新网页取证已获准', function (this: SpecWorld) { webPending.set(this, pendingWebCloseout()); });
+When('网页回执在无进展期限之后返回并确认新证据', function (this: SpecWorld) { webSettled.set(this, webPending.get(this)!()); });
+Then('收尾应等待这次取证结算并接受已验证的新进展', function (this: SpecWorld) { assertPendingWebCloseout(webSettled.get(this)!); });

@@ -82,7 +82,7 @@ export async function assertDenialCloseout({ model, receipt }: ReturnType<typeof
   const unavailableEvidenceIds = unavailableWebEvidenceIds(model.c, new Set([oldPage.sourceOperationId]));
   assert.deepEqual(unavailableEvidenceIds, [receipt.id]);
   const scope: WorkScope = { receiptSources: () => ({ operations, acquisitions: [], unavailableEvidenceIds }),
-    readFinalization: () => ({ reason: 'evidenceProtocol', deadline: 100, requestUsed: false }),
+    readFinalization: () => ({ reason: 'evidenceProtocol', requestUsed: false }),
     authorizeAdditionalRequest: (_id, purpose) => assert.equal(purpose, 'readFinalization'),
     findSkills: async () => assert.fail('Unexpected skill search'),
     webSearch: async () => assert.fail('Unexpected Web search'), webFetch: async () => assert.fail('Unexpected Web fetch'),

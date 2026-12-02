@@ -3,7 +3,7 @@ import { artifactForWork } from './task/delivery.js';
 import { hostSessionMatches } from './host-session.js';
 import { evidencePageFeedback, evidenceSource, selectEvidenceReadPosition, type EvidenceStream } from './task/evidence.js';
 import { verificationActionProblem } from './task/verification.js';
-import { readFinalizationReason } from './task/read-progress.js';
+import { countReadOperation, readFinalizationReason } from './task/read-progress.js';
 import { repeatedCliFailures } from './cli-failure.js';
 import { unconfinedEffectsKey, type ResourceLease } from './local-resource-policy.js';
 import { savedToolCallPurpose } from './tool-call-purpose.js';
@@ -308,7 +308,7 @@ export function localEventProblem(c: TaskContext, e: TaskEvent, budget: (work: I
     const problem = localParentProblem(c, work, e.at, event.parentAttempt);
     if (problem) return problem;
     if (!e.fence || e.fence.epoch !== work.epoch || e.fence.goalVersion !== work.goalVersion) return 'STALE_FENCE';
-    if (readFinalizationReason(work, e.at)) return 'READ_FINALIZATION_REQUIRED';
+    if ((event.type === 'LOCAL_REQUEST' || !op?.attempt) && readFinalizationReason(work, e.at)) return 'READ_FINALIZATION_REQUIRED';
   }
   switch (event.type) {
     case 'LOCAL_REQUEST':
@@ -475,6 +475,7 @@ export function applyLocalEvent(c: TaskContext, e: TaskEvent & LocalEvent): void
         c.usage.ordinary++;
         if (op!.hostRetryRequestId) op!.executionCharged = true;
       }
+      if (op!.attempt === 0 && c.outcome === null) countReadOperation(work);
       op!.status = 'claimed'; op!.sessionId = e.sessionId; op!.parentAttempt = work.attempt; op!.attempt++;
       delete op!.preparedAt;
       delete op!.workspaceWait;
