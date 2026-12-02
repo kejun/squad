@@ -13,7 +13,7 @@ const faults=[
   'drop-web-result',
   'SessionEvidence',
   `messages.push({ role: 'assistant', content }, receipt({
-            type: \`\${toolType}_result\`, untrusted: true, ...result, ...(hostEvidence ? { hostEvidence } : {}),
+            type: \`\${toolType}_result\`, untrusted: true, ...result, ...(hostEvidence ? { hostEvidence } : {}), ...(savedWindow ? { savedWindow } : {}),
           }));`,
   "messages.push({ role: 'assistant', content });",
  ],
