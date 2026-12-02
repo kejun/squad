@@ -8,7 +8,7 @@ import { metadataTerms } from './tool-recommendation.js';
 
 const candidateLimit = 3;
 const candidateMessageBytes = 2048;
-const discoveryTimeMs = 75;
+const discoveryTimeMs = 10_000;
 const workerStartupTimeMs = 5_000;
 const maxPendingHostQueries = 16;
 const asciiName = /[A-Za-z0-9][A-Za-z0-9._+-]*/g;

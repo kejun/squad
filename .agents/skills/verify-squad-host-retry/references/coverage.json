@@ -138,7 +138,7 @@
     "tsconfig.json": "9ad4c5bda65bf5b4ae16005e4df6875114bb49cc345914a943585bec1aa8eac6",
     "src/catalog-bm25.ts": "2707c6242d45ece8d367ceccf2fbb3d5c6d7f2d625807d4b9160483559b95390",
     "src/catalog-bm25-worker.ts": "2159a69346168ac97568f57540c807b55807e959dda8831dd94d7e22479781ae",
-    "src/planning-tool-discovery.ts": "18ea50d7a705efbfa4c9a08610a9305e5933d025b200415180546574d92f7df5",
+    "src/planning-tool-discovery.ts": "71114735a1b08f179c8515af2533c4e4809964deb64f49f1f34643e925f665e0",
     "src/model-tool-schema.ts": "dda541635db81e65daab44e886a2adc30510d980618bfe592f650ff6abb90ce3",
     "src/tool-call-purpose.ts": "d25fc49ef746090f4a6b51be9c616627718708ed23430b3bac3bd62d0d02932a",
     "src/model-work-output-schema.ts": "ea4ef36675051ff06fb89102f6e8040d0d3a2bc1af335461bdb70bf75ef0bc3d"
