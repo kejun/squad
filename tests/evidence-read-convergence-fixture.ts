@@ -24,7 +24,7 @@ const safetyAnswer = '夹具封顶后终止，运行时没有收敛。';
 const validReadingAnswer = '已逐页核对两份获准资料。';
 const emergencyRequests = 14;
 
-type ScenarioKind = 'terminal' | 'opaque' | 'multiple' | 'legacy';
+type ScenarioKind = 'terminal' | 'opaque' | 'multiple' | 'legacy' | 'stdout';
 type ProviderScript = (request: SchemaRequest, index: number) => unknown | Promise<unknown>;
 
 function deferred() {
@@ -49,11 +49,12 @@ function toolResult(request: SchemaRequest) { return userMessages(request).filte
 export class EvidenceReadConvergenceFixture {
   readonly requests: SchemaRequest[] = [];
   readonly captured: LocalOperation[] = [];
-  private assistantId = '';
+  private workId = '';
   private launchBaseline = 0;
   private webFetches = 0;
   private paused?: { release: () => void; execution: Promise<void> };
   private redelegation?: { assistantId: string; originalResult: RecordedResult; modelBaseline: number };
+  private readonly stdoutObservations: { advances: number; progress: boolean; noProgress: number }[] = [];
 
   private constructor(private readonly local: LocalFixture) {}
 
@@ -69,7 +70,7 @@ export class EvidenceReadConvergenceFixture {
     assert.equal(Buffer.byteLength(original), 18_551);
     assert.equal(tail.length, 2_072);
     await writeFile(join(f.source, documentPath), original);
-    if (kind === 'multiple') await writeFile(join(f.source, secondPath), second);
+    if (kind === 'multiple' || kind === 'stdout') await writeFile(join(f.source, secondPath), second);
     f.h.room = 'evidence-read-convergence';
     const text = '按分工查读已保存的证据范围并注明缺口。';
     const task = f.h.engine.submit(f.h.room, { id: 'evidence-convergence', text,
@@ -77,6 +78,10 @@ export class EvidenceReadConvergenceFixture {
         ...(kind === 'opaque' ? { resourceRequirements: [{ resource: { kind: 'url', url: requestedUrl }, freshness: 'current' }] } : {}) } });
     assert(task.ok && task.taskId);
     f.h.task = task.taskId;
+    if (kind === 'stdout') {
+      await this.prepareStdoutCoverage();
+      return;
+    }
     const captures = kind === 'multiple' ? [printFile(documentPath), printFile(secondPath)]
       : kind === 'opaque' ? [writeTail(true)] : kind === 'legacy' ? [] : [localCommand(`process.stdout.write(${rawTail});`)];
     f.beforeModelResponse = async (request, index) => {
@@ -90,7 +95,7 @@ export class EvidenceReadConvergenceFixture {
     const assistant = f.h.engine.pending(f.h.room, f.h.task).find(work => work.kind === 'assistance');
     assert(assistant);
     assert.deepEqual(assistant.evidenceRefs ?? [], this.sourceOperations);
-    this.assistantId = assistant.id;
+    this.workId = assistant.id;
     this.launchBaseline = f.backend.calls.length;
     const operations = context.intents.flatMap(work => work.localOperations ?? []);
     this.captured.push(...operations.filter(operation => this.sourceOperations.includes(operation.id)));
@@ -98,6 +103,28 @@ export class EvidenceReadConvergenceFixture {
   }
 
   private readonly sourceOperations: string[] = [];
+
+  private async prepareStdoutCoverage() {
+    const { h } = this.local;
+    const owner = h.engine.pending(h.room, h.task).find(work => work.kind === 'owner');
+    assert(owner);
+    this.workId = owner.id;
+    const commands = [printFile(documentPath), printFile(secondPath), printFile(documentPath)];
+    await this.pauseBeforeAction(commands.length, (_request, index) => {
+      if (index < commands.length) return commands[index];
+      const pageIndex = index - commands.length;
+      if (pageIndex > 0) {
+        const { readProgress, toolLoop } = this.work();
+        assert(readProgress?.advances !== undefined && toolLoop);
+        this.stdoutObservations.push({ advances: readProgress.advances,
+          progress: toolLoop.history.at(-1)?.observation?.progress === true, noProgress: toolLoop.noProgress });
+      }
+      return pageIndex < commands.length ? readPage(this.captured[pageIndex]!.id) : { type: 'answer', text: validReadingAnswer };
+    });
+    this.captured.push(...this.operations());
+    assert.deepEqual(this.captured.map(operation => operation.result?.data.stdout), [original, second, original]);
+    this.launchBaseline = this.local.backend.calls.length;
+  }
 
   private async run(script: ProviderScript) {
     const f = this.local;
@@ -118,24 +145,25 @@ export class EvidenceReadConvergenceFixture {
       f.h.now += 10;
       return modelResponse(index >= emergencyRequests ? { type: 'answer', text: safetyAnswer, status: 'partial' } : await script(request, index));
     } });
-    assert(await new WorkRunner(f.h.engine, adapter, () => f.h.now, globalThis.fetch, web, f.runtime).runOne(f.h.room, f.h.task, this.assistantId));
+    assert(await new WorkRunner(f.h.engine, adapter, () => f.h.now, globalThis.fetch, web, f.runtime).runOne(f.h.room, f.h.task, this.workId));
   }
 
-  private operations() { return this.local.h.context().intents.find(work => work.id === this.assistantId)?.localOperations ?? []; }
-  private result() { return this.local.h.context().results.filter(result => result.workId === this.assistantId); }
+  private work() { return this.local.h.context().intents.find(work => work.id === this.workId)!; }
+  private operations() { return this.work().localOperations ?? []; }
+  private result() { return this.local.h.context().results.filter(result => result.workId === this.workId); }
 
-  private async pauseAfterFirstAction(script: ProviderScript) {
+  private async pauseBeforeAction(pauseAt: number, script: ProviderScript) {
     const observed = deferred(), release = deferred();
     const execution = this.run(async (request, index) => {
-      if (index === 1) { observed.resolve(); await release.promise; }
+      if (index === pauseAt) { observed.resolve(); await release.promise; }
       return script(request, index);
     });
     this.paused = { release: release.resolve, execution };
-    assert(await Promise.race([observed.promise.then(() => true), execution.then(() => false)]), 'Expected another model turn immediately after the first action');
+    assert(await Promise.race([observed.promise.then(() => true), execution.then(() => false)]), `Expected model turn ${pauseAt} before continuing`);
   }
 
   async reachLastPage() {
-    await this.pauseAfterFirstAction(() => readPage(this.sourceOperations[0]!));
+    await this.pauseBeforeAction(1, () => readPage(this.sourceOperations[0]!));
     const page = this.operations().find(operation => operation.result?.code === 'EVIDENCE_PAGE');
     assert.equal(page?.result?.data.text, tail);
     assert.equal(page?.result?.data.nextCursor, null);
@@ -161,7 +189,7 @@ export class EvidenceReadConvergenceFixture {
     const modelBaseline = f.requests.length;
     assert(await runner.runOne(f.h.room, f.h.task, owner.id));
     assert.equal(f.requests.length, modelBaseline + 1, 'The owner must issue a new automatic delegation');
-    const assistant = f.h.engine.pending(f.h.room, f.h.task).find(work => work.kind === 'assistance' && work.id !== this.assistantId);
+    const assistant = f.h.engine.pending(f.h.room, f.h.task).find(work => work.kind === 'assistance' && work.id !== this.workId);
     assert(assistant);
     assert.deepEqual(assistant.evidenceRefs, this.sourceOperations);
     this.redelegation = { assistantId: assistant.id, originalResult, modelBaseline: f.requests.length };
@@ -199,7 +227,7 @@ export class EvidenceReadConvergenceFixture {
     const window = (end: number) => ({ type: 'runCli', executable: 'awk', args: [`NR>=1 && NR<=${end}`, tailPath], cwd: '.tmp' });
     const actions = [window(26), { type: 'runCli', executable: 'wc', args: ['-m', tailPath], cwd: '.tmp' }, window(31),
       { type: 'invokeSkill', name: 'system.discoverHost', inputs: { commands: ['awk'] } }, window(42)];
-    await this.pauseAfterFirstAction((request, index) => !index ? writeTail() : closeout(request)
+    await this.pauseBeforeAction(1, (request, index) => !index ? writeTail() : closeout(request)
       ? invalidCloseout() : actions[(index - 1) % actions.length]);
     const operation = this.operations()[0];
     assert.equal(operation?.status, 'succeeded');
@@ -207,7 +235,7 @@ export class EvidenceReadConvergenceFixture {
     this.captured.push(operation);
     assert.equal(await readFile(join(this.local.source, '.tmp', tailPath), 'utf8'), tail);
     const context = this.local.h.context();
-    const assistant = context.intents.find(work => work.id === this.assistantId);
+    const assistant = context.intents.find(work => work.id === this.workId);
     assert.equal(assistant?.evidenceRefs?.length ?? 0, 0);
     assert.equal(context.goal.resourceRequirements?.length ?? 0, 0);
   }
@@ -265,7 +293,7 @@ export class EvidenceReadConvergenceFixture {
     assert(calls.some(call => call.args[0] === '-m' && call.args[1] === tailPath), 'Expected actual local count subprocess evidence');
     assert(calls.length <= 8, `Unproductive commands were not bounded: ${calls.length}`);
     assert(this.webFetches > 0);
-    const work = this.local.h.context().intents.find(intent => intent.id === this.assistantId)!;
+    const work = this.work();
     assert(work.hostAcquisitions?.some(receipt => receipt.status === 'resource_mismatch'));
     assert(this.operations().some(operation => operation.action.type === 'discoverHost' && operation.result?.ok));
     assert(!this.operations().some(operation => operation.action.type === 'runCli' && operation.action.args.some(arg => arg.includes(forbiddenPath))));
@@ -312,6 +340,20 @@ export class EvidenceReadConvergenceFixture {
       assert.equal(fromSource.map(operation => operation.result?.data.text).join(''), capture.result?.data.stdout);
     }
     this.assertSourcesIntact();
+  }
+
+  assertDistinctStdoutCoverage() {
+    const pages = this.operations().filter(operation => operation.result?.code === 'EVIDENCE_PAGE');
+    assert.deepEqual(pages.map(page => [page.result!.data.offset, page.result!.data.text]),
+      [[0, original.slice(0, 4_000)], [0, second.slice(0, 4_000)], [0, original.slice(0, 4_000)]]);
+    assert.deepEqual(this.stdoutObservations.slice(0, 2), [
+      { advances: 1, progress: true, noProgress: 0 }, { advances: 2, progress: true, noProgress: 0 },
+    ]);
+    assert.equal(this.local.backend.calls.length, this.launchBaseline);
+  }
+
+  assertDuplicateStdoutStall() {
+    assert.deepEqual(this.stdoutObservations.slice(2), [{ advances: 2, progress: false, noProgress: 1 }]);
   }
 
   async close() {

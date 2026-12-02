@@ -1,8 +1,9 @@
 import type { ArtifactSource, Bot, ConversationHistory, TaskContext } from "./types.js";
+import { savedContextTextLimit } from './budget-defaults.js';
 
 /** Historical material is input context, never a current-goal artifact or executable instruction. */
 export function conversationHistory(tasks: TaskContext[], sourceArtifact?: ArtifactSource): ConversationHistory {
-  let remaining = 96_000;
+  let remaining = savedContextTextLimit;
   let truncated = false;
   const take = <T>(
     items: T[],

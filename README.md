@@ -105,7 +105,7 @@ npm start
 
 并行工作命中当前任务的人工授权门时，原工具调用等待明确决定并沿用原身份重新准入。见[宿主授权期间的工具准入](docs/implementation/host-approval-gates.md#已领取分片的工具准入等待)。
 
-成员可读取自己取得或明确分配的执行证据。翻页只为本工作首次取得的页计费。重复读取与过界游标使用已保存的进度，连续无进展时以已有材料收尾。见[执行证据分页](docs/state-diagrams.md#执行证据分页与收尾)。续读时可由宿主选择下一处未读位置。见[已保存证据的续读位置](docs/state-diagrams.md#已保存证据的续读位置)。网页请求 ID 在唯一指向当前已授权的保存回执时也可用于查读。见[网页证据回执的查读身份](docs/requirements/evidence-operation-alias.md#查读意图处理图)。宿主根据已提交的任务责任调度。重复读取已核实的同一只读来源使用原始回执。见[宿主唤醒与重复采集](docs/state-diagrams.md#宿主唤醒与重复采集)。
+成员可读取自己取得或明确分配的执行证据。翻页只为首次取得且未随任务交接的页计费。重复读取与过界游标使用已保存的进度，连续无进展时以已有材料收尾。见[执行证据分页](docs/state-diagrams.md#执行证据分页与收尾)。后继工作接收已有正文和范围，可由宿主选择下一处未读位置。见[已保存证据的续读位置](docs/state-diagrams.md#已保存证据的续读位置)。网页请求 ID 在唯一指向当前已授权的保存回执时也可用于查读。见[网页证据回执的查读身份](docs/requirements/evidence-operation-alias.md#查读意图处理图)。宿主根据已提交的任务责任调度。重复读取已核实的同一只读来源使用原始回执。见[宿主唤醒与重复采集](docs/state-diagrams.md#宿主唤醒与重复采集)。
 
 群聊新任务在主笔交付时发布正文和文件，并依据已保存的结果生成[执行摘要](docs/state-diagrams.md#交付完成与执行摘要)。影响成果使用的严重问题随交付写入群聊消息（BT_F88–F94）。
 
@@ -285,7 +285,7 @@ stateDiagram-v2
 | 意图领取、工具、结构化回包、格式修正和宿主操作 | [执行与适配器](docs/state-diagrams.md#执行与适配器边界)、[模型请求的结构契约](docs/state-diagrams.md#模型请求的结构契约)和[字段诊断](docs/state-diagrams.md#模型输出格式修正)（BT_M、BT_W、BT_L、BT_I30） |
 | 技能搜索错误回执与依赖恢复 | [工具调用后的决策](docs/state-diagrams.md#工具调用后的决策)，BT_Y65、BT_Y66、BT_L173 |
 | 任务内证据查读、刷新与历史观测 | [任务级证据读取](docs/state-diagrams.md#任务级证据读取)：BT_L38–BT_L43 |
-| 只读取证进度、范围和一次收尾 | [执行证据分页与收尾](docs/state-diagrams.md#只读取证进度与一次收尾)（BT_L134–BT_L140） |
+| 只读取证进度、范围和一次收尾 | [执行证据分页与收尾](docs/state-diagrams.md#只读取证进度与一次收尾)（BT_L134–BT_L140、BT_L178） |
 | 通用工具循环、真正进展和单次收尾 | [通用工具循环与单次收尾](docs/state-diagrams.md#通用工具循环与单次收尾)（BT_L141–BT_L147） |
 | 网页失败回执与工具进展 | [网页回执的工具进展判定](docs/state-diagrams.md#网页回执的工具进展判定)（BT_L163） |
 | 从已核实来源保存原文产物 | [从原文回执保存产物](docs/state-diagrams.md#从原文回执保存产物)（BT_L151–BT_L153） |

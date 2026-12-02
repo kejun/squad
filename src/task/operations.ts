@@ -7,7 +7,7 @@ import { renderSourceItems } from '../source-items.js';
 import { capabilities, completeProblem, discussionActive, fence, unresolvedInput } from './facts.js';
 import { currentDeliveryCheck, documentIdentity } from './delivery.js';
 import { resolveModel } from '../model-config.js';
-import { assignedEvidenceRefs } from './evidence.js';
+import { assignedEvidenceRefs, inheritEvidencePages, previousEvidenceOwner } from './evidence.js';
 import { corpusBodiesExceedPage, hierarchicalSummaryPending, summaryHandoffPayload, summaryTop } from './hierarchical-summary.js';
 import { cancelLocalOperations, localEnabled, localPhysicalPending } from '../local-operation.js';
 import { resultAggregationHandoff } from './result-aggregation.js';
@@ -113,12 +113,19 @@ export function owner(c: TaskContext, e: TaskEvent, payload: Record<string, unkn
   const aggregatePayload = summaryPayload ?? resultAggregationHandoff(c);
   // Pending instructions are superseded, not executed in parallel.
   for (const i of c.intents) if (i.kind === 'owner' && i.status === 'pending') i.status = 'cancelled';
-  intent(c, e.at, 'owner', c.owner, aggregatePayload
+  const work = intent(c, e.at, 'owner', c.owner, aggregatePayload
     ? { ...(summaryPayload ? {} : payload), ...aggregatePayload, inputs: c.inputs.filter(note => note.applied) }
     : { ...payload, goal: c.goal, inputs: c.inputs.filter(n => n.applied),
       board: c.board, ...deliveryArtifacts(c, Array.isArray(payload.artifactIds) ? payload.artifactIds as string[] : []), repeat: c.repeat, ...conversationInput(c),
       capabilities: capabilities(c), roster: c.config.bots.map(b => ({ id: b.id, name: b.name, instructions: b.instructions, tools: b.tools })) });
   c.nextCheckAt = e.at + c.config.limits.progressIntervalMs;
+  return work;
+}
+
+export function ownerWithEvidenceHandoff(c: TaskContext, e: TaskEvent, payload: Record<string, unknown>, predecessor?: Intent) {
+  const previousOwner = previousEvidenceOwner(c);
+  const work = owner(c, e, payload);
+  if (work && !work.payload.resultAggregation) inheritEvidencePages(c, work, previousOwner, predecessor);
 }
 
 /** A coordinator may resume the original, settled local-tool conversation. Its
@@ -134,7 +141,7 @@ export function continueOwner(c: TaskContext, e: TaskEvent, reason: string) {
     && work.localOperations?.some(op => op.result && op.finishedAt !== undefined)
     && work.localOperations.every(op => ['succeeded', 'failed', 'cancelled'].includes(op.status))
     && work.deadline !== null && e.at < Math.min(work.deadline, window.hardDeadline, window.repairDeadline ?? Number.MAX_SAFE_INTEGER));
-  if (!resumable) { owner(c, e, { reason }); return; }
+  if (!resumable) { ownerWithEvidenceHandoff(c, e, { reason }, c.intents.find(work => work.id === e.workId)); return; }
   for (const work of c.intents) if (work !== resumable && work.kind === 'owner' && work.status === 'pending') work.status = 'cancelled';
   resumable.deadline = Math.min(resumable.deadline!, window.hardDeadline, window.repairDeadline ?? Number.MAX_SAFE_INTEGER);
   c.trace.push({ event: 'OWNER_CHECKPOINT_RESUMED', at: e.at, detail: JSON.stringify({ workId: resumable.id,

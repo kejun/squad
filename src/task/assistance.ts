@@ -1,6 +1,7 @@
 import { type Assistance, type TaskContext, type TaskEvent } from '../types.js';
 import { activeHelp, capabilities, fence, hasOrdinary, inflight, isBot } from './facts.js';
-import { cancelWork, conversationInput, intent, message, owner, release, saveReports } from './operations.js';
+import { cancelWork, conversationInput, intent, message, owner, ownerWithEvidenceHandoff, release, saveReports } from './operations.js';
+import { inheritEvidencePages, previousEvidenceOwner } from './evidence.js';
 import { modelSignature } from '../model-config.js';
 import { hostRetryReservation } from '../host-retry.js';
 import { taskHumanGate } from './resilience.js';
@@ -27,8 +28,11 @@ function queueHelp(c: TaskContext, e: TaskEvent, id: string, target: string, que
     requestedBy: c.owner, requiredTools, ...(reviewId ? { reviewId } : {}), ...(retryOf ? { retryOf } : {}) };
   c.assists.push(item); c.usage.assists++;
   const reportRefs = new Set([...refs, ...(c.candidate?.artifactIds ?? []), ...c.assists.flatMap(help => help.artifactIds ?? [])]);
-  intent(c, e.at, 'assistance', target, { requestId: id, question, expected, refs, requiredTools, goal: c.goal, board: c.board,
+  const work = intent(c, e.at, 'assistance', target, { requestId: id, question, expected, refs, requiredTools, goal: c.goal, board: c.board,
     artifacts: c.artifacts.filter(a => reportRefs.has(a.id)), ...(conversation ?? conversationInput(c)), instructions: c.config.bots.find(b => b.id === target)?.instructions ?? '', capabilities: capabilities(c) });
+  if (work.evidenceRefs?.length) inheritEvidencePages(c, work, previousEvidenceOwner(c),
+    c.intents.find(predecessor => predecessor.id === e.workId),
+    c.intents.find(predecessor => retryOf !== undefined && predecessor.payload.requestId === retryOf));
   message(c, e, system ? 'facilitator' : c.owner, system ? `已为 ${c.owner} 安排 ${target} 协助：${question}` : question, system ? 'notice' : 'help', { requestId: id, recipient: target });
   c.reason = `Waiting for ${target}: ${id}`;
 }
@@ -214,7 +218,9 @@ export function acceptHelpResult(c: TaskContext, e: Extract<TaskEvent, { type: '
     else advanceReview(c, e, h);
   } else {
     cancelWork(c, e);
-    owner(c, e, { requestId: h.id, resultId: e.resultId, status: e.status, answer, artifactIds, ...(h.reason ? { reason: h.reason } : {}) });
+    const predecessor = c.intents.find(work => work.id === (recorded?.workId ?? e.workId));
+    ownerWithEvidenceHandoff(c, e, { requestId: h.id, resultId: e.resultId, status: e.status, answer, artifactIds,
+      ...(h.reason ? { reason: h.reason } : {}) }, predecessor);
     message(c, e, 'facilitator', `${h.target} 的核查结果已交给 ${c.owner}，已安排继续完善方案。`, 'notice', { requestId: h.id, recipient: c.owner });
   }
 }

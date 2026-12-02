@@ -2,7 +2,8 @@ import { resolveSkillInvocation, withLegacyCatalogPins, type ResidentCatalog, ty
 import { createHash, randomUUID } from 'node:crypto';
 import { deliveryObservations, initialModelRequestId, publishObservation, type ExecutionObservation, type MeasurementSink, type ModelObservation } from './measurement.js';
 import { readSavedArtifact, readSavedEvidence } from './evidence-reader.js';
-import { deliveryCheckEvidence, deliveryEvidence, evidenceIndex, selectEvidenceReadPosition, unreadEvidenceAlternative } from './task/evidence.js';
+import { deliveryCheckEvidence, deliveryEvidence, evidenceIndex, inheritedEvidencePages, savedEvidencePageForModel,
+  selectEvidenceReadPosition, unreadEvidenceAlternative } from './task/evidence.js';
 import { readFinalizationReason, readStallMs, type ReadFinalization } from './task/read-progress.js';
 import { nextToolCallId } from './task/tool-loop.js';
 import { recoverableWebFailure } from './task/tool-recovery.js';
@@ -89,6 +90,7 @@ export interface WorkScope {
   webFetch: WebTools['fetch'];
   /** Settled receipts for request projection. Absent scopes keep the original tool text. */
   receiptSources?(options?: { includeCoverage: boolean }): { operations: readonly LocalOperation[]; acquisitions: readonly HostAcquisition[];
+    inheritedPages?: readonly LocalOperation[];
     unavailableEvidenceIds?: readonly string[];
     coverage?: ReturnType<typeof requiredSourceCoverage> };
   /** Frozen inputs and eligible receipts produced by this check. */
@@ -102,7 +104,7 @@ export class WorkFailure extends Error {
 export function evidenceCloseoutOutput(work: Intent, scope: Pick<WorkScope, 'receiptSources' | 'readFinalization'>): WorkOutput {
   const sources = scope.receiptSources?.();
   const unavailable = new Set(sources?.unavailableEvidenceIds);
-  const receipts = (sources?.operations ?? []).filter(op => op.status === 'succeeded' && op.result?.ok
+  const receipts = [...(sources?.inheritedPages ?? []), ...(sources?.operations ?? [])].filter(op => op.status === 'succeeded' && op.result?.ok
     && (op.action.type !== 'readEvidence' || !unavailable.has(op.action.sourceOperationId))
     && (op.result.code === 'WORKSPACE_TEXT_END' || typeof op.result.data.stdout === 'string' && !!op.result.data.stdout
       || typeof op.result.data.text === 'string' && !!op.result.data.text));
@@ -392,7 +394,8 @@ export class WorkRunner {
       }
       const settle = (after: Intent, { value, options, managedFailure }: ToolLoopProjection) => {
         const progress = !managedFailure && (options?.progress === true || (after.readProgress?.advances ?? 0) > (before.readProgress?.advances ?? 0));
-        const observation = toolLoopOutput(value, { ...options, ...(managedFailure ? { useful: false } : {}), progress })
+        const evidenceWithoutProgress = tool === 'readEvidence' && !progress;
+        const observation = toolLoopOutput(value, { ...options, ...(managedFailure || evidenceWithoutProgress ? { useful: false } : {}), progress })
           ?? { digest: createHash('sha256').update(`unavailable-tool-output:${callId}`).digest('hex'), useful: false, progress };
         return this.engine.observeToolCall(roomId, taskId, work, callId, managedFailure ? { ...observation, managedFailure } : observation);
       };
@@ -560,7 +563,9 @@ export class WorkRunner {
       const referenced = new Set(current.evidenceRefs);
       for (const { action } of operations) if (action.type === 'readEvidence') referenced.add(action.sourceOperationId);
       const unavailableEvidenceIds = unavailableWebEvidenceIds(context, referenced);
+      const inheritedPages = localEnabled(this.engine.config, current.target) ? inheritedEvidencePages(context, current) : [];
       return { operations, acquisitions: savedAcquisitions(context, current.id),
+        ...(inheritedPages.length ? { inheritedPages } : {}),
         ...(unavailableEvidenceIds.length ? { unavailableEvidenceIds } : {}),
         ...(options?.includeCoverage && current.kind === 'owner' ? { coverage: requiredSourceCoverage(context) } : {}) };
     };
@@ -981,6 +986,8 @@ export class WorkRunner {
       if (work.kind !== 'check' && !work.payload.resultAggregation && scope.localTools && localEnabled(this.engine.config, work.target)
         && (work.payload.capabilities as { localTools?: boolean } | undefined)?.localTools === true) {
         work.payload.evidenceIndex = evidenceIndex(context, work);
+        const pages = inheritedEvidencePages(context, work).map(savedEvidencePageForModel).filter(page => page !== undefined);
+        if (pages.length) work.payload.savedEvidencePages = pages;
       }
       if (work.kind === 'owner') {
         work.payload.acceptanceCriteria = acceptanceCriteria(context);

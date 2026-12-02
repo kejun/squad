@@ -113,6 +113,8 @@ export interface Intent extends Fence {
   localSkills?: SkillBinding[];
   /** Task-local settled evidence selected by the host for this assignment. */
   evidenceRefs?: string[];
+  /** Settled page operations from the predecessor, available to this work as read evidence. */
+  inheritedEvidencePageIds?: string[];
   /** Persisted format-repair authorization; never stores the rejected model body. */
   outputRepair?: { count: number; issue: ModelOutputIssue; toolActionUsed?: true };
   /** The independently checked criteria for this work's fixed candidate revision. */
