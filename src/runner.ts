@@ -413,7 +413,7 @@ export class WorkRunner {
       catch (error) {
         if (!this.detached && !controller.signal.aborted && work.replay !== 'unsafe' && !(error instanceof WorkFailure && error.resultUncertain)) {
           const after = currentWork();
-          const webFailure = this.adapter.supportsReadFinalization && (tool === 'web_fetch' || tool === 'web_search')
+          const webFailure = (tool === 'web_fetch' || tool === 'web_search')
             && lastWebRequest?.callId === callId && error instanceof WorkFailure ? recoverableWebFailure(tool, error.message) : undefined;
           if (!localPhysicalPending(after)) {
             const settled = settle(after, { value: { failed: true, code: webFailure ?? (error instanceof WorkFailure ? error.code : undefined) ?? 'TOOL_CALL_FAILED' },

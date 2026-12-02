@@ -76,7 +76,7 @@
     "src/room-deletion-coordinator.ts": "c92ac9a92480c866f66a239dc138d7fa3c0c3f75983911cb1b0a50989337e3d3",
     "src/room-deletion.machine.ts": "0c3612e96d95064146ce9741e7594e44182354d2b3b146202ef71162f293da7c",
     "src/room.machine.ts": "f7d9d37923315e54ef66efc0bcd6469960c39597ff5ad43980dff65076a06350",
-    "src/runner.ts": "a19adc82feef14cf372ed0ae6b6b6db01e7214a0df6e2c03486ae19a063ae6df",
+    "src/runner.ts": "fafbdfeffc9d5c669f60d77e95d3d73e4872d6bc14e4f5fe1fc2048a1cd9a981",
     "src/runtime-ownership.ts": "efd65d030f7d9a13ea767e217f1413c1ee30a23fddd6dc7965ff020e38f9ed58",
     "src/skills.ts": "7439fbc2ffe15ed2915a5c57e9afc678992ebee03491a42e3e72206048dddffa",
     "src/source-artifact.ts": "f327955a96029f7b852982fe72dde4875c24f2a8724cf556285d598467d706ef",
