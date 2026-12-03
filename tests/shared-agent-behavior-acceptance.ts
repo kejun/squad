@@ -12,7 +12,7 @@ import { WorkRunner } from '../src/runner.js';
 import { CloudflareWebTools } from '../src/web-tools.js';
 import { taskHumanGate, processingWindow } from '../src/task/resilience.js';
 import { checkCitationSources, type AcceptanceCriterion, type CheckMaterials, type CriterionJudgment } from '../src/delivery-acceptance.js';
-import type { InputIntentSpec, Intent, TaskContext, TeamConfig } from '../src/types.js';
+import type { Bot, InputIntentSpec, Intent, TaskContext, TeamConfig } from '../src/types.js';
 import { configuration } from './helpers.js';
 import { legacyEffectsAcceptance } from './legacy-effects-acceptance.js';
 import { cancellationDrainAcceptance } from './execution-recovery-acceptance.js';
@@ -82,6 +82,7 @@ export class SharedBehaviorFixture {
 
   private constructor(readonly role: SharedModelRole, readonly mode: Mode, readonly suppliedFacts: string) {
     this.config = configuration({ ordinary: 80, checks: 6, assists: 12, retries: 2, workTimeoutMs: 10_000 });
+    this.config.bots = this.config.bots.map(bot => ({ ...bot, instructions: `${bot.id} 的自定义提示\n${bot.instructions}` }));
     this.config.inputAnalysis = { enabled: role === 'interpretation' || role === 'discussionSummary' };
     this.config.localTools = { enabled: false }; this.config.skillSearch = { enabled: false };
     this.config.webTools = { enabled: mode === 'alternative' || role === 'check' };
@@ -201,7 +202,20 @@ export class SharedBehaviorFixture {
   }
 }
 
-function promptEvidence(requests: RequestRecord[]) {
+export function assertMemberPrompt(system: string, target: string, bots: readonly Bot[]) {
+  const sharedAt = system.indexOf(sharedAgentBehavior);
+  assert(sharedAt >= 0);
+  const expected = bots.find(bot => bot.id === target)?.instructions;
+  if (expected?.trim()) {
+    assert.equal(system.split(expected).length - 1, 1, `The actual request for ${target} must include its original instructions once`);
+    assert(system.indexOf(expected) >= sharedAt + sharedAgentBehavior.length, `The original instructions for ${target} must follow the shared prompt`);
+  }
+  for (const { instructions } of bots) {
+    if (instructions.trim() && instructions !== expected) assert(!system.includes(instructions), `The request for ${target} must not copy another member's instructions into its system prompt`);
+  }
+}
+
+function promptEvidence(requests: RequestRecord[], context: TaskContext) {
   assert(requests.length);
   const prefix = '<shared_agent_behavior>', suffix = '</shared_agent_behavior>';
   for (const request of requests) {
@@ -215,8 +229,11 @@ function promptEvidence(requests: RequestRecord[]) {
       : request.kind === 'check' ? 'check' : request.kind === 'owner' ? 'deliver' : 'answer';
     assert(Object.hasOwn(schema, marker), 'The current role schema must remain in the actual system prompt');
     if (request.kind === 'check') { assert(system.includes('directly fix problems yourself')); assert(system.includes('Never reject work back to its author')); }
+    const work = context.intents.find(item => item.id === request.workId);
+    assert(work, 'The request must point to a saved work item');
+    assertMemberPrompt(system, work.target, context.config.bots);
   }
-  return requests.map(({ kind, workId, systemBytes }) => ({ kind, workId, systemBytes, sharedCopies: 1, schemaPreserved: true }));
+  return requests.map(({ kind, workId, systemBytes }) => ({ kind, workId, systemBytes, sharedCopies: 1, schemaPreserved: true, memberPromptPreserved: true }));
 }
 
 export interface SharedBehaviorProof {
@@ -241,7 +258,7 @@ export async function sharedRoleAcceptance(role: SharedModelRole, mode: Mode = '
     const before = structuredClone(processingWindow(fixture.context()));
     await fixture.execute();
     const context = fixture.context(), targetRequests = fixture.requests.filter(request => request.kind === role);
-    const requests = promptEvidence(fixture.requests);
+    const requests = promptEvidence(fixture.requests, context);
     if (suppliedFacts) assert(targetRequests.some(request => JSON.stringify(request.context).includes(suppliedFacts)), 'The actual model request must contain the supplied case facts');
     assert.equal(targetRequests.length, ['repair', 'confidence', 'plan'].includes(mode) ? 2 : mode === 'alternative' ? 3 : 1);
     assert.deepEqual(processingWindow(context), before, 'Prompt injection and output repairs must not renew the processing window');
@@ -358,7 +375,7 @@ export async function sharedCitationAcceptance(handling: 'candidate' | 'omit' | 
       assert(materials.rawInputs.some(source => source.id === tests.source!.id));
     } else if(handling==='candidate') assert.equal(tests.source?.id,'artifact:live'); else assert.equal(tests.source, undefined);
     assert.equal(context.outcome, 'complete');
-    return { layer: 'actual-http-and-host-protocol; scripted-provider-not-semantic-effect', requests: promptEvidence(fixture.requests),
+    return { layer: 'actual-http-and-host-protocol; scripted-provider-not-semantic-effect', requests: promptEvidence(fixture.requests, context),
       role: 'check', phase: fixture.engine.view(fixture.room, fixture.task)!.phase, outcome: context.outcome, noNewAuthority: true,
       host: { citationHandling: handling, diagnostic: null, rejectedJudgmentsSaved: false,
         title: title.status, tests: tests.status, citationSourceId: tests.source?.id ?? null, catalogContainsArtifact: false,

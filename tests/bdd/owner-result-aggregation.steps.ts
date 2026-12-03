@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { After, Given, Then, When } from '@cucumber/cucumber';
 import { OwnerAggregationFixture, receiptMessages, type ArtifactRef, type Group } from '../owner-result-aggregation-fixture.js';
 import { rawMarker } from '../owner-result-aggregation-model-fixture.js';
+import { assertMemberPrompt } from '../shared-agent-behavior-acceptance.js';
 import type { SpecWorld } from './steps.js';
 
 const fixtures = new WeakMap<SpecWorld, OwnerAggregationFixture>();
@@ -74,6 +75,19 @@ Then('组材料及主笔首轮均应有界且原始材料仍可核对', function
     assert(current.requests.filter(request => request.kind === 'owner').some(request => receiptMessages(request, 'EVIDENCE_PAGE')
       .some(page => page.text === 'ORIGINAL_COMMAND_RECEIPT\n')));
     assert(groupRequests.some(request => receiptMessages(request, 'ARTIFACT_PAGE').some(page => page.text.includes('END_OF_LONG_PARTITION'))));
+  }
+});
+
+Then('并行分片和组内归并的模型请求应保留执行成员的自定义提示词', function (this: SpecWorld) {
+  const current = fixture(this), context = current.context();
+  assert(current.requests.some(request => request.context.partition));
+  assert(current.requests.some(request => request.context.resultAggregation === 'group'));
+  for (const request of current.requests.filter(item => item.kind === 'assistance')) {
+    const { workId } = JSON.parse(request.messages.find(message => message.role === 'user')!.content);
+    const work = context.intents.find(item => item.id === workId);
+    assert(work);
+    assert(context.config.bots.find(bot => bot.id === work.target)?.instructions.trim());
+    assertMemberPrompt(request.messages[0]!.content, work.target, context.config.bots);
   }
 });
 
