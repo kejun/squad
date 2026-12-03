@@ -79,16 +79,45 @@ export function expiredDecisionModel(decision: string, prepared?: ResilienceMode
   }
   assert.deepEqual(m.c.usage, usage); return m;
 }
-export function windowFailureModel(failure: string, prepared?: ResilienceModel) {
-  const m = prepared ?? new ResilienceModel(); const work = prepared ? m.c.intents.find(work => work.status === 'inflight')! : m.claim(), before = m.c.usage.retries;
+export function prepareWindowFailureModel(failure: string) {
+  const m = new ResilienceModel(input => {
+    input.config.models = { default: 'fixture', services: { fixture: { baseUrl: 'https://fixture.model/v1', model: 'fixture' } } };
+    if (failure.includes('网络')) {
+      input.config.resilience!.automaticTimeoutMs = 15_000;
+      input.config.limits.workTimeoutMs = 10_000;
+    }
+  });
+  const work = m.claim();
+  assert.equal(work.status, 'inflight');
+  return m;
+}
+export function windowFailureModel(failure: string, m = prepareWindowFailureModel(failure)) {
+  const work = m.c.intents.find(item => item.status === 'inflight')!, before = m.c.usage.retries;
+  const identity = { intentId: work.id, attempt: work.attempt, fence: work };
+  const modelNetworkWait = { type: 'MODEL_NETWORK_WAIT', ...identity, stage: 'request', code: 'MODEL_NETWORK_ERROR' };
   if (failure.startsWith('WINDOW_EXPIRED')) {
-    m.at = 100;
-    assert(m.send({ type: 'WORK_FAILED', intentId: work.id, code: 'WINDOW_EXPIRED', reason: 'window deadline exceeded', transient: failure.includes('transient') }).ok);
+    if (failure === 'WINDOW_EXPIRED') assert(m.send({ type: 'CONSUME', ...identity }).ok);
+    m.at = processingWindow(m.c).hardDeadline;
+    assert(m.send(failure === 'WINDOW_EXPIRED' ? modelNetworkWait
+      : { type: 'WORK_FAILED', intentId: work.id, code: 'WINDOW_EXPIRED', reason: 'window deadline exceeded', transient: true }).ok);
     assert.equal(m.phase, 'waitingHuman'); assert.equal(m.c.outcome, null); assert.equal(taskHumanGate(m.c)?.cause, 'windowExpired');
     assert.equal(m.c.usage.retries, before); assert.equal(m.pending('owner').length, 0);
+    assert(m.c.intents.every(item => item.modelRetry === undefined));
   } else if (failure.includes('网络')) {
-    assert(m.send({ type: 'WORK_FAILED', intentId: work.id, code: 'MODEL_NETWORK_ERROR', reason: 'network request failed', transient: true }).ok);
-    assert.equal(m.phase, 'running'); assert.equal(m.c.usage.retries, before + 1); assert.equal(m.pending('owner').length, 1);
+    assert(m.send({ type: 'CONSUME', ...identity }).ok);
+    assert(m.send(modelNetworkWait).ok);
+    const waiting = m.c.intents.find(item => item.id === work.id)?.modelRetry;
+    assert(waiting?.retryAt);
+    assert.equal(waiting.status, 'waiting');
+    assert.equal(m.phase, 'running'); assert.equal(m.c.usage.retries, before);
+    const hardDeadline = processingWindow(m.c).hardDeadline;
+    assert(waiting.retryAt < hardDeadline);
+    m.at = waiting.retryAt - 1;
+    assert.equal(m.send({ type: 'CLAIM', intentId: work.id }).code, 'MODEL_NETWORK_NOT_DUE');
+    m.at = waiting.retryAt;
+    assert(m.send({ type: 'CLAIM', intentId: work.id }).ok);
+    assert.equal(m.c.usage.retries, before + 1);
+    assert.equal(processingWindow(m.c).hardDeadline, hardDeadline);
     assert.equal(processingWindow(m.c).failure, undefined);
   } else {
     m.at = 2;

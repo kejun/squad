@@ -70,6 +70,7 @@ export interface ExecutionEvent {
 }
 export interface WebWork {
   waitingResources?: boolean;
+  modelNetwork?: 'waiting' | 'paused';
   id: string;
   agentId: string;
   taskId: string;
@@ -81,8 +82,17 @@ export interface WebWork {
   reason: string;
   epoch: number;
 }
+export interface WebModelNetwork {
+  status: 'waiting' | 'paused';
+  reason: string;
+  epoch: number;
+  goalVersion: number;
+  retryAt?: number;
+  actions?: { retry: boolean; partial: boolean };
+}
 export interface WebTask {
   deliveryReport?: 'summary';
+  modelNetwork?: WebModelNetwork;
   supervision?: { status: 'running' | 'repairing' | 'waitingHuman' | 'waitingResources' | 'cleaning' | 'faulted' | 'settled'; reason: string; nextWakeAt: number | null; hardDeadlineAt: number | null; failureCode?: 'WINDOW_EXPIRED' };
   delivery?: { epoch: number; goalVersion: number; revision: string; status: 'complete' | 'incomplete'; currentArtifactIds: string[]; reportArtifactId?: string };
   id: string;

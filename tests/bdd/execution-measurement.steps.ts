@@ -74,9 +74,14 @@ Given('执行记录包含已获额度、传输失败、格式失败和结果提�
 });
 
 When('我检查任务的执行观测记录', async function (this: SpecWorld) {
-  const s = state(this);
-  await s.runner!.runOne(s.harness!.room, s.harness!.task);
-  await s.runner!.runOne(s.harness!.room, s.harness!.task);
+  const { runner, harness } = state(this);
+  assert(runner && harness);
+  assert(await runner.runOne(harness.room, harness.task));
+  const retryAt = harness.context().intents.find(work => work.kind === 'owner')?.modelRetry?.retryAt;
+  assert(retryAt !== undefined && retryAt > harness.now);
+  assert.equal(await runner.runOne(harness.room, harness.task), false);
+  harness.now = retryAt;
+  assert(await runner.runOne(harness.room, harness.task));
 });
 
 Then('额度授权、客户端传输、协议和结果采纳应分别统计', function (this: SpecWorld) {

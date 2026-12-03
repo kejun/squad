@@ -19,14 +19,15 @@ export const documentFive = { kind: 'document', service: 'documents.example', na
 export const documentUrl = { kind: 'url', url: 'https://documents.example/team/five' } as const satisfies ResourceIdentity;
 const sha = (text: string) => createHash('sha256').update(text).digest('hex');
 
-export function receiptModel(resource: ResourceIdentity | null = documentFive, freshness: 'current' | 'saved' = 'saved', options: { checks?: number } = {}) {
+export function receiptModel(resource: ResourceIdentity | null = documentFive, freshness: 'current' | 'saved' = 'saved',
+  options: { checks?: number; contentHash?: string } = {}) {
   return new LocalModel(input => {
     input.config.version = 'team-v3'; input.config.toolVersion = 'tools-v3';
     input.config.resilience = { automaticTimeoutMs: 10000, repairLimit: 2 };
     if (options.checks !== undefined) input.config.limits.checks = options.checks;
     input.goal = { text: resource ? '读取文档五正文并报告' : '比较用户直接提供的两段文字', constraints: [],
       criteria: ['保留依据和未核实内容'], requiredArtifacts: 0,
-      ...(resource ? { resourceRequirements: [{ resource, freshness }] } : {}) };
+      ...(resource ? { resourceRequirements: [{ resource, freshness, ...(options.contentHash ? { contentHash: options.contentHash } : {}) }] } : {}) };
   });
 }
 
@@ -178,6 +179,38 @@ export function validAcquisitionModel(source: 'CLI' | 'Web' = 'CLI') {
   assert(frozen.sources.some(item => item.metadata.acquisitions.some(receipt => receipt.status === 'acquired')));
   finishReceiptCheck(m); assert.equal(m.c.outcome, 'complete');
   return m;
+}
+
+function verifyRedirectedWebReceipts() {
+  const body = '网页正文的一段';
+  const finalUrl = 'https://www.documents.example/en/five';
+  const final = { kind: 'url', url: finalUrl } as const;
+  const tracked = JSON.stringify({ hostCapture: { url: documentUrl.url, finalUrl, redirects: [documentUrl.url] } });
+  const untracked = JSON.stringify({ output: { url: documentUrl.url, finalUrl, redirects: [] } });
+  const cases = [
+    { source: documentUrl, snapshot: tracked, complete: true, status: 'acquired', outcome: 'complete' },
+    { source: documentUrl, snapshot: tracked, complete: false, status: 'incomplete', outcome: 'partial' },
+    { source: documentUrl, snapshot: untracked, complete: true, status: 'resource_mismatch', outcome: 'partial' },
+    { source: documentFive, snapshot: tracked, complete: true, status: 'acquired', outcome: 'partial' },
+    { source: documentUrl, snapshot: tracked, complete: true, status: 'acquired', outcome: 'partial', contentHash: sha('指定版本') },
+  ] as const;
+  for (const sample of cases) {
+    const m = receiptModel(sample.source, 'current', 'contentHash' in sample ? { contentHash: sample.contentHash } : {});
+    const { reply, receipt } = recordWebObservation(m, { resource: final, content: body, complete: sample.complete, sourceSnapshot: sample.snapshot });
+    assert(reply.ok);
+    assert.equal(receipt.status, sample.status);
+    assert(submitReceiptCandidate(m).ok);
+    const check = claimReceiptCheck(m);
+    const frozen = deliveryEvidence(m.c, check, m.c.deliveryCycle?.evidence)?.sources.find(source => source.id === receipt.id);
+    if (sample.status !== 'resource_mismatch') {
+      assert.equal(frozen?.metadata.resourceId, JSON.stringify(final));
+      assert.equal(frozen.metadata.sourceComplete, sample.complete);
+      assert.equal(frozen.stdout, body);
+    } else assert.equal(frozen, undefined);
+    finishReceiptCheck(m, 'passed', check);
+    assert.equal(m.c.outcome, sample.outcome);
+  }
+  return cases.length;
 }
 
 export function webSourceItemsModel() {
@@ -361,7 +394,8 @@ export function verifyExecutionReceiptModels() {
   receiptBackfillWindowModel('saved'); receiptBackfillWindowModel('current');
   webHostEvidenceModel(); webHostEvidenceModel(true);
   savedWebPageProgressModel();
-  return { model: 'real taskMachine; every public event persists/restores', cases: 31,
+  const redirectCases = verifyRedirectedWebReceipts();
+  return { model: 'real taskMachine; every public event persists/restores', cases: 31 + redirectCases,
     boundary: 'synthetic host observations; no model/CLI/network I/O', status: 'passed' };
 }
 

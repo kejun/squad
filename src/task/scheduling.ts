@@ -7,6 +7,7 @@ import { workLaneAvailable } from './facts.js';
 import { taskProtocolChanged } from './protocol.js';
 import { processingWindow, progressCoordinationAllowed, taskHumanGate, windowExpired } from './resilience.js';
 import { readProgressWake } from './read-progress.js';
+import { modelNetworkClaimProblem, modelNetworkDeferred, modelNetworkWakeTimes } from './model-network.js';
 
 export const windowExpiryUnobserved = (c: TaskContext) => c.outcome === null && !processingWindow(c).failure;
 
@@ -29,13 +30,14 @@ export function handoffReady(c: TaskContext, config: TeamConfig): boolean {
   return !c.intents.some(i => !i.discussionId && i.kind !== 'cancel' && i.status === 'inflight' && i.payload.requestId !== result.requestId);
 }
 
-export function pendingWork(view: TaskView, config: TeamConfig): Intent[] {
+export function pendingWork(view: TaskView, config: TeamConfig, at = Date.now()): Intent[] {
   const kind: Partial<Record<TaskView['phase'], Intent['kind'][]>> = {
     interpreting: ['interpretation'], running: ['owner', 'tool'], waitingAssistance: ['assistance'], coordinating: ['facilitator'], checking: ['check'],
   };
   const compatible = !taskProtocolChanged(view.context.config, config);
   return view.context.intents.filter(i => i.status === 'pending' && !localAwaitingApproval(i) && (i.kind === 'cancel'
-    || (compatible && !view.context.stopped && view.context.outcome === null && (i.discussionId || kind[view.phase]?.includes(i.kind)) && workLaneAvailable(view.context, i))));
+    || (compatible && !view.context.stopped && view.context.outcome === null && (i.discussionId || kind[view.phase]?.includes(i.kind))
+      && workLaneAvailable(view.context, i) && !modelNetworkClaimProblem(view.context, i, at))));
 }
 
 export function nextTaskWake(view: TaskView, config: TeamConfig, at: number): number | null {
@@ -55,7 +57,9 @@ export function nextTaskWake(view: TaskView, config: TeamConfig, at: number): nu
   const retryDeadlines = (view.context.hostRetryRequests ?? []).filter(r => r.status === 'pending' || r.status === 'active' && !r.operationId).map(r => r.deadline);
   if (view.phase === 'waitingHuman' && !discussing) return earliest(retryDeadlines);
   if (handoffReady(view.context, config)) return at;
-  const work = view.context.intents.filter(i => i.kind !== 'cancel' && !localPhysicalPending(i) && ['pending', 'inflight'].includes(i.status) && i.deadline !== null).map(i => i.deadline!);
+  const work = view.context.intents.filter(i => i.kind !== 'cancel' && !localPhysicalPending(i) && !modelNetworkDeferred(i)
+    && ['pending', 'inflight'].includes(i.status) && i.deadline !== null).map(i => i.deadline!);
+  if (!view.context.stopped && view.context.outcome === null) work.push(...modelNetworkWakeTimes(view.context, at));
   for (const intent of view.context.intents) {
     const readWake = readFinalizationWake(view.context, intent, at);
     if (readWake !== undefined) work.push(readWake);

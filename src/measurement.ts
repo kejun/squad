@@ -11,8 +11,8 @@ type Usage = { input: number | null; output: number | null; total: number | null
 export type ModelObservation = { requestId: string } & (
   | { phase: 'model.transport'; serviceId: string; model: string }
   | { phase: 'model.response'; status: number; providerRequestId: string | null }
-  | { phase: 'model.responseBody'; durationMs: number }
-  | { phase: 'model.interrupted' | 'model.transportFailed'; durationMs: number }
+  | { phase: 'model.responseBody'; durationMs: number; transportCode?: string }
+  | { phase: 'model.interrupted' | 'model.transportFailed'; durationMs: number; transportCode?: string }
   | { phase: 'model.usage'; usage: Usage }
   | { phase: 'model.protocol'; valid: boolean; terminal?: boolean; code?: string; invalidFields?: readonly string[] }
 );

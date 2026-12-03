@@ -42,6 +42,9 @@ export const taskLifecycle = {
   ],
   on: {
     RECORD_ACQUISITION: [{ guard: 'valid', actions: 'apply' }, { actions: 'reject' }],
+    MODEL_NETWORK_WAIT: [{ guard: 'activeWindowExpired', target: '.waitingHuman', actions: 'apply' }, { guard: 'valid', actions: 'apply' }, { actions: 'reject' }],
+    MODEL_NETWORK_OK: [{ guard: 'valid', actions: 'apply' }, { actions: 'reject' }],
+    MODEL_NETWORK_DECISION: [{ guard: 'modelNetworkPartial', target: '.ended', actions: 'apply' }, { guard: 'valid', actions: 'apply' }, { actions: 'reject' }],
     BEGIN_READ_FINALIZATION: [{ guard: 'valid', actions: 'apply' }, { actions: 'reject' }],
     ADMIT_TOOL_CALL: [{ guard: 'valid', actions: 'apply' }, { actions: 'reject' }],
     OBSERVE_TOOL_CALL: [{ guard: 'valid', actions: 'apply' }, { actions: 'reject' }],

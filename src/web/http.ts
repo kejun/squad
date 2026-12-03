@@ -81,7 +81,7 @@ export function createWebServer(
             201,
           );
         }
-        const match = /^\/api\/rooms\/([^/]+)(?:\/(messages|stop|archive|restore|host-approval|host-retry|host-session-revoke|blocker-decision|operation-review|operation-reconcile|delete|delete-retry))?$/.exec(
+        const match = /^\/api\/rooms\/([^/]+)(?:\/(messages|stop|archive|restore|host-approval|host-retry|host-session-revoke|blocker-decision|model-network-decision|operation-review|operation-reconcile|delete|delete-retry))?$/.exec(
           url.pathname,
         );
         if (!match?.[1]) throw new WebError(404, "接口不存在。");
@@ -97,7 +97,7 @@ export function createWebServer(
           const data = await body(req);
           if (typeof data.id !== "string" || !data.id || data.id.length > 120)
             throw new WebError(400, "缺少请求标识。");
-          if (['blocker-decision', 'operation-reconcile', 'delete', 'delete-retry'].includes(match[2])) {
+          if (['blocker-decision', 'model-network-decision', 'operation-reconcile', 'delete', 'delete-retry'].includes(match[2])) {
             if (!origin || !req.headers['content-type']?.startsWith('application/json') || req.headers['sec-fetch-site'] === 'cross-site') throw new WebError(403, '此操作必须由同源页面明确提交。');
           }
           if (match[2] === 'blocker-decision') {
@@ -108,6 +108,13 @@ export function createWebServer(
               || ['reply', 'newWindow'].includes(String(data.actionId)) && (typeof data.text !== 'string' || !data.text.trim())
               || data.actionId === 'newWindow' && (!Number.isSafeInteger(data.newWindowMs) || Number(data.newWindowMs) <= 0)) throw new WebError(400, '回复格式不正确。');
             return json(res, service.decideBlocker(roomId, data as unknown as Parameters<WebService['decideBlocker']>[1]));
+          }
+          if (match[2] === 'model-network-decision') {
+            const keys = ['id', 'taskId', 'epoch', 'goalVersion', 'decision'];
+            if (Object.keys(data).some(k => !keys.includes(k)) || typeof data.taskId !== 'string' || !data.taskId || data.taskId.length > 1024
+              || !Number.isSafeInteger(data.epoch) || Number(data.epoch) < 1 || !Number.isSafeInteger(data.goalVersion) || Number(data.goalVersion) < 1
+              || data.decision !== 'retry' && data.decision !== 'partial') throw new WebError(400, '网络续办请求格式不正确。');
+            return json(res, service.decideModelNetwork(roomId, data as unknown as Parameters<WebService['decideModelNetwork']>[1]));
           }
           if (match[2] === 'operation-reconcile') {
             const keys = ['id', 'taskId', 'workId', 'operationId', 'reviewDigest'];

@@ -10,6 +10,7 @@ import { taskHumanGate, windowExpired } from './resilience.js';
 import { requiredResources } from '../resource-acquisition.js';
 import { historicalRouteDispatch } from './execution-memory.js';
 import { aggregationGroupPayload } from './result-aggregation.js';
+import { mapNetworkResumeTargets, mapNetworkSlots } from './model-network.js';
 
 const active = (part: MapPartitionRun) => ['running', 'uncertain'].includes(part.status);
 function mayDispatch(c: TaskContext, part: MapPartitionRun, target: string): boolean {
@@ -164,8 +165,10 @@ export function mapQueueNeedsProgress(c: TaskContext, at: number): boolean {
   const queued = queue.filter(part => part.status === 'queued');
   if (!queue.some(part => active(part) || part.status === 'queued')) return true;
   if (queued.length && !queueBudget(c)) return true;
-  return queued.length > 0 && queue.filter(active).length < c.discussion!.mapReduce!.concurrency!
-    && availableMapReduceMembers(c).some(member => queued.some(part => mayDispatch(c, part, member.id)));
+  if (!queued.length) return false;
+  const resuming = mapNetworkResumeTargets(c, queue, at);
+  return mapNetworkSlots(c, queue) + resuming.size < c.discussion!.mapReduce!.concurrency!
+    && availableMapReduceMembers(c).some(member => !resuming.has(member.id) && queued.some(part => mayDispatch(c, part, member.id)));
 }
 
 export function advanceMapQueue(c: TaskContext, e: TaskEvent): void {
@@ -201,8 +204,9 @@ export function advanceMapQueue(c: TaskContext, e: TaskEvent): void {
   if (!queueBudget(c)) for (const part of queue.filter(part => part.status === 'queued')) {
     part.status = 'cancelled'; part.reason = 'MAP_BUDGET_EXHAUSTED';
   }
-  const slots = Math.max(0, plan.concurrency! - queue.filter(active).length);
-  const members = availableMapReduceMembers(c);
+  const resuming = mapNetworkResumeTargets(c, queue, e.at);
+  const slots = Math.max(0, plan.concurrency! - mapNetworkSlots(c, queue) - resuming.size);
+  const members = availableMapReduceMembers(c).filter(member => !resuming.has(member.id));
   let dispatched = 0;
   for (const member of members) {
     if (dispatched >= slots) break;

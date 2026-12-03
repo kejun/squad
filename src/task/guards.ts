@@ -22,6 +22,7 @@ export const taskGuards = {
     queuedMemberUnavailable: ({ context, event }) => unavailableQueuedMember(context, event) !== undefined,
     safeFailureRetry: args => valid(args) && safeFailureRetry(args.context, args.event),
     activeWindowExpired: args => valid(args) && !args.context.stopped && args.context.outcome === null && windowExpired(args.context, args.event.at),
+    modelNetworkPartial: args => args.event.type === 'MODEL_NETWORK_DECISION' && args.event.decision === 'partial' && valid(args),
     windowFailed: args => args.event.type === 'WORK_FAILED' && valid(args) && !args.context.stopped && args.context.outcome === null && windowExpired(args.context, args.event.at),
     gateReplyExpired: args => {
       if (args.event.type !== 'HUMAN_GATE_DECISION' || !valid(args) || args.context.stopped || args.context.outcome !== null

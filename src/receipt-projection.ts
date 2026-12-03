@@ -1,7 +1,7 @@
 import { codePointLength, savedPageCodePoints } from './saved-page.js';
 import { cliOutputTruncated, cliTruncationFlags } from './cli-output.js';
 import type { LocalOperation } from './local-operation.js';
-import { hostEvidenceReference, verifiedResourceAcquisition, webAcquisitionError, type HostAcquisition } from './resource-acquisition.js';
+import { hostEvidenceReference, readableWebAcquisition, verifiedResourceAcquisition, webAcquisitionError, type HostAcquisition } from './resource-acquisition.js';
 import { cliUsageSupplement } from './catalog-bm25.js';
 import type { CliUsageMetadata } from './cli-catalog.js';
 
@@ -127,9 +127,11 @@ function webCard(message: Record<string, unknown>, sources: ReceiptSources, late
   const offset = wholeNumber(savedWindow?.offset), nextOffset = savedWindow?.nextOffset === null ? null : wholeNumber(savedWindow?.nextOffset);
   const window = offset !== undefined && nextOffset !== undefined && savedWindow?.totalChars === receipt.content.length
     ? { offset, nextOffset, totalChars: receipt.content.length } : windowIdentity(receipt);
-  return { type: 'web_fetch_result', untrusted: true, bodyIncluded: false, ok: receipt.status === 'acquired',
+  return { type: 'web_fetch_result', untrusted: true, bodyIncluded: false, ok: readableWebAcquisition(receipt),
     code: typeof message.code === 'string' ? message.code : 'WEB_FETCH_RESULT',
     hostEvidence, status: receipt.status, complete: receipt.complete, contentHash: receipt.contentHash,
+    ...(receipt.requestedResource.kind === 'url' ? { requestedUrl: receipt.requestedResource.url } : {}),
+    ...(receipt.resource.kind === 'url' ? { finalUrl: receipt.resource.url } : {}),
     ...window };
 }
 

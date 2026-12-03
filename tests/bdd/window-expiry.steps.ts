@@ -3,7 +3,7 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { After, Before, Given, When, Then } from '@cucumber/cucumber';
-import { defaultWindowModel, expiredPhaseModel, expiredDecisionModel, windowFailureModel, expiryPermissionModel, expiryPhysicalCustodyModel, expiryOtherDeadlineModel, expiryMapResumeModel, expiryClaimedInputResumeModel, expiryPhaseCompletionModel } from '../window-expiry-model-fixture.js';
+import { defaultWindowModel, expiredPhaseModel, expiredDecisionModel, prepareWindowFailureModel, windowFailureModel, expiryPermissionModel, expiryPhysicalCustodyModel, expiryOtherDeadlineModel, expiryMapResumeModel, expiryClaimedInputResumeModel, expiryPhaseCompletionModel } from '../window-expiry-model-fixture.js';
 import { windowFailureTransport } from '../window-failure-transport-fixture.js';
 import { processingWindow, taskHumanGate } from '../../src/task/resilience.js';
 import { ResilienceModel, stageModel } from '../task-resilience-model-fixture.js';
@@ -60,7 +60,7 @@ Then('各活动阶段续窗后应完成交付核验且已保存协助结果只�
   expiryPhaseCompletionModel('waitingAssistance', true);
 });
 Given('当前工作收到{string}失败语义', function (failure: string) {
-  const c = state(this); assert.equal(c.id, 'BT_Y134'); c.detail = failure; c.model = new ResilienceModel(); const work = c.model.claim(); assert.equal(work.status, 'inflight');
+  const c = state(this); assert.equal(c.id, 'BT_Y134'); c.detail = failure; c.model = prepareWindowFailureModel(failure);
 });
 When('系统处理该失败及其监督后继', async function () {
   const c = state(this); c.model = windowFailureModel(c.detail!, c.model!); c.transport = await windowFailureTransport(c.detail!);

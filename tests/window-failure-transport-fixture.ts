@@ -5,19 +5,22 @@ import { processingWindow, taskHumanGate } from '../src/task/resilience.js';
 import type { ExecutionObservation } from '../src/measurement.js';
 import { Harness } from './helpers.js';
 import { localConfig } from './local-tools-fixture.js';
+import { modelResponse } from './model-regeneration-fixture.js';
 
 /** Real adapter -> runner -> persisted task, with a controlled provider boundary and clock. */
 export async function windowFailureTransport(failure: string) {
-  const config = localConfig();
-  config.resilience = { automaticTimeoutMs: 100, repairTimeoutMs: 20, repairLimit: 2 };
-  config.limits.workTimeoutMs = 20;
-  const h = new Harness(config);
   const expired = failure.startsWith('WINDOW_EXPIRED');
   const singleTimeout = failure.includes('单次');
+  const withinWindow = !expired && !singleTimeout;
+  const config = localConfig();
+  config.resilience = { automaticTimeoutMs: withinWindow ? 15_000 : 100, repairTimeoutMs: 20, repairLimit: 2 };
+  config.limits.workTimeoutMs = withinWindow ? 10_000 : 20;
+  const h = new Harness(config);
   const observations: ExecutionObservation[] = [];
   let requests = 0;
   const provider = new OpenAICompatibleAdapter(config, { clock: () => h.now, transport: async () => {
     requests++;
+    if (requests > 1) return modelResponse({ type: 'answer', text: '原窗口内完成的结果' });
     h.now = expired ? 100 : 2;
     throw new Error('controlled transport disconnect');
   } });
@@ -38,6 +41,7 @@ export async function windowFailureTransport(failure: string) {
     assert.equal(processingWindow(h.context()).failure?.code, 'WINDOW_EXPIRED');
     assert.equal(taskHumanGate(h.context())?.cause, 'windowExpired');
     assert.equal(h.context().usage.retries, 0);
+    assert(h.context().intents.every(work => work.modelRetry === undefined));
     assert.equal(h.engine.pending(h.room, h.task).filter(work => work.kind !== 'cancel').length, 0);
   } else if (singleTimeout) {
     assert.equal(h.context().usage.retries, 0);
@@ -45,7 +49,22 @@ export async function windowFailureTransport(failure: string) {
     assert.notEqual(taskHumanGate(h.context())?.cause, 'windowExpired');
   } else {
     assert.equal(h.view().phase, 'running');
+    const delayed = h.context().intents.find(work => work.kind === 'owner');
+    assert(delayed?.modelRetry?.retryAt);
+    assert.equal(delayed.modelRetry.status, 'waiting');
+    assert.equal(h.context().usage.retries, 0);
+    const hardDeadline = processingWindow(h.context()).hardDeadline;
+    assert(delayed.modelRetry.retryAt < hardDeadline);
+    h.now = delayed.modelRetry.retryAt - 1;
+    assert.equal(await runner.runOne(h.room, h.task, delayed.id), false);
+    assert.equal(requests, 1);
+    h.now = delayed.modelRetry.retryAt;
+    assert(await runner.runOne(h.room, h.task, delayed.id));
+    assert.equal(requests, 2);
     assert.equal(h.context().usage.retries, 1);
+    assert.equal(h.context().intents.find(work => work.id === delayed.id)?.attempt, 2);
+    assert.equal(h.context().candidate?.text, '原窗口内完成的结果');
+    assert.equal(processingWindow(h.context()).hardDeadline, hardDeadline);
     assert.equal(processingWindow(h.context()).failure, undefined);
   }
   return { code: result.code, requests, phase: h.view().phase, retries: h.context().usage.retries };

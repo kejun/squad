@@ -12,6 +12,7 @@ import { WorkRunner } from '../src/runner.js';
 import { WebService } from '../src/web/service.js';
 import { createWebServer } from '../src/web/http.js';
 import { taskHumanGate } from '../src/task/resilience.js';
+import { pendingWork } from '../src/task/scheduling.js';
 import { verifyModelServiceErrorModel } from './model-service-error-model-fixture.js';
 
 /** A real local HTTP provider. Only this external dependency returns synthetic errors. */
@@ -113,7 +114,19 @@ export class ModelServiceErrorCase {
   }
   verifyStop() { assert.equal(this.c().outcome, 'stopped'); assert.equal(this.provider.failures, 1); this.verifySaved(); }
   verifySaved() { assert(this.c().artifacts.some(a => a.id === 'saved-before-error' && a.content === '错误发生前已保存的成果')); }
-  verifyTransient() { assert.equal(taskHumanGate(this.c()), undefined); assert(this.service.engine.pending(this.room, this.task).some(w => w.id === this.failedWork)); }
+  verifyTransient() {
+    const view = this.service.engine.view(this.room, this.task)!;
+    assert.equal(taskHumanGate(view.context), undefined);
+    const work = view.context.intents.find(item => item.id === this.failedWork);
+    const retryAt = work?.modelRetry?.retryAt;
+    assert.equal(work?.modelRetry?.status, 'waiting');
+    assert.equal(work?.modelRetry?.code, 'MODEL_HTTP_429');
+    assert(retryAt !== undefined);
+    assert.equal(view.context.usage.retries, 0);
+    assert.equal(this.provider.requests, 1);
+    assert(!pendingWork(view, view.context.config, retryAt - 1).some(item => item.id === this.failedWork));
+    assert(pendingWork(view, view.context.config, retryAt).some(item => item.id === this.failedWork));
+  }
   async close() {
     await this.runner?.drainExecutions(1000);
     if (this.server?.listening) await new Promise<void>(resolve => this.server.close(() => resolve()));

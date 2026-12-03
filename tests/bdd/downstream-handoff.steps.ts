@@ -41,7 +41,9 @@ Given('最大预算的检查服务返回{string}',function(this:SpecWorld,fault:
 When('同一检查工作接收两次该错误响应',async function(this:SpecWorld){runs.get(this)!.result=await directMapEngineAcceptance(true,false,false,faults.get(this));});
 Then('应明确结束协议错误且没有待执行审核或上游回退',function(this:SpecWorld){assert(runs.get(this)!.result);});
 Given('检查员补救时已经实际读取并保存了网页资料',function(this:SpecWorld){runs.set(this,{});});
-When('取得资料后的模型请求发生一次网络故障',async function(this:SpecWorld){runs.get(this)!.result=await directMapEngineAcceptance(true,false,true,undefined,true);});
+When('取得资料后的模型请求发生一次网络故障', { timeout: 20_000 }, async function(this:SpecWorld) {
+ runs.get(this)!.result = await directMapEngineAcceptance(true, false, true, undefined, true);
+});
 Then('同一检查工作应复用已保存资料直接交付且不重复读取',function(this:SpecWorld){const result=runs.get(this)!.result;assert(result);this.attach(JSON.stringify(result),'application/json');});
 
 Given('失败协助的缺口已经声明且原结果已经交付',function(this:SpecWorld){runs.set(this,{});});

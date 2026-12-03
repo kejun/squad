@@ -22,6 +22,7 @@ export class DirectMapProvider {
   readonly children: string[] = []; readonly bodies: string[] = [];
   constructor(readonly legacyAnswer = false, readonly webSource = false, readonly checkRepair = false) {}
   checkToolRequests = 0; checkModelRequests = 0;
+  readonly checkModelRequestTimes: number[] = [];
   checkFault?: string;
   retiredField = false;
   failAfterRead = false; networkFailureSent = false;
@@ -40,6 +41,7 @@ export class DirectMapProvider {
       let output: unknown;
       if (requirements) {
         this.checkModelRequests++;
+        this.checkModelRequestTimes.push(Date.now());
         if (this.checkFault) {
           this.checks++; res.writeHead(200, { 'content-type': 'application/json' });
           res.end(this.checkFault === 'invalid-json' ? '{broken' : this.checkFault === 'invalid-body' ? 'null'
@@ -148,6 +150,13 @@ export async function directMapEngineAcceptance(legacyAnswer = false, webSource 
     const response = await fetch(origin + '/api/rooms/' + room.id + '/messages', { method: 'POST', headers: { 'content-type': 'application/json' },
       body: JSON.stringify({ id: 'direct-map-request', text: '分别读取八份资料，汇总可用内容并列出失败项。' }) });
     assert.equal(response.status, 200);
+    let retryAt: number | undefined;
+    if (failAfterRead) {
+      const waiting = await deletionUntil(() => service!.snapshot(room.id), value => value.tasks.some(t => t.modelNetwork?.status === 'waiting'), 'saved model network wait');
+      retryAt = waiting.tasks.find(t => t.modelNetwork?.status === 'waiting')?.modelNetwork?.retryAt;
+      assert(retryAt !== undefined && retryAt > Date.now());
+      assert.equal(provider.checkModelRequests, 2, 'The retry must not start during the saved wait');
+    }
     const snapshot = await deletionUntil(() => service!.snapshot(room.id), value => value.tasks.some(t => t.outcome !== null), 'ordinary map completion');
     const c = service.engine.view(room.id, snapshot.tasks.at(-1)!.id)!.context;
     if (checkFault) {
@@ -180,7 +189,9 @@ export async function directMapEngineAcceptance(legacyAnswer = false, webSource 
       if (failAfterRead) {
         assert(provider.networkFailureSent);
         assert.equal(c.usage.retries, 1);
-        assert.equal(c.usage.checks, 5);
+        assert.equal(provider.checkModelRequests, 3, 'Only the failed model request should be retried');
+        assert(provider.checkModelRequestTimes[2]! >= retryAt!, 'The retry must start at or after the saved time');
+        assert.equal(c.usage.checks, 4, 'Three model requests and one authorized Web fetch consume four check units');
       }
     }
     return { outcome: c.outcome, ownerRequests: provider.ownerCalls, checkRequests: provider.checkModelRequests, checkWorks: c.intents.filter(work=>work.kind==='check').length, totalModelRequests: provider.requests, children: provider.children,

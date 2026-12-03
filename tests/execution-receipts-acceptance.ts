@@ -64,12 +64,12 @@ export async function cliReceiptAcceptance(label: CliReceiptCase = '正文') {
   } finally { await f.close(); }
 }
 
-export type WebReceiptCase = '正文' | '需要登录' | '正文为空' | '资源不匹配';
+export type WebReceiptCase = '正文' | '需要登录' | '正文为空' | '其他文档';
 const webCases: Record<WebReceiptCase, { content: string; status: AcquisitionStatus }> = {
   正文: { content: '# 实际HTTP正文\n完整的文档五内容足够长，模型只收到第一个窗口，检查必须收到全部原文。', status: 'acquired' },
   需要登录: { content: '<html><title>Login</title><input type="password"></html>', status: 'authentication_required' },
   正文为空: { content: '', status: 'empty' },
-  资源不匹配: { content: '另一资源的正文', status: 'resource_mismatch' },
+  其他文档: { content: '另一资源的正文', status: 'acquired' },
 };
 
 /** Public resource identity is routed by the test transport to a real local HTTP server. No public DNS/provider claim. */
@@ -79,7 +79,7 @@ export async function webReceiptAcceptance(label: WebReceiptCase = '正文', { s
   const paths: string[] = [];
   const server = createServer((request, response) => {
     paths.push(request.url!);
-    if (label === '资源不匹配' && request.url === '/report') { response.writeHead(302, { location: 'https://evidence.example/other' }); response.end(); return; }
+    if (label === '其他文档' && request.url === '/report') { response.writeHead(302, { location: 'https://evidence.example/other' }); response.end(); return; }
     response.writeHead(200, { 'content-type': 'text/markdown; charset=utf-8' }); response.end(sample.content);
   });
   await new Promise<void>((resolve, reject) => { server.once('error', reject); server.listen(0, '127.0.0.1', resolve); });
@@ -89,8 +89,9 @@ export async function webReceiptAcceptance(label: WebReceiptCase = '正文', { s
   try {
     const config = webModelConfig(); config.inputAnalysis = { enabled: false }; config.localTools = { enabled: false };
     const h = new Harness(config, store);
+    const resource = label === '其他文档' ? documentFive : { kind: 'url' as const, url: sourceUrl };
     assert(h.event({ type: 'USER_INPUT', text: `读取 ${sourceUrl}`, goal: { text: `读取 ${sourceUrl}`, constraints: [],
-      criteria: ['正文依据可核对'], requiredArtifacts: 0, resourceRequirements: [{ resource: { kind: 'url', url: sourceUrl }, freshness: 'saved' }] } }).ok);
+      criteria: ['正文依据可核对'], requiredArtifacts: 0, resourceRequirements: [{ resource, freshness: 'saved' }] } }).ok);
     const tools = new CloudflareWebTools({ env: {}, pageChars: 8, transport: async (url, init) => {
       const remote = new URL(String(url)); assert.equal(remote.origin, 'https://evidence.example');
       return globalThis.fetch(`http://127.0.0.1:${address.port}${remote.pathname}${remote.search}`, init);
@@ -165,7 +166,7 @@ export async function webReceiptAcceptance(label: WebReceiptCase = '正文', { s
       }
       assert.equal(h.context().intents.flatMap(work => work.localOperations ?? []).length, 0);
     } else {
-      assert.equal(savedResourceAcquisitions(h.context()).length, 0);
+      assert.equal(savedResourceAcquisitions(h.context()).length, label === '其他文档' ? 1 : 0);
       assert.equal(h.context().candidate?.deliveryIssue?.code, 'RESOURCE_ACQUISITION_UNVERIFIED');
       assert.equal(h.context().outcome, 'partial');
     }
@@ -181,7 +182,7 @@ export async function webReceiptAcceptance(label: WebReceiptCase = '正文', { s
 export async function verifyExecutionReceiptAcceptance() {
   return [await cliReceiptAcceptance('正文'), await cliReceiptAcceptance('需要登录'), await cliReceiptAcceptance('正文为空'),
     await cliReceiptAcceptance('资源不匹配'), await cliReceiptAcceptance('尚未核实'), await webReceiptAcceptance('正文'),
-    await webReceiptAcceptance('需要登录'), await webReceiptAcceptance('正文为空'), await webReceiptAcceptance('资源不匹配'),
+    await webReceiptAcceptance('需要登录'), await webReceiptAcceptance('正文为空'), await webReceiptAcceptance('其他文档'),
     await webReceiptAcceptance('正文', { sourceItems: true }), await webReceiptAcceptance('正文', { acquireInCheck: true })];
 }
 
@@ -208,10 +209,18 @@ export async function receiptCheckpointRetryAcceptance() {
     assert(await first.runOne(f.h.room, f.h.task));
     const source = f.h.context().intents.find(work => work.kind === 'owner' && work.localOperations?.length)!;
     assert.equal(source.status, 'pending'); assert.equal(source.attempt, 1); assert(source.localCheckpoint?.messages.length);
+    const retryAt = source.modelRetry?.retryAt;
+    assert.equal(source.modelRetry?.status, 'waiting');
+    assert(retryAt !== undefined && retryAt > f.h.now);
     const receipt = savedResourceAcquisitions(f.h.context())[0]!; assert(receipt); const original = JSON.stringify(receipt);
     assert.equal(receipt.attempt, source.localOperations![0]!.parentAttempt); assert.equal(receipt.at, source.localOperations![0]!.finishedAt);
-    f.h.now = 17; f.h.reopen();
+    const restoredAt = 17;
+    f.h.now = restoredAt; f.h.reopen();
     const resumed = new WorkRunner(f.h.engine, adapter, () => f.h.now, undefined, undefined, f.runtime);
+    assert.equal(f.h.context().intents.find(work => work.id === source.id)?.modelRetry?.retryAt, retryAt);
+    assert.equal(await resumed.runOne(f.h.room, f.h.task), false);
+    assert.equal(requests.length, 2);
+    f.h.now = retryAt;
     assert(await resumed.runOne(f.h.room, f.h.task));
     assert.equal(f.h.context().intents.find(work => work.id === source.id)!.attempt, 2);
     assert.equal(f.backend.calls.length, 1); assert.equal(JSON.stringify(savedResourceAcquisitions(f.h.context())[0]), original);
@@ -219,7 +228,7 @@ export async function receiptCheckpointRetryAcceptance() {
     assert(await resumed.runOne(f.h.room, f.h.task)); assert.equal(f.h.context().outcome, 'complete');
     assert.equal(f.backend.calls.length, 1); assert.equal(JSON.stringify(savedResourceAcquisitions(f.h.context())[0]), original);
     return { status: 'passed', outcome: 'complete', cliExecutions: 1, parentAttempts: 2,
-      originalAcquisitionAttempt: receipt.attempt, originalAcquisitionAt: receipt.at, restoredAt: f.h.now,
+      originalAcquisitionAttempt: receipt.attempt, originalAcquisitionAt: receipt.at, restoredAt,
       boundary: 'actual Node/SQLite; controlled model HTTP 503 and successful protocol' };
   } finally { await f.close(); }
 }

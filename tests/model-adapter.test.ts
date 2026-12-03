@@ -144,12 +144,29 @@ describe('third-party model configuration and transport', () => {
     const c = modelConfig(); c.limits.retries = 1;
     const { h, runner } = setup(c, http); await runner.runOne(h.room, h.task);
     if ([408, 429, 503].includes(status)) {
-      expect(h.view().phase).toBe('running'); expect(h.context().usage.retries).toBe(1);
-      await runner.runOne(h.room, h.task); expect(http).toHaveBeenCalledTimes(2);
-      expect(h.context().usage.ordinary).toBe(2);
-    } else expect(http).toHaveBeenCalledTimes(1);
-    expect(h.view().phase).toBe('waitingHuman');
-    expect(JSON.stringify(h.context())).not.toContain('provider body must not be persisted');
+      const work = h.context().intents.find(item => item.kind === 'owner')!;
+      expect(work.modelRetry).toMatchObject({ status: 'waiting', stage: 'http', code: `MODEL_HTTP_${status}` });
+      const retryAt = work.modelRetry!.retryAt!;
+      expect(retryAt).toBeGreaterThanOrEqual(h.now + 2_000);
+      expect(retryAt).toBeLessThanOrEqual(h.now + 2_250);
+      expect(h.context().usage).toMatchObject({ ordinary: 1, retries: 0 });
+      h.now = retryAt - 1;
+      expect(await runner.runOne(h.room, h.task)).toBe(false);
+      expect(http).toHaveBeenCalledTimes(1);
+
+      h.now = retryAt;
+      expect(await runner.runOne(h.room, h.task)).toBe(true);
+      expect(http).toHaveBeenCalledTimes(2);
+      expect(h.context().usage).toMatchObject({ ordinary: 2, retries: 1 });
+      expect(h.context().intents.find(item => item.id === work.id)?.modelRetry?.status).toBe('paused');
+      expect(await runner.runOne(h.room, h.task)).toBe(false);
+      expect(h.event({ type: 'MODEL_NETWORK_DECISION', decision: 'retry' }).code).toBe('MODEL_NETWORK_RETRY_UNAVAILABLE');
+    } else {
+      expect(http).toHaveBeenCalledTimes(1);
+      expect(h.view().phase).toBe('waitingHuman');
+      expect(h.context().intents.find(item => item.kind === 'owner')?.modelRetry).toBeUndefined();
+    }
+    expect(JSON.stringify(h.store.read(h.room))).not.toContain('provider body must not be persisted');
   });
 
   it.each([
@@ -171,7 +188,12 @@ describe('third-party model configuration and transport', () => {
   it('sanitizes transport failures before storing task errors', async () => {
     const { h, runner } = setup(modelConfig(), async () => { throw new Error('failure containing test-secret'); });
     await runner.runOne(h.room, h.task);
-    expect(h.context().usage.retries).toBe(1); expect(JSON.stringify(h.context())).not.toContain('test-secret');
+    expect(h.context().usage.retries).toBe(0);
+    expect(h.context().intents.find(work => work.kind === 'owner')?.modelRetry)
+      .toMatchObject({ status: 'waiting', stage: 'request', code: 'MODEL_NETWORK_ERROR', retryAt: expect.any(Number) });
+    const saved = JSON.stringify(h.store.read(h.room));
+    expect(saved).not.toContain('test-secret');
+    expect(saved).not.toContain('failure containing');
   });
 
   it('[BT_M06] cancels an in-flight HTTP request and does not publish its result', async () => {

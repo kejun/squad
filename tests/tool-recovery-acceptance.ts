@@ -121,9 +121,13 @@ export async function webRecoveryResumeAcceptance() {
     assert(await new WorkRunner(f.h.engine, adapter, () => f.h.now, undefined, web, f.runtime).runOne(f.h.room, f.h.task, first.id));
     const interrupted = f.h.context().intents.find(work => work.id === first.id)!;
     assert.equal(interrupted.status, 'pending');
+    const retryAt = interrupted.modelRetry?.retryAt;
+    assert(retryAt !== undefined && retryAt > f.h.now);
     const saved = structuredClone(interrupted.toolRecovery);
     assert.equal(saved?.failures.length, 1);
     f.h.reopen(); f.replies.push(alternative, successfulAnswer);
+    const recovered = f.h.context().intents.find(work => work.id === first.id)!;
+    assert.deepEqual(recovered.modelRetry, interrupted.modelRetry);
     const resumed = new OpenAICompatibleAdapter(f.h.config, { clock: () => f.h.now, transport: async (_url, init) => {
       const request = JSON.parse(String(init?.body)) as typeof f.requests[number]; f.requests.push(request);
       const context = request.messages.filter(message => message.role === 'user').map(message => {
@@ -132,7 +136,11 @@ export async function webRecoveryResumeAcceptance() {
       assert.deepEqual(context?.toolRecovery, saved, 'Resumed model must see the already saved failure facts');
       return modelResponse(f.replies.shift());
     } });
-    assert(await new WorkRunner(f.h.engine, resumed, () => f.h.now, undefined, web, f.runtime).runOne(f.h.room, f.h.task, first.id));
+    const runner = new WorkRunner(f.h.engine, resumed, () => f.h.now, undefined, web, f.runtime);
+    assert.equal(await runner.runOne(f.h.room, f.h.task, first.id), false);
+    assert.equal(f.requests.length, 2);
+    f.h.now = retryAt;
+    assert(await runner.runOne(f.h.room, f.h.task, first.id));
     const work = f.h.context().intents.find(work => work.id === first.id)!;
     assert.equal(work.attempt, 2); assert.equal(webCalls, 1); assert.equal(f.backend.calls.length, 1);
     assert.deepEqual(work.toolRecovery, saved); assert.equal(f.h.context().candidate?.text, successfulAnswer.text);
