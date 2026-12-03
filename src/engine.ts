@@ -91,8 +91,9 @@ export class TeamEngine {
 
   private schedule(snapshot: TaskSnapshot, room: RoomData): TaskSchedule {
     const view = { phase: taskPhase(snapshot), context: snapshot.context }, id = snapshot.context.taskId;
-    return { ready: handoffReady(view.context, this.config) || pendingWork(view, this.config, this.clock()).length > 0,
-      wakeAt: nextTaskWake(view, this.config, this.clock()), maintenance: !!(this.config.executionMemory && room.executionMemory?.pending[id]) };
+    const at = this.clock();
+    return { ready: handoffReady(view.context, this.config) || pendingWork(view, this.config, at).length > 0,
+      wakeAt: nextTaskWake(view, this.config, at), maintenance: !!(this.config.executionMemory && room.executionMemory?.pending[id]) };
   }
   private storeTask(tx: Transaction, snapshot: TaskSnapshot, activate = false) {
     const id = snapshot.context.taskId;

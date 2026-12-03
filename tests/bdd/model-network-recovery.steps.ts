@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import type { AddressInfo } from 'node:net';
 import { setTimeout as delay } from 'node:timers/promises';
 import { After, Given, Then, When } from '@cucumber/cucumber';
-import { CloudflareWebTools, OpenAICompatibleAdapter, WorkRunner, type Intent } from '../../src/index.js';
+import { CloudflareWebTools, OpenAICompatibleAdapter, SqliteStore, TeamEngine, WorkRunner, type Intent } from '../../src/index.js';
 import { persistTask, restoreTask, taskPhase } from '../../src/task.machine.js';
 import { nextTaskWake, pendingWork } from '../../src/task/scheduling.js';
 import type { RoomSnapshot } from '../../src/web/contracts.js';
@@ -205,13 +205,20 @@ Given('一个正在执行的分片已保存一次读取的结果', async functio
 
 When('下一次模型请求发生可重试的网络故障且在退避后恢复', async function (this: SpecWorld) {
   const run = current(this);
+  await run.finishPeer();
   await run.failFollowup();
   const backoff = run.waiting!.modelRetry!;
-  assert(backoff.retryAt! > run.fixture.now);
+  const retryAt = backoff.retryAt!;
+  assert(retryAt > run.fixture.now);
   assert.equal(await run.runAttempt(), false, '补试时间到达前不得发送请求');
   assert.equal(run.requests.length, 2);
   run.fixture.reopen();
   assert.deepEqual(run.work.modelRetry, backoff, '重开数据库后应读回原检查点与退避时间');
+  const { config, room, store, task } = run.fixture;
+  assert(store instanceof SqliteStore);
+  const beforeRetry = [retryAt - 1];
+  new TeamEngine(store, config, () => beforeRetry.shift() ?? retryAt).refreshSchedule(room);
+  assert.deepEqual(store.scheduledTasks(retryAt, room).map(work => work.taskId), [task], '刷新跨过补试边界时仍应按原时间唤醒');
   await run.probe();
 });
 
