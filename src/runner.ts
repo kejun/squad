@@ -33,11 +33,13 @@ import type { TeamEngine } from './engine.js';
 import type { Artifact, ArtifactDraft, Candidate, Decision, DeliveryFinding, InputIntentSpec, InputReference, Intent, ModelOutputIssue, TaskContext, TaskEvent, ToolFailureFeedback, WebToolKind } from './types.js';
 import { inputIntentSchema, validInputIntent } from './input-intent.js';
 import { validArtifactDrafts, validSummary } from './presentation.js';
+import { stageStepSchema, type StageStep } from './task/stages.js';
 import { findSkills, SkillSearchFailure, type FoundSkill, type SkillSearchTransport } from './skills.js';
 import { CloudflareWebTools, renderWebFetchPage, validWebFetchInput, validWebSearchInput, webSearchResultLimit, windowSavedWebCapture, type WebTools } from './web-tools.js';
 
 export type WorkOutput =
   | { type: 'interpretation'; spec: InputIntentSpec }
+  | { type: 'stage'; step: StageStep }
   | { type: 'help'; requestId: string; target: string; question: string; expected: string; refs?: string[] }
   | { type: 'answer'; text: string; status?: 'success' | 'partial' | 'failed'; summary?: string; artifacts?: ArtifactDraft[]; deliveryFindings?: unknown }
   | { type: 'deliver'; text: string; artifactIds: string[]; backgroundArtifactIds?: string[]; summary?: string; artifacts?: ArtifactDraft[]; deliveryFindings?: unknown }
@@ -181,6 +183,7 @@ export function validWorkOutput(value: unknown): value is WorkOutput {
   const strings = (a: unknown): a is string[] => Array.isArray(a) && a.every(x => typeof x === 'string');
   switch (v.type) {
     case 'interpretation': return Object.keys(v).every(key => ['type', 'spec'].includes(key)) && inputIntentSchema.safeParse(v.spec).success;
+    case 'stage': return Object.keys(v).every(key => key === 'type' || key === 'step') && stageStepSchema.safeParse(v.step).success;
     case 'help': return ['requestId', 'target', 'question', 'expected'].every(k => typeof v[k] === 'string' && (v[k] as string).trim().length > 0) && (v.refs === undefined || strings(v.refs));
     case 'answer': return typeof v.text === 'string' && (v.status === 'failed' || validSummary(v.summary) && validArtifactDrafts(v.artifacts)) && (v.status === undefined || ['success', 'partial', 'failed'].includes(String(v.status)));
     case 'deliver': return typeof v.text === 'string' && strings(v.artifactIds) && (v.backgroundArtifactIds === undefined || strings(v.backgroundArtifactIds)) && validSummary(v.summary) && validArtifactDrafts(v.artifacts);
@@ -1116,7 +1119,7 @@ export class WorkRunner {
     if (this.detached) { this.controllers.delete(executionKey); return true; }
     const base = { id: `result:${work.id}:${work.attempt}`, at: this.clock(), workId: work.id, fence: { epoch: work.epoch, goalVersion: work.goalVersion } };
     const allowed: Record<Intent['kind'], WorkOutput['type'][]> = {
-      interpretation: ['interpretation'], owner: ['help', 'answer', 'deliver', 'blocked', 'askUser'], assistance: ['answer'], facilitator: ['decision'], discussionSummary: ['answer'], check: ['check'], tool: ['settled'], cancel: ['settled'],
+      interpretation: ['interpretation'], owner: ['help', 'answer', 'deliver', 'blocked', 'askUser', 'stage'], assistance: ['answer'], facilitator: ['decision'], discussionSummary: ['answer'], check: ['check'], tool: ['settled'], cancel: ['settled'],
     };
     if (!validWorkOutput(output) || !allowed[work.kind].includes(output.type)
       || (output.type === 'interpretation' && !validInputIntent(output.spec,
@@ -1143,6 +1146,7 @@ export class WorkRunner {
     const advisory = deliveryFindings.length ? { deliveryFindings } : {};
     switch (output.type) {
       case 'interpretation': event = { ...base, type: 'INTERPRETATION_RESULT', inputId: (work.payload.input as { id: string }).id, spec: output.spec }; break;
+      case 'stage': event = { ...base, type: 'STAGE_RESULT', attempt: work.attempt, step: output.step }; break;
       case 'help': event = { ...base, type: 'HELP', caller: work.target, requestId: output.requestId, target: output.target, question: output.question, expected: output.expected, ...(output.refs ? { refs: output.refs } : {}) }; break;
       case 'answer':
         event = work.kind === 'assistance'

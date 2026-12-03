@@ -93,7 +93,7 @@ Then('系统提示词应要求常规发言简洁自然并要求独立检查的�
 Then('风格约定只作用于可读文本且保留当前工作类型的 JSON 协议', function (this: SpecWorld) {
   const s = state(this), request = s.requests[0]!;
   const variants = outputSchemas(readRequestSchema(request));
-  assert.deepEqual(Object.keys(variants), ({ owner: ['help', 'answer', 'deliver', 'blocked', 'askUser'], assistance: ['answer'], facilitator: ['decision'], check: ['check'] })[s.kind]);
+  assert.deepEqual(Object.keys(variants), ({ owner: ['help', 'answer', 'deliver', 'blocked', 'askUser', 'stage'], assistance: ['answer'], facilitator: ['decision'], check: ['check'] })[s.kind]);
   if (s.kind === 'check') {
     const check = variants.check!;
     assert.match(system(request), /Return exactly one JSON object/);

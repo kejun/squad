@@ -130,6 +130,7 @@ jobs:
           node --import tsx tests/cli-input-evidence-model-gate.ts
           node --import tsx tests/execution-receipts-model-fixture.ts
           node --import tsx tests/partition-resilience-model-fixture.ts
+          node --import tsx tests/runtime-stage-model-fixture.ts
           node --import tsx tests/local-resource-policy-model-fixture.ts
           node --import tsx tests/local-resource-preparation-model-fixture.ts
           node --import tsx tests/room-deletion-model-fixture.ts

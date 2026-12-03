@@ -51,7 +51,7 @@ Return only the required JSON object. Formatting belongs inside its human-readab
 </message_style>`;
 const outputs: Record<Intent['kind'], WorkOutput['type'][]> = {
   interpretation: ['interpretation'],
-  owner: ['help', 'answer', 'deliver', 'blocked', 'askUser'], assistance: ['answer'],
+  owner: ['help', 'answer', 'deliver', 'blocked', 'askUser', 'stage'], assistance: ['answer'],
   facilitator: ['decision'], discussionSummary: ['answer'], check: ['check'], tool: ['settled'], cancel: ['settled'],
 };
 type FieldRequirements = Record<string, string>;
@@ -144,6 +144,7 @@ class ToolActionValidationError extends OutputValidationError {
 }
 
 const finalOutputFields: Partial<Record<WorkOutput['type'], readonly string[]>> = {
+  stage: ['type', 'step'],
   answer: ['text', 'summary', 'artifacts', 'status', 'deliveryFindings'],
   help: ['requestId', 'target', 'question', 'expected', 'refs'],
   deliver: ['text', 'summary', 'artifacts', 'artifactIds', 'backgroundArtifactIds', 'deliveryFindings'],
@@ -636,6 +637,12 @@ export class OpenAICompatibleAdapter implements WorkAdapter {
         work.kind === 'owner' && this.config.deliveryReport === 'summary' ? 'Before delivering, use authorized tools to complete any verification the user explicitly requested. Include the recorded outcomes or specific gaps in your delivery. The host publishes the current delivery and reports saved execution status.' : '',
         work.kind === 'owner' && this.config.deliveryReport === 'summary' ? 'When you already know of a serious defect that affects use of the deliverable, include optional deliveryFindings on this same answer or deliver object. Provide up to three objects of the form {"kind":"missing_requirement|unusable_output|material_error","reason":"specific consequence in the user’s language"}. Report unmet explicit requirements, unusable core outputs or consequential factual errors. Leave out styling preferences, layout suggestions and speculative concerns. Submit the available deliverable with the findings.' : '',
         work.kind === 'owner' ? 'Order work by the inputs each step needs, and use saved evidence and authorized actions to resolve gaps you can close yourself. When requesting help, use question to identify the unmet requirement and assigned scope, and expected to define the result and how to verify it. Organize the final deliverable by the user acceptance criteria. Use successful and partial contributions directly, align comparison units and assumptions, remove duplicates, and resolve conflicting findings against their sources. Keep failed or timed-out work as separate gaps. Use authorized tools when feasible to fill gaps that affect the final result and disclose remaining gaps in the deliverable. Do not submit per-partition recovery declarations or request per-partition recovery acceptance.' : '',
+        work.kind === 'owner' ? [
+          'Choose the next unfinished step. When later work needs a completed intermediate result, return type stage with step.action save. Give the stage a specific name in the user’s language and put the actual findings in step.text.',
+          'For the first save from the user’s request, set step.inputs to []. For subsequent steps, each input id identifies a previously saved result or artifact the step uses. Use exact IDs from the supplied results and artifacts. Keep source labels in the result text, and use optional only for a dependency the step can proceed without.',
+          'Reuse usable results in context.stageProgress. When two or more worthwhile pieces of work can start independently, return step.action split with the saved input IDs, synthesis, and each partition’s distinct id, objective and verifiable expectedOutput. The host chooses members and returns the settled sources and gaps. Read the original saved material if needed.',
+          'Use replaces with the affected result ID when updating a result or repairing failed or stale partitions. When context.stageFallback identifies an invalid input, correct that reference or obtain the missing prerequisite before continuing. When capacity is insufficient, do the authorized work you can. Report any remaining blocker. Use the normal delivery protocol once the task is ready.',
+        ].join(' ') : '',
         work.kind === 'owner' ? 'When the work remains incomplete after trying viable authorized methods, return an answer with status partial for usable results or failed if none are usable. Name the remaining requirement, the observed blocker and any viable next method. Retain usable artifacts on a partial answer.' : '',
         work.kind === 'assistance' ? 'Use context.question and context.expected to deliver the assigned sub-goal in the scope of the final user goal. Use the agreed fields or units where relevant. Report actual coverage, sources and gaps so the owner can combine this result. If the sub-goal is incomplete, complete the independent parts you can verify and use partial or failed as appropriate. Give the owner the affected requirement, observed blocker and smallest remaining check.' : '',
         canUseLocal && scope.localTools && work.kind === 'owner' ? 'When delegating an implementation step with help, describe the concrete change and expected verification. Ordinary helpers can implement and test in the same task workspace. Use their changed files and saved results when resuming the work.' : '',
@@ -762,7 +769,7 @@ export class OpenAICompatibleAdapter implements WorkAdapter {
         latestRewrite = undefined;
       }
       const allowed: readonly WorkOutput['type'][] = finalizingPartition ? ['answer']
-        : finishEvidence ? outputs[work.kind].filter(type => type !== 'help') : outputs[work.kind];
+        : finishEvidence ? outputs[work.kind].filter(type => type !== 'help' && type !== 'stage') : outputs[work.kind];
       const includeInventoryDetails = canUseLocal && !repair && !finalizingPartition && !aggregationGroup && (!aggregationOwner || turn > 0);
       const knowledge = includeInventoryDetails ? scope.localTools?.sharedToolKnowledge : undefined;
       const experiences = includeInventoryDetails ? scope.localTools?.toolExperiences : undefined;

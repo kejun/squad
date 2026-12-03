@@ -121,10 +121,12 @@ export const taskLifecycle = {
       },
     },
     running: {
-      always: [{ guard: 'discussionHandoffReady', actions: 'handoffDiscussion' }, { guard: 'reviewReady', target: 'coordinating', actions: 'beginReview' }, { guard: 'deferredReady', target: 'coordinating', actions: 'deferred' }],
+      always: [{ guard: 'stageHandoffExhausted', target: 'ended', actions: 'handoffDiscussion' },
+        { guard: 'discussionHandoffReady', actions: 'handoffDiscussion' }, { guard: 'reviewReady', target: 'coordinating', actions: 'beginReview' }, { guard: 'deferredReady', target: 'coordinating', actions: 'deferred' }],
       on: {
         SUPERVISE: supervision('running'),
         CLAIM: { guard: 'claimOwner', actions: 'apply' },
+        STAGE_RESULT: [{ guard: 'stageResultExhausted', target: 'ended', actions: 'apply' }, { guard: 'valid', actions: 'apply' }],
         HELP: { guard: 'valid', target: 'waitingAssistance', actions: 'apply' },
         BLOCKED: [{ guard: 'canCoordinate', target: 'coordinating', actions: 'apply' }, { guard: 'valid', actions: 'apply' }],
         WAIT_USER: { guard: 'valid', target: 'waitingHuman', actions: 'apply' },

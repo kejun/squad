@@ -15,6 +15,7 @@ import { mapClaimDeadline } from './map-queue.js';
 import { modelNetworkClaimProblem, modelNetworkEventProblem } from './model-network.js';
 import { readFinalizationReason } from './read-progress.js';
 import { toolLoopEventProblem } from './tool-loop.js';
+import { stageEventProblem } from './stages.js';
 
 export function permissionProblem(c: TaskContext, e: TaskEvent): string | null {
   if (e.type === 'SUPERVISE') return null;
@@ -29,7 +30,7 @@ export function permissionProblem(c: TaskContext, e: TaskEvent): string | null {
     if (!fresh(c, e) || work.epoch !== c.epoch || work.goalVersion !== c.goalVersion) return 'STALE_WORK';
     return localPhysicalPending(work) ? 'LOCAL_OPERATION_PENDING' : null;
   }
-  if (c.resilience?.frozen && ['DELIVER', 'CHECK_RESULT', 'DISCUSSION_RESULT', 'DISCUSSION_PLAN', 'COORDINATE', 'HELP_RESULT', 'RECORD_RESULT', 'HUMAN_DECISION', 'USER_INPUT', 'ARTIFACT'].includes(e.type)) return 'FROZEN_DELIVERY';
+  if (c.resilience?.frozen && ['DELIVER', 'CHECK_RESULT', 'DISCUSSION_RESULT', 'DISCUSSION_PLAN', 'STAGE_RESULT', 'COORDINATE', 'HELP_RESULT', 'RECORD_RESULT', 'HUMAN_DECISION', 'USER_INPUT', 'ARTIFACT'].includes(e.type)) return 'FROZEN_DELIVERY';
   if (e.type.startsWith('LOCAL_')) return localEventProblem(c, e, work => requestBudgetProblem(c, work));
   if (e.type === 'REVOKE_HOST_SESSION') return c.hostSession && e.fence && fresh(c, e) && c.hostSession.id === e.grantId ? null : 'HOST_SESSION_MISMATCH';
   if (e.type === 'REQUEST_HOST_RETRY') {
@@ -41,21 +42,21 @@ export function permissionProblem(c: TaskContext, e: TaskEvent): string | null {
   }
   const attemptWorkId = e.workId ?? ('intentId' in e ? e.intentId : undefined);
   if (e.attempt !== undefined && c.intents.find(work => work.id === attemptWorkId)?.attempt !== e.attempt) return 'STALE_ATTEMPT';
-  if (['DELIVER', 'CHECK_RESULT', 'RECORD_RESULT', 'DISCUSSION_PLAN', 'DISCUSSION_RESULT', 'COORDINATE', 'HELP', 'WAIT_USER', 'BLOCKED'].includes(e.type)
+  if (['DELIVER', 'CHECK_RESULT', 'RECORD_RESULT', 'DISCUSSION_PLAN', 'DISCUSSION_RESULT', 'STAGE_RESULT', 'COORDINATE', 'HELP', 'WAIT_USER', 'BLOCKED'].includes(e.type)
     && c.intents.some(work => (e.workId ? work.id === e.workId : !work.discussionId) && localUnsettled(work))) return 'LOCAL_OPERATION_PENDING';
   if (e.type === 'WORK_FAILED' && c.intents.some(work => work.id === e.intentId && localPhysicalPending(work))) return 'LOCAL_OPERATION_PENDING';
   if (e.type === 'SETTLE' && c.intents.some(work => work.id === e.intentId && localPhysicalPending(work))) return 'LOCAL_OPERATION_PENDING';
   if (e.type === 'SETTLE' && c.resilience?.cleanup.some(item => item.kind === 'legacyWork' && item.workId === e.intentId && item.state === 'pending')) return 'LEGACY_EFFECT_REQUIRES_RECONCILIATION';
   if (e.type === 'RECONCILE' && c.intents.some(work => work.id === e.intentId && localPhysicalPending(work))) return 'LOCAL_OPERATION_PENDING';
   if (!fresh(c, e)) return 'STALE_FENCE';
-  if (['DELIVER', 'COORDINATE', 'HELP', 'WAIT_USER', 'BLOCKED', 'INTERPRETATION_RESULT', 'DISCUSSION_RESULT', 'DISCUSSION_PLAN', 'CHECK_RESULT'].includes(e.type)
+  if (['DELIVER', 'COORDINATE', 'HELP', 'WAIT_USER', 'BLOCKED', 'INTERPRETATION_RESULT', 'DISCUSSION_RESULT', 'DISCUSSION_PLAN', 'CHECK_RESULT', 'STAGE_RESULT'].includes(e.type)
     && windowExpired(c, e.at)) return 'WINDOW_EXPIRED';
   if (e.workId) {
     const op = c.intents.find(i => i.id === e.workId);
     if (!op || op.status !== 'inflight') return 'UNKNOWN_OR_SETTLED_WORK';
     if (op.epoch !== c.epoch || op.goalVersion !== c.goalVersion) return 'STALE_WORK';
     if (op.discussionId && !['DISCUSSION_PLAN', 'DISCUSSION_RESULT', 'WORK_FAILED'].includes(e.type)) return 'DISCUSSION_EVENT_REQUIRED';
-    if (['DELIVER', 'COORDINATE', 'HELP', 'WAIT_USER', 'BLOCKED', 'INTERPRETATION_RESULT', 'DISCUSSION_RESULT', 'DISCUSSION_PLAN', 'CHECK_RESULT'].includes(e.type)
+    if (['DELIVER', 'COORDINATE', 'HELP', 'WAIT_USER', 'BLOCKED', 'INTERPRETATION_RESULT', 'DISCUSSION_RESULT', 'DISCUSSION_PLAN', 'CHECK_RESULT', 'STAGE_RESULT'].includes(e.type)
       && op.deadline !== null && e.at >= op.deadline) return 'WORK_EXPIRED';
   }
   if (c.stopped && !['STOP', 'SETTLE', 'HELP_RESULT', 'CONTINUE', 'RETRY_ASSISTANCE', 'RECOVER', 'CLAIM', 'WORK_FAILED', 'HUMAN_DECISION', 'RECONCILE'].includes(e.type)) return 'STOPPED';
@@ -64,11 +65,13 @@ export function permissionProblem(c: TaskContext, e: TaskEvent): string | null {
   if (e.type === 'CHECK_RESULT' && e.repair !== undefined && (!e.repair || typeof e.repair.text !== 'string'
     || !e.repair.text.trim() || !Array.isArray(e.repair.artifacts) || !validArtifactDrafts(e.repair.artifacts))) return 'INVALID_REPORT';
   switch (e.type) {
+    case 'STAGE_RESULT': return stageEventProblem(c, e);
     case 'RECORD_TOOL_FAILURE': return toolFailureProblem(c, e);
     case 'DISCUSSION_PLAN': case 'DISCUSSION_RESULT': {
       const work = c.intents.find(item => item.id === e.workId);
       if (!e.workId || !e.fence || !work?.discussionId) return 'DISCUSSION_WORK_REQUIRED';
       if (!discussionActive(c) || work.discussionId !== c.discussion!.id || e.discussionId !== work.discussionId) return 'STALE_DISCUSSION';
+      if (c.discussion!.stage && e.attempt === undefined) return 'STALE_ATTEMPT';
       if (e.type === 'DISCUSSION_PLAN') return work.kind === 'facilitator' && c.discussion!.status === 'planning'
         && e.decision?.action === 'review' && [e.decision.question, e.decision.expected, e.decision.reason].every(value => typeof value === 'string' && value.trim()) ? null : 'INVALID_DISCUSSION_PLAN';
       return ((work.kind === 'assistance' && c.discussion!.status === 'collecting') || (work.kind === 'discussionSummary' && c.discussion!.status === 'summarizing'))

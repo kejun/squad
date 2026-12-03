@@ -49,6 +49,10 @@ export function summarizeDiscussion(c: TaskContext, e: TaskEvent) {
     return;
   }
   if (round.mapReduce?.queue && beginResultAggregation(c, e)) return;
+  if (round.stage) {
+    discussionReady(c, e, round.incomplete ?? '阶段分片已结算。');
+    return;
+  }
   round.status = 'summarizing';
   discussionIntent(c, e, 'discussionSummary', 'facilitator');
 }

@@ -310,6 +310,22 @@ export function Details({
                     {task.usage.checks} / {task.limits.checks}
                   </strong>
                 </div>}
+                {task.stage && <section className="task-log" aria-label="阶段进度">
+                  <h3 className="detail-section-heading">{task.stage.name}</h3>
+                  {task.stage.queue && <p>在途 {task.stage.queue.active} · 排队 {task.stage.queue.queued} · 已结算 {task.stage.queue.settled}</p>}
+                  {task.stage.reason && <p className="task-reason">{task.stage.reason}</p>}
+                  {!!task.stage.results.length && <details>
+                    <summary>阶段成果（{task.stage.results.length}）</summary>
+                    {task.stage.results.map(result => <div className="board-entry" key={result.id}>
+                      <span>{result.name}</span>
+                      {result.reason ? <p>{result.reason}</p> : !result.usable && <p>需更新或补查</p>}
+                      {!!result.artifactIds.length && <Artifacts
+                        artifacts={task.artifacts.filter(artifact => result.artifactIds.includes(artifact.id))
+                          .map(artifact => ({ ...artifact, taskId: task.id }))}
+                        onOpen={artifact => setOpened({ taskId: task.id, artifactId: artifact.id })} />}
+                    </div>)}
+                  </details>}
+                </section>}
                 {task.deliveryGaps?.length ? (
                   <Collapsible.Root className="task-log">
                     <Collapsible.Trigger>待补验收项 <ChevronDown size={14} /></Collapsible.Trigger>

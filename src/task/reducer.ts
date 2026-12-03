@@ -1,4 +1,5 @@
 import { beginHierarchicalSummary } from './hierarchical-summary.js';
+import { applyStageResult, stageHandoff } from './stages.js';
 import { executionSummary } from './execution-summary.js';
 import { startMapReduce } from './map-reduce.js';
 import { bindDeliveryCheck, deliveryCandidate, resetDeliveryMaterials, settleDeliveryCycle } from './delivery-cycle.js';
@@ -169,7 +170,9 @@ export function reduce(original: TaskContext, e: TaskEvent): TaskContext {
     case 'HOST_RETRY_RECONCILE': break; // The automatic batch transition reads the saved work and operation states.
     case 'DISCUSSION_PLAN': planDiscussion(c, e); break;
     case 'DISCUSSION_RESULT': acceptDiscussion(c, e); break;
+    case 'STAGE_RESULT': applyStageResult(c, e); break;
     case 'DISCUSSION_HANDOFF':
+      if (c.discussion?.stage) { stageHandoff(c, e, c.discussion); break; }
       c.discussion!.status = 'delivered';
       c.deferredCoordination = false;
       cancelWork(c, e);

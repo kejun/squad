@@ -56,6 +56,8 @@ const modelNetworkRules = [
   ...rules('*', 'MODEL_NETWORK_OK', [['valid', null], [null, null, 'reject']]),
   ...rules('*', 'MODEL_NETWORK_DECISION', [['modelNetworkPartial', 'ended'], ['valid', null], [null, null, 'reject']]),
 ];
+const stageResultRules = rules('running', 'STAGE_RESULT', [['stageResultExhausted', 'ended'], ['valid', null]]);
+const [stageHandoffRule] = rules('running', '@always', [['stageHandoffExhausted', 'ended', 'handoffDiscussion']]);
 const localResumeRules: [string | null, string | null][] = [
   ['localResumeOwner', 'running'], ['localResumeHelp', 'waitingAssistance'], ['localResumeFacilitator', 'coordinating'],
   ['localCheckExhausted', 'ended'], ['localResumeCheck', 'checking'],
@@ -158,7 +160,8 @@ function beforeResilienceEvidence(actual: DebugEvidence, label: string, salvage:
   assert.equal(actual.definition, taskGraph().definition);
   const inserted = new Set(['windowFailed', 'activeWindowExpired', 'gateReplyExpired', 'recoverIncompatible', 'businessBlockedByHuman',
     'approvalBlockedFailure', 'approvalDecisionEnds', 'directHumanResponseExpired', 'humanDecisionExpired', 'recoverStopped',
-    'hasTaskHumanGate', 'logicalStopped', 'safeFailureRetry', 'ownerWebRecoveryBudgetExhausted', 'ownerWebRecoveryExhausted']);
+    'hasTaskHumanGate', 'logicalStopped', 'safeFailureRetry', 'ownerWebRecoveryBudgetExhausted', 'ownerWebRecoveryExhausted',
+    'stageHandoffExhausted']);
   const evaluations = actual.evaluations.flatMap(row => {
     if (row.source === 'waitingHuman' && ['CONSUME', 'LOCAL_REQUEST'].includes(row.event)) {
       assert.equal(row.passed, false, `${label}: approval advance changes this frozen trace`); return [];
@@ -179,6 +182,7 @@ function beforeResilienceEvidence(actual: DebugEvidence, label: string, salvage:
     if (row.source === 'running' && row.event === 'DELIVER' || row.source === 'coordinating' && row.event === 'COORDINATE'
       || row.source === 'checking' && ['CHECK_RESULT', 'SETTLE'].includes(row.event)) order--;
     if (row.source === '*' && ['HUMAN_DECISION', 'USER_INPUT', 'RETRY_ASSISTANCE'].includes(row.event) || row.source === 'stopping' && row.event === '@always') order--;
+    if (row.source === 'running' && row.event === '@always') order--;
     if (row.source === '*' && row.event === 'RECOVER') order -= 4;
     if (row.source === '*' && row.event === 'EXHAUSTED') order -= 2;
     if (row.event === 'WORK_FAILED' && row.source !== 'stopping') order -= 2;
@@ -575,7 +579,15 @@ export function verifyLegacyDiagnostics() {
       ? [...(rule.order === 0 ? lifecycleRules : []), { ...rule, id: shiftedGlobal(rule.id), order: rule.order + 2 }] : [rule])
     .flatMap(rule => rule.id === '*:REGENERATE_MODEL_OUTPUT:0' ? [rule, ...toolFailureRules] : [rule]);
   const extended = resilienceTransitions(transitions)
-    .flatMap(rule => rule.id === '*:RECORD_ACQUISITION:1' ? [rule, ...modelNetworkRules] : [rule]);
+    .flatMap(rule => {
+      if (rule.id === '*:RECORD_ACQUISITION:1') return [rule, ...modelNetworkRules];
+      if (rule.id === 'running:CLAIM:0') return [rule, ...stageResultRules];
+      if (rule.source === 'running' && rule.event === '@always') {
+        const shifted = { ...rule, id: nextRuleId(rule.id), order: rule.order + 1 };
+        return rule.order === 0 ? [stageHandoffRule!, shifted] : [shifted];
+      }
+      return [rule];
+    });
   const queuedRules = [
     ...rules('queued', 'START_QUEUED', [['queuedMemberUnavailable', 'waitingHuman', 'blockQueued'], ['taskIsQueued', 'running', 'startQueued']]),
     ...rules('queued', 'STOP', [['valid', 'stopping']]),

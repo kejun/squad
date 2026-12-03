@@ -27,6 +27,7 @@ const toolsShape = 'Tool action input JSON Schemas: ';
 const ownerOutputs = {
   help: { target: 'string', question: 'string', expected: 'string' }, answer: { text: 'string' },
   deliver: { text: 'string', artifactIds: 'array' }, blocked: { reason: 'string' }, askUser: { question: 'string' },
+  stage: { step: 'object' },
 };
 const expectedFields: Record<string, Record<string, Record<string, string>>> = {
   意图理解: { interpretation: { spec: 'object' } },

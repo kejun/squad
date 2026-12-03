@@ -94,8 +94,10 @@ export function partitionContract(c: TaskContext, part: MapReducePlan['partition
   const withoutPins = (text: string) => text.replace(/(https?:\/\/[^\s]+)[ \t]+sha256:[a-f0-9]{64}(?=\s|$)/gi, '$1');
   const request = withoutPins(c.goal.text).replace(/^[ \t]*https?:\/\/[^\s]+[ \t]*\r?$/gm, '').replace(/\n{2,}/g, '\n').trim();
   const sharedInputs = c.discussion?.mapReduce?.sharedInputs;
+  const stageInputs = c.discussion?.stage?.inputs[part.id];
   return JSON.stringify([request, c.goal.constraints, c.goal.criteria, c.goal.requiredArtifacts,
-    withoutPins(part.objective), withoutPins(part.expectedOutput), ...(sharedInputs?.length ? [sharedInputs] : [])]);
+    withoutPins(part.objective), withoutPins(part.expectedOutput), ...(sharedInputs?.length ? [sharedInputs] : []),
+    ...(stageInputs ? [stageInputs] : [])]);
 }
 
 export function readingDocumentId(resource: ResourceIdentity, prefix: string): string | undefined {

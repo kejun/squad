@@ -105,6 +105,12 @@ export interface WebTask {
   limits: { ordinary: number; checks: number };
   artifacts: Artifact[];
   sourceArtifact?: ArtifactSourceMetadata;
+  stage?: {
+    name: string;
+    reason?: string;
+    queue?: { active: number; queued: number; settled: number };
+    results: { id: string; name: string; usable: boolean; reason?: string; artifactIds: string[] }[];
+  };
   currentArtifactIds?: string[];
   /** Derived from the current candidate and its saved check result. */
   deliveryGaps?: DeliveryGap[];

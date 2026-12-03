@@ -4,6 +4,7 @@ import { inputIntentJsonSchema } from './input-intent.js';
 import type { WorkOutput } from './runner.js';
 import { sourceItemLabel, sourceItemsSchema } from './source-items.js';
 import { groupResultBytes } from './task/result-aggregation.js';
+import { stageStepSchema } from './task/stages.js';
 
 type Schema = z.core.JSONSchema.JSONSchema;
 type Properties = NonNullable<Schema['properties']>;
@@ -69,6 +70,7 @@ const schemas: Record<WorkOutput['type'], Schema> = {
     if: { properties: { confidence: { exclusiveMaximum: 0.65 } } },
     then: { properties: { clarification: string } },
   } }, ['spec']),
+  stage: response('stage', { step: { type: 'object', ...embedded(z.toJSONSchema(stageStepSchema)) } }, ['step']),
   answer: { ...response('answer', { text: string, status: answerStatus, ...presentationFields }, ['text']), ...answerTextWhenUsable },
   help: response('help', { target: colleague, question: nonempty, expected: nonempty, refs: assistanceRefs }, ['target', 'question', 'expected']),
   deliver: response('deliver', { text: nonempty, artifactIds: stringList, backgroundArtifactIds: stringList, ...presentationFields }, ['text', 'artifactIds']),
