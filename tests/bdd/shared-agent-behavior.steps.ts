@@ -20,6 +20,9 @@ When('宿主通过默认模型适配器执行该工作', timeout, async function
   if (current.role === 'owner') current.nonModel = await sharedNonModelBoundaryAcceptance();
 });
 Then('模型请求应恰好包含一次完整的共享行为规范', function (this: SpecWorld) { delivered(this); });
+Then('请求应在共享规范之后保留当前成员配置的原始提示词', function (this: SpecWorld) {
+  assert(delivered(this).requests.every(request => request.memberPromptPreserved));
+});
 Then('该工作的专用职责和现有输出协议应继续生效', function (this: SpecWorld) {
   const result = delivered(this); assert(result.requests.some(request => request.kind === state(this).role)); assert.equal(result.noNewAuthority, true);
   if (state(this).nonModel) { assert.equal(state(this).nonModel!.providerRequests, 0); assert.equal(state(this).nonModel!.defaultPromptCoverageClaimed, false); }

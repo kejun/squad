@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { After, Given, Then, When } from '@cucumber/cucumber';
+import { sharedAgentBehavior } from '../../src/agent-behavior.js';
 import { OpenAICompatibleAdapter, WorkRunner } from '../../src/index.js';
 import type { ExecutionObservation } from '../../src/measurement.js';
 import { LocalFixture } from '../local-tools-fixture.js';
@@ -15,6 +16,7 @@ const requests = new WeakMap<SpecWorld, CapturedModelRequest[]>();
 const observations = new WeakMap<SpecWorld, ExecutionObservation[]>();
 const unrelatedEvidence = '这段旁证与当前验收无关'.repeat(800);
 const deliveredText = '需要独立检查的完整交付正文';
+const repairMemberPrompt = '  核对负责人所用的运行时版本。\n保留原调用目的。  ';
 
 After(async function (this: SpecWorld) { await locals.get(this)?.close(); });
 
@@ -67,6 +69,9 @@ Then('续办请求应保留稳定指令和任务前缀并记录真实缓存读�
 Given('模型先完成一个工具动作再返回一个畸形工具动作', async function (this: SpecWorld) {
   const local = await LocalFixture.create();
   locals.set(this, local);
+  const member = local.h.config.bots.find(bot => bot.id === local.h.config.defaultBot);
+  assert(member);
+  member.instructions = repairMemberPrompt;
   local.replies.push({ type: 'discoverHost' },
     { type: 'runCli', executable: 'node', args: '--version', purpose: '核实运行时版本' },
     { type: 'runCli', executable: 'node', args: ['--version'], purpose: '悄悄改变用途' },
@@ -99,6 +104,17 @@ Then('修正只能改变无效参数，回执保留原来的调用目的', funct
   const receipt = userMessages(local.requests[3]!).find(item => item.operationId === command.id);
   assert.equal(receipt?.purpose, repair.purpose);
   assert(!JSON.stringify(local.requests[3]).includes('悄悄改变用途'));
+});
+Then('修正请求应保留当前角色、共享规范和成员原始提示词', function (this: SpecWorld) {
+  const [system] = locals.get(this)!.requests[2]!.messages;
+  assert(system);
+  assert.equal(system.role, 'system');
+  const sharedStart = system.content.indexOf(sharedAgentBehavior);
+  const memberStart = system.content.indexOf(repairMemberPrompt);
+  assert(sharedStart >= 0, '工具修正请求缺少共享规范');
+  assert.match(system.content.slice(0, sharedStart), /executing owner work/);
+  assert(memberStart >= sharedStart + sharedAgentBehavior.length, '工具修正请求应在共享规范后保留成员原文');
+  assert.match(system.content.slice(memberStart + repairMemberPrompt.length), /Change only editableFields/);
 });
 
 Given('负责人只剩一次重试且两次返回参数列表无效的命令请求', async function (this: SpecWorld) {

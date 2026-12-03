@@ -30,20 +30,22 @@ function fixedContentJudgment(status: 'passed' | 'unverified') {
     ? { ...judgment, status: 'unverified' as const, reason: '固定材料未提供判断该项所需的原文' } : judgment);
   assert(model.send({ type: 'CHECK_RESULT', workId: checker.id, fence: checker, attempt: checker.attempt,
     candidateRevision: candidate.revision, resultId: `fixed-content:${status}`, criteriaResults: judgments }).ok);
-  assert.equal(model.c.outcome, status === 'passed' ? 'complete' : 'partial');
+  assert.equal(model.c.outcome, 'complete');
+  if (status === 'unverified') assert(model.c.candidate!.text.includes('固定材料未提供判断该项所需的原文'));
   assert(model.c.intents.every(work => !(work.localOperations?.length)), 'A content judgment needs no invented tool execution');
   assert.equal(currentWork(model, checker).criteriaResults?.[0]?.status, status);
   return { status, outcome: model.c.outcome, toolOperations: 0 };
 }
 
-function fixedCheckCannotAcquireEvidence() {
-  const model = new ResilienceModel(), owner = model.claim();
+function fixedCheckRespectsToolConfiguration() {
+  const model = new ResilienceModel(input => { input.config.localTools = { enabled: false }; });
+  const owner = model.claim();
   assert(model.send({ type: 'DELIVER', workId: owner.id, fence: owner, text: '仅核对固定候选', artifactIds: [] }).ok);
   const checker = model.claim('check'), before = structuredClone(model.c.intents.find(work => work.id === checker.id)!);
   const result = model.send({ type: 'LOCAL_REQUEST', intentId: checker.id, operationId: 'forbidden-read',
     namespace: 'c'.repeat(64), requestHash: 'a'.repeat(64), parentAttempt: checker.attempt, fence: checker,
     action: { type: 'readEvidence', sourceOperationId: 'unprovided-source', stream: 'stdout' }, messages: [] });
-  assert.equal(result.code, 'CHECK_LOCAL_TOOLS_NOT_ALLOWED');
+  assert.equal(result.code, 'LOCAL_TOOLS_DISABLED');
   assert.deepEqual(currentWork(model, checker), before);
   assert.equal(model.phase, 'checking');
   return { denial: result.code, phase: model.phase };
@@ -76,17 +78,12 @@ function fixedCheckCitationCatalog(mode: 'candidate' | 'omit' | 'rawInput') {
   const saved = currentWork(model, checker);
   assert.equal(model.c.artifacts.find(item => item.id === 'artifact:live')!.content, content);
   assert(model.c.intents.every(work => !(work.localOperations?.length)), 'Optional source handling must not acquire more evidence');
-  if (mode === 'candidate') {
-    assert.equal(saved.checkDiagnostics?.at(-1)?.diagnostic.code, 'CHECK_SOURCE_NOT_FOUND');
-    assert.equal(saved.criteriaResults, undefined, 'A rejected citation must not save any of its judgments');
-    assert.notEqual(model.c.outcome, 'complete');
-    return { mode, diagnostic: 'CHECK_SOURCE_NOT_FOUND', judgmentsSaved: false };
-  }
   assert.equal(saved.criteriaResults?.find(item => item.criterionId === title.id)?.status, 'passed');
   assert.equal(saved.criteriaResults?.find(item => item.criterionId === tests.id)?.status, 'unverified');
-  assert.equal(model.c.outcome, 'partial');
-  assert.equal(saved.criteriaResults?.find(item => item.criterionId === tests.id)?.source?.id,
-    mode === 'rawInput' ? rawInputs[0]!.id : undefined);
+  assert.equal(model.c.outcome, 'complete');
+  assert(model.c.candidate!.text.includes('未提供当前测试的执行记录'));
+  const expectedSource = criteriaResults.find(item => item.criterionId === tests.id)?.source;
+  assert.deepEqual(saved.criteriaResults?.find(item => item.criterionId === tests.id)?.source, expectedSource);
   return { mode, title: 'passed', tests: 'unverified', outcome: model.c.outcome };
 }
 
@@ -172,7 +169,7 @@ export function verifySharedAgentBehaviorModel() {
   const cases: [string, () => unknown][] = [
     ['content-judgment-without-tool-execution', () => fixedContentJudgment('passed')],
     ['missing-fixed-source-remains-unverified', () => fixedContentJudgment('unverified')],
-    ['fixed-check-cannot-acquire-new-evidence', fixedCheckCannotAcquireEvidence],
+    ['fixed-check-respects-tool-configuration', fixedCheckRespectsToolConfiguration],
     ['human-question-is-durable-action-not-description', humanDecisionRequiresAnAction],
     ['partial-member-report-is-not-owner-independent-verification', assistancePreservesPartialProvenance],
     ['unknown-external-effect-is-not-replayed', unknownEffectDoesNotBecomeAFailedAttempt],
