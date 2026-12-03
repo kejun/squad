@@ -104,7 +104,7 @@ function stageStepBlocker(c: TaskContext, step: StageStep): string | undefined {
   const { results, usable } = stageSources(c);
   const allInputs = step.action === 'save' ? step.inputs : step.partitions.flatMap(part => scopedInputs(step.inputs, part.inputs));
   const missing = allInputs.find(ref => !ref.optional && !usable.has(ref.id));
-  if (missing) return `必需阶段输入缺失或已失效：${missing.id}。先取得适用版本。`;
+  if (missing) return `必需阶段输入缺失或已失效：${missing.id}。请选择已保存的适用成果。若基于用户给定的事实且无需引用已保存成果，使用空的 inputs 数组。`;
   if (step.action === 'save') {
     if (step.replaces && (!results.some(result => result.id === step.replaces)
       || results.some(result => result.replaces === step.replaces && result.status === 'success')

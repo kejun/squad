@@ -34,6 +34,30 @@ Then('空闲成员领取第三片并以冻结的候选城市版本执行', funct
   assert.equal(fixture(this).context().stages!.handoffs.length, 1);
 });
 
+Given('负责人尝试用原始输入编号保存候选城市', timeout, async function (this: SpecWorld) {
+  const f = await RuntimeStageFixture.open();
+  states.set(this, { fixture: f, cities: '' });
+  await f.runOwner(stageSave('候选城市', '巴黎、罗马', ['travel']));
+  assert.equal(f.context().stages!.results.length, 0);
+});
+When('宿主提示使用适用成果版次或空输入后负责人重新保存', timeout, async function (this: SpecWorld) {
+  const current = state(this);
+  const f = current.fixture;
+  await f.run(f.pending('owner')[0]!, ({ context }) => {
+    const fallback = context.stageFallback as { reason: string };
+    assert.match(fallback.reason, /travel.*已保存的适用成果.*空的 inputs 数组/);
+    return stageSave('候选城市', '巴黎、罗马');
+  });
+  current.cities = f.context().stages!.results[0]!.id;
+});
+Then('负责人可以引用保存的候选城市发起分片', timeout, async function (this: SpecWorld) {
+  const current = state(this);
+  const f = current.fixture;
+  await f.runOwner(stageSplit('路线候选', [current.cities]));
+  assert.deepEqual(f.context().discussion?.stage?.inputs.交通, [{ id: current.cities }]);
+  assert.equal(f.pending('assistance').length, 2);
+});
+
 Given('旅行的三个分片均已返回{string}', timeout, async function (this: SpecWorld, material: string) {
   const f = await prepare(this, true);
   await f.settle(material === '大量材料' ? 8500 : 0);
