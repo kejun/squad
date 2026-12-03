@@ -31,6 +31,7 @@ import type { DebugFeed } from "../task-debug.js";
 import type { InputIntentSpec, Intent, TaskContext, TeamConfig } from "../types.js";
 import { approvalGateSuperseded, effectiveWork, processingWindow } from '../task/resilience.js';
 import { modelNetworkDeferred, modelNetworkEventProblem } from '../task/model-network.js';
+import { stageSources } from '../task/stages.js';
 import { coordinationView, type CoordinationView } from '../coordination-view.js';
 import type { WebTools } from "../web-tools.js";
 import type {
@@ -465,8 +466,21 @@ export class WebService {
       const resourceWaiting = taskResourceWaiting(c);
       const resourceOnly = resourceWaiting && effectiveWork(c, phase, Date.now()).length === 0;
       const modelNetwork = modelNetworkSnapshot(c, Date.now());
+      const stage = c.stages?.goalVersion === c.goalVersion ? stageSources(c) : undefined;
+      const stageQueue = stage && c.discussion?.stage ? c.discussion.mapReduce?.queue : undefined;
       tasks.push({
         ...(modelNetwork.task ? { modelNetwork: modelNetwork.task } : {}),
+        ...(stage ? { stage: {
+          name: c.stages!.name,
+          ...(c.stages!.reason ? { reason: c.stages!.reason } : {}),
+          ...(stageQueue ? { queue: {
+            active: stageQueue.filter(part => part.status === 'running' || part.status === 'uncertain').length,
+            queued: stageQueue.filter(part => part.status === 'queued').length,
+            settled: stageQueue.filter(part => !['running', 'uncertain', 'queued'].includes(part.status)).length,
+          } } : {}),
+          results: stage.results.map(result => ({ id: result.id, name: result.partition?.objective ?? result.name,
+            usable: stage.usable.has(result.id), artifactIds: result.artifactIds, ...(result.reason ? { reason: result.reason } : {}) })),
+        } } : {}),
         ...(phase === 'queued' ? {} : { supervision: { status: this.failedRooms.has(roomId) ? 'faulted' : cleanup ? 'cleaning' : c.resilience?.gates.some(g => g.scope === 'task' && g.status === 'open') ? 'waitingHuman'
           : c.outcome !== null ? 'settled' : resourceOnly ? 'waitingResources' : c.resilience?.window.repairUsed ? 'repairing' : 'running',
           reason: this.failedRooms.has(roomId) ? '执行服务发生错误，正在自动核查与恢复。'

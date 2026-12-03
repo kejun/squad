@@ -6,6 +6,7 @@ import type { HostSessionGrant } from './host-session.js';
 import type { LocalCheckpoint, LocalEvent, LocalMessage, LocalOperation, SkillBinding } from './local-operation.js';
 import type { SourceItem } from './source-items.js';
 import type { InputIntentSpec, MapReducePlan } from './input-intent.js';
+import type { StageHistory, StageRound, StageStep } from './task/stages.js';
 import type { ResilienceEvent, ResiliencePolicy, TaskResilience } from './task/resilience.js';
 import type { ReadProgress } from './task/read-progress.js';
 import type { ToolLoopEvent, ToolLoopState } from './task/tool-loop.js';
@@ -196,6 +197,7 @@ export interface ResultAggregationGroup {
   inline: boolean;
 }
 export interface DiscussionRound extends Fence {
+  stage?: StageRound;
   mapReduce?: MapReducePlan & { inputId: string; assignments: { partitionId: string; target: string; workId?: string; attempt?: number }[];
     sourceRequirements?: Record<string, ResourceRequirement[]>;
     scheduling?: import('./task/map-scheduling.js').MapSchedulingState;
@@ -240,6 +242,7 @@ export interface TaskContext extends Fence {
   sourceArtifact?: ArtifactSource;
   review?: ReviewRound;
   discussion?: DiscussionRound;
+  stages?: StageHistory;
   inputAnalyses?: InputAnalysis[];
   skillCatalogId?: string;
   legacyCatalogPins?: (SkillBinding & { name?: string; description?: string })[];
@@ -270,6 +273,7 @@ export type TaskEvent = Envelope & (
   | { type: 'DISCUSSION_PLAN'; discussionId: string; decision: Decision }
   | { type: 'DISCUSSION_RESULT'; discussionId: string; text: string; status: 'success' | 'partial' | 'failed'; summary?: string; artifacts?: ArtifactDraft[] }
   | { type: 'DISCUSSION_HANDOFF' }
+  | { type: 'STAGE_RESULT'; step: StageStep }
   | { type: 'INTERPRETATION_RESULT'; inputId: string; spec: InputIntentSpec }
   | { type: 'REGENERATE_MODEL_OUTPUT'; intentId: string; issue: ModelOutputIssue }
   | { type: 'RECORD_TOOL_FAILURE'; intentId: string; requestId: string; tool: WebToolKind; code: ToolFailureCode }

@@ -8,6 +8,7 @@ import { completeProblem, deliveryHandoffPending, hasOrdinary } from './facts.js
 import { deliveryVerificationEvidence, deliveryVerificationPlan, deliveryVerificationProblem } from './verification.js';
 import { resourceAcquisitionProblem } from '../resource-acquisition.js';
 import { webRecoveryExhausted } from './tool-recovery.js';
+import { stageSources } from './stages.js';
 
 type Delivery = Extract<TaskEvent, { type: 'DELIVER' }>;
 type CheckResult = Extract<TaskEvent, { type: 'CHECK_RESULT' }>;
@@ -230,6 +231,12 @@ function canReviseDeliveryArtifact(c: TaskContext, e: Delivery): boolean {
 
 export function deliveryVersionProblem(c: TaskContext, e: Delivery): string | null {
   const { artifacts, latest, base } = deliveryArtifactVersions(c);
+  if (c.stages && e.artifactIds.length) {
+    const stages = stageSources(c);
+    const managed = new Set(stages.results.flatMap(result => result.artifactIds));
+    const stale = e.artifactIds.find(id => managed.has(id) && !stages.readable.has(id));
+    if (stale) return 'ARTIFACT_REVISION_CONFLICT:' + stale;
+  }
   for (const id of e.backgroundArtifactIds ?? []) {
     if (e.artifactIds.includes(id) || !artifacts.has(id)) return 'INVALID_BACKGROUND_ARTIFACT:' + id;
   }

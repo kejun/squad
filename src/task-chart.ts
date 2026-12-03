@@ -28,6 +28,7 @@ const eventNames: Record<string, string> = {
   TICK: '检查进展', FAILURE_SIGNAL: '记录失败信号', ACTIVITY: '记录活动', PROGRESS: '记录进度',
   BOARD_WRITE: '更新黑板', ARTIFACT: '保存产物', TOOL: '调用工具',
   DISCUSSION_PLAN: '讨论安排返回', DISCUSSION_RESULT: '讨论结果返回',
+  STAGE_RESULT: '负责人提交阶段动作',
   INTERPRETATION_RESULT: '输入理解结果返回', REGENERATE_MODEL_OUTPUT: '重新生成模型结果',
   RECOVER: '恢复任务', RECONCILE: '确认工作结果', EXHAUSTED: '额度耗尽',
   REQUEST_HOST_RETRY: '申请宿主重试', HOST_RETRY_RECONCILE: '核对宿主续办批次', LOCAL_REQUEST: '申请本地操作', LOCAL_CLAIM: '领取本地操作',

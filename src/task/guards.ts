@@ -11,6 +11,11 @@ import { canCoordinateIncompleteDelivery, checkDisposition, deliveryInterruption
 import { canRetryDeliveryCheck, canRetryWork } from './budget.js';
 
 type TaskGuardArgs = { context: TaskContext; event: TaskEvent };
+const handoffReady = (context: TaskContext) => context.discussion?.status === 'ready' && !context.stopped && !incompatibleExecution(context)
+  && (!context.discussion.stage || (!taskHumanGate(context) && context.discussion.goalVersion === context.goalVersion
+    && context.discussion.epoch === context.epoch && !context.stages?.handoffs.some(item => item.roundId === context.discussion!.id)))
+  && inflight(context).length === 0 && !context.intents.some(work => localPhysicalPending(work) && !workInCleanup(context, work))
+  && !activeHelp(context) && !unresolvedInput(context) && !context.inputs.some(input => !input.applied);
 const resultKind = ({ context, event }: TaskGuardArgs) => event.type === 'CHECK_RESULT' && valid({ context, event })
   ? checkDisposition(context, event, context.intents.find(work => work.id === event.workId)!).kind : null;
 const settlingCheck = ({ context, event }: TaskGuardArgs) => event.type === 'SETTLE' && valid({ context, event })
@@ -93,8 +98,9 @@ export const taskGuards = {
     ownerWebRecoveryExhausted: args => valid(args) && ownerWebRecoveryExhausted(args.context, args.event),
     ownerWebRecoveryBudgetExhausted: args => valid(args) && ownerWebRecoveryExhausted(args.context, args.event) && !hasOrdinary(args.context),
     holdingDelivery: args => valid(args) && deliveryInterruptionPending(args.context),
-    discussionHandoffReady: ({ context }) => context.discussion?.status === 'ready' && !context.stopped && !incompatibleExecution(context)
-      && inflight(context).length === 0 && !context.intents.some(work => localPhysicalPending(work) && !workInCleanup(context, work)) && !activeHelp(context) && !unresolvedInput(context) && !context.inputs.some(input => !input.applied),
+    discussionHandoffReady: ({ context }) => handoffReady(context),
+    stageHandoffExhausted: ({ context }) => !!context.discussion?.stage && handoffReady(context) && !hasOrdinary(context),
+    stageResultExhausted: args => valid(args) && !hasOrdinary(args.context),
     safeBoundary: ({ context }) => inflight(context).length === 0 && !context.intents.some(work => localPhysicalPending(work) && !workInCleanup(context, work)),
     analysisReady: ({ context }) => !taskHumanGate(context) && !context.stopped && context.outcome === null && !incompatibleExecution(context) && !!pendingInput(context)
       && inflight(context).length === 0 && !context.intents.some(work => localPhysicalPending(work) && !workInCleanup(context, work)) && !activeHelp(context),

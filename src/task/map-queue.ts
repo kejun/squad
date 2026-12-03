@@ -11,6 +11,7 @@ import { requiredResources } from '../resource-acquisition.js';
 import { historicalRouteDispatch } from './execution-memory.js';
 import { aggregationGroupPayload } from './result-aggregation.js';
 import { mapNetworkResumeTargets, mapNetworkSlots } from './model-network.js';
+import { stagePartitionPayload } from './stages.js';
 
 const active = (part: MapPartitionRun) => ['running', 'uncertain'].includes(part.status);
 function mayDispatch(c: TaskContext, part: MapPartitionRun, target: string): boolean {
@@ -115,7 +116,7 @@ function observedStatus(c: TaskContext, part: MapPartitionRun): MapPartitionRun[
 function queueBudget(c: TaskContext, extra = 0): boolean {
   const round = c.discussion!, queued = queuedMapPartitions(c) + extra;
   const pending = c.intents.filter(work => work.discussionId === round.id && work.status === 'pending').length;
-  const downstreamRequests = round.mapReduce?.summaryLayer || round.mapReduce?.resultAggregation ? 1 : 2;
+  const downstreamRequests = round.stage || round.mapReduce?.summaryLayer || round.mapReduce?.resultAggregation ? 1 : 2;
   return c.usage.assists + queued <= c.config.limits.assists
     && c.usage.ordinary + pending + queued + downstreamRequests + hostRetryReservation(c) <= c.config.limits.ordinary;
 }
@@ -214,7 +215,8 @@ export function advanceMapQueue(c: TaskContext, e: TaskEvent): void {
     if (!part) continue;
     const group = plan.resultAggregation?.[part.partitionId];
     const method = group ? undefined : consumePartitionMethod(c, part, member.id);
-    const work = discussionIntent(c, e, 'assistance', member.id, group ? aggregationGroupPayload(c, group) : undefined);
+    const payload = group ? aggregationGroupPayload(c, group) : round.stage ? stagePartitionPayload(c, part.partitionId, member.id) : undefined;
+    const work = discussionIntent(c, e, 'assistance', member.id, payload);
     part.status = 'running'; part.attempt++; part.workId = work.id; part.target = member.id;
     work.deadline = partitionDeadline(c, part);
     work.payload.partitionAttempt = part.attempt;
@@ -231,7 +233,7 @@ export function advanceMapQueue(c: TaskContext, e: TaskEvent): void {
       }
       plan.assignments.push({ partitionId: part.partitionId, target: member.id, workId: work.id, attempt: part.attempt });
       if (plan.summaryLayer) assignSummaryBatch(c, work, part.partitionId);
-      else work.payload.discussion = structuredClone(round);
+      else if (!round.stage) work.payload.discussion = structuredClone(round);
     }
     c.usage.assists++; dispatched++;
   }

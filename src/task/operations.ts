@@ -11,6 +11,7 @@ import { assignedEvidenceRefs, inheritEvidencePages, previousEvidenceOwner } fro
 import { corpusBodiesExceedPage, hierarchicalSummaryPending, summaryHandoffPayload, summaryTop } from './hierarchical-summary.js';
 import { cancelLocalOperations, localEnabled, localPhysicalPending } from '../local-operation.js';
 import { resultAggregationHandoff } from './result-aggregation.js';
+import { stageOwnerContext } from './stages.js';
 import { resourceAcquisitionProblem } from '../resource-acquisition.js';
 import { inheritClosedReadScope } from './read-progress.js';
 
@@ -101,7 +102,7 @@ export function conversationInput(c: TaskContext) {
       artifact.taskId !== c.sourceArtifact?.sourceTaskId || artifact.id !== c.sourceArtifact.artifactId),
       board: c.history?.board ?? [], tasks: c.history?.tasks ?? [], truncated: c.history?.truncated ?? false },
     ...(c.review ? { review: { ...c.review, results: c.assists.filter(h => h.reviewId === c.review!.id).map(h => ({ target: h.target, requestId: h.id, status: h.status, answer: h.answer, artifactIds: h.artifactIds, ...(h.reason ? { reason: h.reason } : {}) })) } } : {}),
-    ...(c.discussion ? { discussion: structuredClone(c.discussion) } : {}) };
+    ...(c.discussion && !c.discussion.stage ? { discussion: structuredClone(c.discussion) } : {}) };
 }
 
 export function owner(c: TaskContext, e: TaskEvent, payload: Record<string, unknown> = {}) {
@@ -110,13 +111,19 @@ export function owner(c: TaskContext, e: TaskEvent, payload: Record<string, unkn
   const onSummaryPath = !!c.discussion?.mapReduce?.summaryLayer;
   const summaryPayload = top && (payload.summaryHandoff || onSummaryPath) ? summaryHandoffPayload(c, top) : undefined;
   if (!summaryPayload && onSummaryPath && corpusBodiesExceedPage(c)) return;
-  const aggregatePayload = summaryPayload ?? resultAggregationHandoff(c);
+  const aggregatePayload = summaryPayload ?? (!c.discussion?.stage || payload.stageHandoff ? resultAggregationHandoff(c) : undefined);
+  const stage = stageOwnerContext(c);
+  const artifacts = deliveryArtifacts(c, Array.isArray(payload.artifactIds) ? payload.artifactIds as string[] : []);
+  if (stage.stageProgress) {
+    const stagedIds = new Set(stage.stageProgress.results.flatMap(result => result.artifactIds));
+    artifacts.artifacts = artifacts.artifacts.filter(artifact => !stagedIds.has(artifact.id));
+  }
   // Pending instructions are superseded, not executed in parallel.
   for (const i of c.intents) if (i.kind === 'owner' && i.status === 'pending') i.status = 'cancelled';
   const work = intent(c, e.at, 'owner', c.owner, aggregatePayload
-    ? { ...(summaryPayload ? {} : payload), ...aggregatePayload, inputs: c.inputs.filter(note => note.applied) }
+    ? { ...(summaryPayload ? {} : payload), ...aggregatePayload, ...stage, inputs: c.inputs.filter(note => note.applied) }
     : { ...payload, goal: c.goal, inputs: c.inputs.filter(n => n.applied),
-      board: c.board, ...deliveryArtifacts(c, Array.isArray(payload.artifactIds) ? payload.artifactIds as string[] : []), repeat: c.repeat, ...conversationInput(c),
+      board: c.board, ...artifacts, ...stage, repeat: c.repeat, ...conversationInput(c),
       capabilities: capabilities(c), roster: c.config.bots.map(b => ({ id: b.id, name: b.name, instructions: b.instructions, tools: b.tools })) });
   c.nextCheckAt = e.at + c.config.limits.progressIntervalMs;
   return work;
@@ -126,6 +133,7 @@ export function ownerWithEvidenceHandoff(c: TaskContext, e: TaskEvent, payload: 
   const previousOwner = previousEvidenceOwner(c);
   const work = owner(c, e, payload);
   if (work && !work.payload.resultAggregation) inheritEvidencePages(c, work, previousOwner, predecessor);
+  return work;
 }
 
 /** A coordinator may resume the original, settled local-tool conversation. Its

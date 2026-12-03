@@ -5,6 +5,7 @@ import type { DeliveryEvidenceSource } from './task/evidence.js';
 import type { ArtifactSourceMetadata, Candidate, InputAnalysis, InputReference, TaskContext, TaskEvent } from './types.js';
 import type { SourceItem } from './source-items.js';
 import type { ResourceRequirement } from './resource-acquisition.js';
+import { stageSources } from './task/stages.js';
 
 export type CriterionSource = { kind: 'goal' | 'input'; id: string };
 export type AcceptanceCriterion = { id: string; text: string; goalVersion: number; sources: CriterionSource[] };
@@ -32,7 +33,7 @@ export interface CheckDiagnosticRecord { attempt: number; candidateRevision: str
 
 function mapReviewSources(c: TaskContext): CheckReviewSource[] {
   const round = c.discussion;
-  if (!round?.mapReduce || round.goalVersion !== c.goalVersion || round.status !== 'delivered') return [];
+  if (!round?.mapReduce || round.stage || round.goalVersion !== c.goalVersion || round.status !== 'delivered') return [];
   const plan = round.mapReduce;
   return round.results.flatMap(result => {
     const assignment = plan.assignments.find(item => item.target === result.target);
@@ -62,7 +63,15 @@ export function checkReviewSources(c: TaskContext): CheckReviewSource[] {
       artifacts: c.artifacts.filter(artifact => review.artifactIds?.includes(artifact.id) && artifact.goalVersion === c.goalVersion)
         .map(({ id, name, content }) => ({ id, name, content })),
     }) }));
-  return [...reviews, ...mapReviewSources(c)];
+  const stages = stageSources(c);
+  const stageReviews = stages.results.map(result => {
+    const artifacts = c.artifacts.filter(artifact => result.artifactIds.includes(artifact.id) && stages.readable.has(artifact.id))
+      .map(({ id, name, content }) => ({ id, name, content }));
+    return { id: result.id,
+      content: JSON.stringify({ ...result, usable: stages.usable.has(result.id), artifacts }),
+      stdout: artifacts.map(artifact => artifact.content).join('\n') };
+  });
+  return [...reviews, ...mapReviewSources(c), ...stageReviews];
 }
 
 export interface CheckMaterials {

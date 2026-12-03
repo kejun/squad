@@ -104,7 +104,7 @@ export const taskActions = {
           && ['INVALID_DISCUSSION_PLAN', 'INVALID_DISCUSSION_RESULT', 'WORK_EXPIRED'].includes(c.reply.code)) discussionFailed(c, event, c.intents.find(item => item.id === work.id)!, c.reply.code);
         else release(c, work.id);
       }
-      if (['DISCUSSION_PLAN', 'DISCUSSION_RESULT', 'INTERPRETATION_RESULT', 'HELP_RESULT', 'RECORD_RESULT', 'DELIVER', 'CHECK_RESULT', 'COORDINATE', 'WORK_FAILED', 'BLOCKED'].includes(event.type)) c.lateResults.push(event);
+      if (['DISCUSSION_PLAN', 'DISCUSSION_RESULT', 'STAGE_RESULT', 'INTERPRETATION_RESULT', 'HELP_RESULT', 'RECORD_RESULT', 'DELIVER', 'CHECK_RESULT', 'COORDINATE', 'WORK_FAILED', 'BLOCKED'].includes(event.type)) c.lateResults.push(event);
       if (event.type === 'INTERPRETATION_RESULT' && fresh(context, event) && !context.stopped
         && work?.kind === 'interpretation' && work.status === 'inflight' && (event.attempt === undefined || event.attempt === work.attempt)) {
         const input = c.inputAnalyses?.find(input => input.workId === work.id);
