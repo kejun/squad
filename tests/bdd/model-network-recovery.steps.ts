@@ -2,12 +2,16 @@ import assert from 'node:assert/strict';
 import type { AddressInfo } from 'node:net';
 import { setTimeout as delay } from 'node:timers/promises';
 import { After, Given, Then, When } from '@cucumber/cucumber';
+import { createElement } from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
 import { CloudflareWebTools, OpenAICompatibleAdapter, SqliteStore, TeamEngine, WorkRunner, type Intent } from '../../src/index.js';
 import { persistTask, restoreTask, taskPhase } from '../../src/task.machine.js';
 import { nextTaskWake, pendingWork } from '../../src/task/scheduling.js';
 import type { RoomSnapshot } from '../../src/web/contracts.js';
 import { createWebServer } from '../../src/web/http.js';
 import { WebService } from '../../src/web/service.js';
+import { HumanBlockers } from '../../web/src/HumanBlockers.js';
+import { phaseLabel } from '../../web/src/ui.js';
 import { InputIntentFixture, intentConfig } from '../input-intent-fixture.js';
 import { LocalModel } from '../local-model-fixture.js';
 import { mapIntent } from '../map-reduce-fixture.js';
@@ -463,6 +467,54 @@ Then('用户仍可交付已有成果或停止', function (this: SpecWorld) {
   assert.equal(model.c.outcome, 'stopped');
   assert(model.c.artifacts.some(item => item.id === 'saved-repair'));
   assert.deepEqual(model.c.usage, usage);
+});
+
+Given('一个分片正在等待网络重试', async function (this: SpecWorld) {
+  const run = new NetworkRun(30);
+  runs.set(this, run);
+  await run.prepareServiceRoom(Date.now());
+  await run.acquire();
+  await run.failFollowup();
+  assert(run.waiting?.modelRetry?.checkpoint?.some(item => item.content.includes(run.acquisitionId)));
+});
+
+When('同一任务收到必须人工处理的授权结果', async function (this: SpecWorld) {
+  const run = current(this);
+  const { engine, room, task, config } = run.fixture;
+  const peer = engine.pending(room, task).find(work => work.kind === 'assistance' && work.id !== run.workId);
+  assert(peer);
+  const adapter = new OpenAICompatibleAdapter(config, {
+    clock: () => run.fixture.now,
+    transport: async () => new Response(null, { status: 401 }),
+  });
+  const runner = new WorkRunner(engine, adapter, () => run.fixture.now);
+  assert(await runner.runOne(room, task, peer.id));
+  await run.openService();
+});
+
+Then('任务应提示等待用户处理并提供授权入口', async function (this: SpecWorld) {
+  const run = current(this);
+  const snapshot = await run.request() as RoomSnapshot;
+  const task = snapshot.tasks.find(item => item.id === run.fixture.task);
+  assert.partialDeepStrictEqual(task, { phase: 'waitingHuman', supervision: { status: 'waitingHuman' },
+    modelNetwork: { status: 'waiting' } });
+  assert.equal(phaseLabel(task), '等待你的回复');
+  const blocker = snapshot.blockers?.find(item => item.taskId === run.fixture.task && item.code === 'MODEL_HTTP_401');
+  assert(blocker);
+  assert.partialDeepStrictEqual(blocker, { scope: 'task', requiredHuman: true, status: 'open' });
+  assert.deepEqual(blocker.actions.map(action => action.id), ['skip', 'stop']);
+  const controls = renderToStaticMarkup(createElement(HumanBlockers, {
+    roomId: run.fixture.room, blockers: [blocker], connected: true,
+  }));
+  assert.match(controls, /模型服务调用失败/);
+});
+
+Then('应保留正在等待网络重试的原工作和进度', function (this: SpecWorld) {
+  const run = current(this);
+  assert.partialDeepStrictEqual(run.work, { id: run.waiting!.id, attempt: run.waiting!.attempt, status: 'pending' });
+  assert.deepEqual(run.work.modelRetry, run.waiting!.modelRetry);
+  assert.deepEqual(run.work.hostAcquisitions, run.waiting!.hostAcquisitions);
+  assert.equal(run.requests.length, 2);
 });
 
 After(async function (this: SpecWorld) {

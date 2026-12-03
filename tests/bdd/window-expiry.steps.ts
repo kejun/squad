@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { After, Before, Given, When, Then } from '@cucumber/cucumber';
 import { defaultWindowModel, expiredPhaseModel, expiredDecisionModel, prepareWindowFailureModel, windowFailureModel, expiryPermissionModel, expiryPhysicalCustodyModel, expiryOtherDeadlineModel, expiryMapResumeModel, expiryClaimedInputResumeModel, expiryPhaseCompletionModel } from '../window-expiry-model-fixture.js';
-import { windowFailureTransport } from '../window-failure-transport-fixture.js';
+import { networkWindowRenewalTransport, windowFailureTransport } from '../window-failure-transport-fixture.js';
 import { processingWindow, taskHumanGate } from '../../src/task/resilience.js';
 import { ResilienceModel, stageModel } from '../task-resilience-model-fixture.js';
 import type { Intent, Phase, TaskEvent } from '../../src/types.js';
@@ -70,6 +70,49 @@ Then('应区分窗口授权决定与原窗口内有限网络重试', function ()
   if (c.detail!.startsWith('WINDOW_EXPIRED')) { assert.equal(m.c.usage.retries, 0); assert.equal(taskHumanGate(m.c)?.code, 'WINDOW_EXPIRED'); }
   else assert.equal(processingWindow(m.c).failure, undefined);
   expiryOtherDeadlineModel();
+});
+
+const networkRenewals = new WeakMap<object, { run: ReturnType<typeof networkWindowRenewalTransport>; originalId: string; code?: string; resumed?: boolean }>();
+const savedRenewalEvidence = { id: 'finished-window-evidence', name: '已有证据.md', content: '在旧窗口取得并保存的资料' };
+After({ tags: '@BT_L200' }, function () { networkRenewals.get(this)?.run.h.store.close(); });
+
+Given('模型请求在任务总处理时限到达时中断', async function () {
+  const run = networkWindowRenewalTransport();
+  const { h, runner } = run;
+  const [original] = h.engine.pending(h.room, h.task);
+  assert(original?.kind === 'owner');
+  networkRenewals.set(this, { run, originalId: original.id });
+  assert(h.event({ type: 'ARTIFACT', artifact: savedRenewalEvidence }).ok);
+  assert(await runner.runOne(h.room, h.task));
+  assert.equal(run.requests, 1);
+  assert.equal(h.now, processingWindow(h.context()).hardDeadline);
+  assert.equal(taskHumanGate(h.context())?.cause, 'windowExpired');
+});
+
+When('用户通过「{word}」明确授权新窗口', async function (entry: string) {
+  assert(entry === '聊天继续' || entry === '续窗卡片');
+  const state = networkRenewals.get(this)!;
+  const { h, runner } = state.run;
+  const gate = taskHumanGate(h.context())!;
+  const renewal = entry === '聊天继续'
+    ? { type: 'CONTINUE' as const, newWindowMs: 1000, text: '授权继续任务' }
+    : { type: 'HUMAN_GATE_DECISION' as const, gateId: gate.id, decision: 'newWindow' as const, newWindowMs: 1000 };
+  state.code = h.event(renewal).code;
+  h.engine.serviceTask(h.room, h.task, false);
+  state.resumed = await runner.runOne(h.room, h.task);
+});
+
+Then('已结束的请求应结算且任务应继续处理', function () {
+  const { run, originalId, code, resumed } = networkRenewals.get(this)!;
+  const context = run.h.context();
+  assert.equal(context.intents.find(work => work.id === originalId)?.status, 'done');
+  assert.equal(code, 'OK');
+  assert(resumed);
+  assert.equal(run.requests, 2);
+  assert.equal(context.candidate?.text, '续窗后完成的结果');
+  assert.equal(processingWindow(context).hardDeadline, run.h.now + 1000);
+  assert.equal(context.usage.retries, 0);
+  assert(context.artifacts.some(artifact => artifact.id === savedRenewalEvidence.id && artifact.content === savedRenewalEvidence.content));
 });
 
 interface LegacyDeadlineCase {

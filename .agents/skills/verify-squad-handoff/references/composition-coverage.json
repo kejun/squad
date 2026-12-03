@@ -95,7 +95,7 @@
     "src/workspace-text.ts": "a6951e718fc64933ec20c9bf0f3430fe15685add5eb23f300b4df202e9858b36",
     "src/task/protocol.ts": "1708d6db214f9332b9268406ebf0c245751415d2a96760d9bd75b64a64692936",
     "src/task/execution-summary.ts": "0cda4d2ea975391d9c94846eade40b974a2ab7a2266b49c813847aa90fdd9e33",
-    "src/task/reducer.ts": "84fce055ad4bce7fb79bd43812d137a11ea3bf23bddc34d2239bf8bd20972e2f",
+    "src/task/reducer.ts": "03bbd541c79492db0c90b8cb4484745b88f4392167f84fb365d0284ddb3546c0",
     "src/task/result-aggregation.ts": "d48764fea90557e3e90d1479c8f3b010f23014128854d0935f7bbf8732ad496a",
     "src/task/resilience.ts": "60bf095bc11e0be6b7b58616c674cfe954065bfc30d3744d0f06b03b90b10fef",
     "src/task/tool-experience.ts": "9ef3b051a99f0961a980916c60cae3b27b94da3e909887844887daabb0932aa7",

@@ -126,6 +126,27 @@ export function windowFailureModel(failure: string, m = prepareWindowFailureMode
   }
   return m;
 }
+export function networkWindowRenewalModel(viaContinue: boolean) {
+  const m = prepareWindowFailureModel('WINDOW_EXPIRED');
+  m.artifact();
+  const original = m.c.intents.find(work => work.status === 'inflight')!;
+  windowFailureModel('WINDOW_EXPIRED', m);
+
+  const gate = taskHumanGate(m.c)!;
+  const renewal = viaContinue
+    ? { type: 'CONTINUE', newWindowMs: 1000 }
+    : { type: 'HUMAN_GATE_DECISION', gateId: gate.id, decision: 'newWindow', newWindowMs: 1000 };
+  assert.equal(m.c.intents.find(work => work.id === original.id)?.status, 'done', '断开的已结束请求在续窗前应结算');
+  const response = m.send(renewal);
+  assert(response.ok, response.code);
+  assert.equal(m.phase, 'running');
+  assert.equal(taskHumanGate(m.c), undefined);
+  assert.equal(processingWindow(m.c).hardDeadline, m.at + 1000);
+  const [successor] = effectiveWork(m.c, m.phase, m.at);
+  assert(successor && successor.kind === 'owner' && successor.id !== original.id);
+  assert(m.c.artifacts.some(artifact => artifact.id === 'current-artifact'));
+  assert.equal(m.c.usage.retries, 0);
+}
 export function expiryPhysicalCustodyModel() {
   const m = new ResilienceModel(); const work = m.unknown(); m.supervise(100);
   assert.equal(m.phase, 'waitingHuman'); assert.equal(m.c.resilience!.cleanup[0]!.state, 'pending');
@@ -279,6 +300,7 @@ export function windowExpiryModelGate() {
   const phases = (['interpreting', 'running', 'waitingAssistance', 'coordinating', 'waitingHuman', 'checking'] as Phase[]).map(phase => ({ phase, after: expiredPhaseModel(phase).phase }));
   for (const decision of ['普通回复', '关闭提示后恢复', '明确授权三小时新窗口', '通过继续入口明确授权三小时新窗口', '明确结束并交付现有成果', '明确停止', '解决旧必需门但未授权新窗口']) expiredDecisionModel(decision);
   for (const failure of ['WINDOW_EXPIRED', 'WINDOW_EXPIRED附带transient', '窗口内网络transient', '单次工作期限早于窗口']) windowFailureModel(failure);
+  networkWindowRenewalModel(true); networkWindowRenewalModel(false);
   expiryPhysicalCustodyModel();
   for (const failureFirst of [false, true]) expiryLegacyFailureModel(failureFirst);
   expiryPermissionModel(); expiryOtherDeadlineModel();
@@ -286,6 +308,6 @@ export function windowExpiryModelGate() {
   expiryMapResumeModel(); expiryMapResumeModel(true);
   for (const phase of ['interpreting', 'running', 'waitingAssistance', 'coordinating', 'waitingHuman', 'checking'] as Phase[]) expiryPhaseCompletionModel(phase);
   expiryPhaseCompletionModel('waitingAssistance', true); expiredDecisionModel('跳过旧宿主命令后请求续窗');
-  return { status: 'passed', phases, persistence: 'real XState round trip after each event', contracts: ['BT_Y131', 'BT_Y132', 'BT_Y133', 'BT_Y134', 'BT_Y206'] };
+  return { status: 'passed', phases, persistence: 'real XState round trip after each event', contracts: ['BT_Y131', 'BT_Y132', 'BT_Y133', 'BT_Y134', 'BT_Y206', 'BT_L200'] };
 }
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) console.log(JSON.stringify(windowExpiryModelGate()));

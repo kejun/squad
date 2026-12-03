@@ -131,8 +131,10 @@ export function reduce(original: TaskContext, e: TaskEvent): TaskContext {
   }
   switch (e.type) {
     case 'MODEL_NETWORK_WAIT':
-      if (windowExpired(c, e.at)) requestNewWindow(c, e);
-      else deferModelNetwork(c, c.intents.find(work => work.id === e.intentId)!, e);
+      if (windowExpired(c, e.at)) {
+        release(c, e.intentId);
+        requestNewWindow(c, e);
+      } else deferModelNetwork(c, c.intents.find(work => work.id === e.intentId)!, e);
       break;
     case 'MODEL_NETWORK_OK':
       completeModelNetworkProbe(c, c.intents.find(work => work.id === e.intentId)!, e.at);
