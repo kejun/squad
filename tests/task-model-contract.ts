@@ -51,6 +51,11 @@ const retryDeliveryCheck = { id: 'ended:CONTINUE:0', order: 0, source: 'ended', 
 const rules = (source: string, event: string, branches: [string | null, string | null, string?][]) => branches.map(([guard, target, action], order) => ({
   id: `${source}:${event}:${order}`, order, source, event, target, guards: guard ? [guard] : [], actions: [action ?? 'apply'],
 }));
+const modelNetworkRules = [
+  ...rules('*', 'MODEL_NETWORK_WAIT', [['activeWindowExpired', 'waitingHuman'], ['valid', null], [null, null, 'reject']]),
+  ...rules('*', 'MODEL_NETWORK_OK', [['valid', null], [null, null, 'reject']]),
+  ...rules('*', 'MODEL_NETWORK_DECISION', [['modelNetworkPartial', 'ended'], ['valid', null], [null, null, 'reject']]),
+];
 const localResumeRules: [string | null, string | null][] = [
   ['localResumeOwner', 'running'], ['localResumeHelp', 'waitingAssistance'], ['localResumeFacilitator', 'coordinating'],
   ['localCheckExhausted', 'ended'], ['localResumeCheck', 'checking'],
@@ -569,7 +574,8 @@ export function verifyLegacyDiagnostics() {
     }).flatMap(rule => rule.source === '*' && rule.event === '@always'
       ? [...(rule.order === 0 ? lifecycleRules : []), { ...rule, id: shiftedGlobal(rule.id), order: rule.order + 2 }] : [rule])
     .flatMap(rule => rule.id === '*:REGENERATE_MODEL_OUTPUT:0' ? [rule, ...toolFailureRules] : [rule]);
-  const extended = resilienceTransitions(transitions);
+  const extended = resilienceTransitions(transitions)
+    .flatMap(rule => rule.id === '*:RECORD_ACQUISITION:1' ? [rule, ...modelNetworkRules] : [rule]);
   const queuedRules = [
     ...rules('queued', 'START_QUEUED', [['queuedMemberUnavailable', 'waitingHuman', 'blockQueued'], ['taskIsQueued', 'running', 'startQueued']]),
     ...rules('queued', 'STOP', [['valid', 'stopping']]),

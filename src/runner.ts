@@ -86,6 +86,7 @@ export interface WorkScope {
   /** Persist a known settled Web failure before the adapter asks for an alternative decision. */
   recordToolFailure?(failure: ToolFailureFeedback): void;
   observeModel?(observation: ModelObservation): void;
+  modelNetworkRecovered?(): void;
   /** Available to every member by default; each search reserves one execution unit. */
   findSkills(query: string, signal?: AbortSignal): Promise<FoundSkill[]>;
   webSearch: WebTools['search'];
@@ -103,6 +104,10 @@ export interface WorkScope {
 export class WorkFailure extends Error {
   constructor(message: string, readonly transient = false, readonly resultUncertain = false, readonly checkDiagnostic?: CheckDiagnostic,
     readonly code?: string) { super(message); }
+}
+export class ModelNetworkFailure extends WorkFailure {
+  constructor(message: string, readonly recovery: Pick<Extract<TaskEvent, { type: 'MODEL_NETWORK_WAIT' }>,
+    'stage' | 'code' | 'retryAfterMs' | 'checkpoint'>) { super(message, true, false, undefined, recovery.code); }
 }
 export function evidenceCloseoutOutput(work: Intent, scope: Pick<WorkScope, 'receiptSources' | 'readFinalization'>): WorkOutput {
   const sources = scope.receiptSources?.();
@@ -455,9 +460,17 @@ export class WorkRunner {
       return lastWebRequest;
     };
     const observeCoordination = this.observeCoordination;
+    let isNetworkProbe = work.modelRetry?.status === 'probing';
     const scope: WorkScope = { sessionId: taskId, runToolCall, observeModel: observation => {
       if (observation.phase === 'model.protocol' && observation.valid && observation.terminal) modelRequestId = observation.requestId;
       report(observation);
+    }, modelNetworkRecovered: () => {
+      if (!isNetworkProbe || controller.signal.aborted) return;
+      this.assertAttached();
+      const result = this.engine.recordModelNetwork(roomId, taskId, { type: 'MODEL_NETWORK_OK',
+        id: `model-recovered:${work.id}:${work.attempt}`, at: this.clock(), intentId: work.id, attempt: work.attempt,
+        fence: { epoch: work.epoch, goalVersion: work.goalVersion } });
+      if (result.ok) isNetworkProbe = false;
     }, readFinalization: () => beginReadCloseout(), beginReadFinalization: () => beginReadCloseout('evidenceProtocol'),
     evidencePageStall: () => currentWork().readProgress?.evidencePageStall,
     authorizeAdditionalRequest: (requestId, purpose) => {
@@ -540,6 +553,7 @@ export class WorkRunner {
         if (requestedResource) {
           const page = result.output, capture = result.hostCapture;
           const content = capture?.content ?? page.content;
+          const status = capture?.status ?? page.status;
           const source = { input, output: page, ...(capture ? { hostCapture: capture } : {}) };
           const requestHash = createHash('sha256').update(JSON.stringify(source)).digest('hex');
           // The full body is saved in receipt.content. Keep the capture metadata and the separate page view.
@@ -548,18 +562,18 @@ export class WorkRunner {
           const finalResource = resourceIdentity({ kind: 'url', url: capture?.finalUrl ?? page.finalUrl });
           const protectedPrefix = this.localRuntime?.protectedReadingPrefixes()
             .filter(prefix => resourceInReadingScope(requestedResource, prefix)).sort((a, b) => b.length - a.length)[0];
-          const authentication = yuqueLoginRedirect(requestedResource, finalResource, capture?.redirects ?? []) ? 'required' : 'unknown';
+          const authentication = yuqueLoginRedirect(requestedResource, finalResource, capture?.redirects ?? page.redirects ?? []) ? 'required' : 'unknown';
           const observation = { id: `${request.id}:acquisition`, operationId: request.id,
             taskId, workId: work.id, attempt: work.attempt, epoch: work.epoch, goalVersion: work.goalVersion,
             requestHash, source: 'webFetch' as const, requestedResource,
             ...(finalResource ? { resource: finalResource } : {}), ...(protectedPrefix ? { protectedPrefix } : {}),
             content: typeof content === 'string' ? content : '',
             contentHash: typeof content === 'string' ? createHash('sha256').update(content).digest('hex') : null,
-            complete: capture ? capture.url === input.url.trim() && capture.totalChars === capture.content.length
-              : page.offset === 0 && page.nextOffset === null,
+            complete: status !== 206 && (capture ? capture.url === input.url.trim() && capture.totalChars === capture.content.length
+              : page.offset === 0 && page.nextOffset === null),
             verifier: { id: 'squad-web-fetch', version: '1' },
-            executionSucceeded: (capture?.status ?? page.status) >= 200 && (capture?.status ?? page.status) < 300,
-            httpStatus: capture?.status ?? page.status, at: this.clock(), sourceSnapshot,
+            executionSucceeded: status >= 200 && status < 300,
+            httpStatus: status, at: this.clock(), sourceSnapshot,
             configuration: { id: 'task-protocol', version: JSON.stringify([this.engine.config.version, this.engine.config.toolVersion]), authentication } } satisfies Parameters<typeof observeResourceAcquisition>[0];
           const receipt = observeResourceAcquisition(observation);
           const saved = this.engine.recordAcquisition(roomId, taskId, receipt);
@@ -1059,6 +1073,25 @@ export class WorkRunner {
     catch (error) {
       if (this.detached || error instanceof ExecutionDetached) { this.controllers.delete(executionKey); return true; }
       if (controller.signal.reason instanceof ApprovalSuspended) { this.controllers.delete(executionKey); return true; }
+      if (error instanceof ModelNetworkFailure && !controller.signal.aborted) {
+        const id = `model-network:${work.id}:${work.attempt}`;
+        const failedAt = this.clock();
+        const outcome = this.engine.recordModelNetwork(roomId, taskId, { type: 'MODEL_NETWORK_WAIT', id,
+          at: failedAt, intentId: work.id, attempt: work.attempt, fence: { epoch: work.epoch, goalVersion: work.goalVersion },
+          ...error.recovery });
+        if (outcome.ok) {
+          if (this.observe) {
+            let code: string = error.recovery.code;
+            try {
+              const failure = this.engine.view(roomId, taskId)?.context.resilience?.window.failure;
+              if (failure?.at === failedAt) code = failure.code;
+            } catch { /* Observation is best effort. */ }
+            report({ phase: 'work.result', requestId: modelRequestId, eventId: id, eventType: 'MODEL_NETWORK_WAIT', accepted: false, code });
+          }
+          this.controllers.delete(executionKey);
+          return true;
+        }
+      }
       const domainFailure = error instanceof WorkFailure && (error.code === 'TOOL_RECOVERY_EXHAUSTED' || !this.adapter.supportsReadFinalization && error.transient);
       if (work.kind !== 'tool' && !domainFailure && !controller.signal.aborted && !(error instanceof WorkFailure && error.resultUncertain) && !localPhysicalPending(currentWork())
         && scope.readFinalization?.()) {

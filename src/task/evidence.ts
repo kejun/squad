@@ -1,6 +1,6 @@
 import type { LocalAction, LocalOperation, LocalToolResult } from '../local-operation.js';
 import { localEnabled, type Intent, type TaskContext } from '../types.js';
-import { acquisitionsForOperation, resourceIdentity, savedAcquisitions, sameResourceIdentity, verifiedResourceAcquisition, webAcquisitionError, type HostAcquisition } from '../resource-acquisition.js';
+import { acquisitionsForOperation, readableWebAcquisition, resourceIdentity, savedAcquisitions, sameResourceIdentity, verifiedResourceAcquisition, type HostAcquisition } from '../resource-acquisition.js';
 import { savedContextTextLimit } from '../budget-defaults.js';
 import { savedPageCodePoints } from '../saved-page.js';
 import { cliOutputTruncated, cliTruncationFlags } from '../cli-output.js';
@@ -40,7 +40,7 @@ function settledSources(c: TaskContext, includeResources = false): EvidenceSourc
         && (operation.status === 'succeeded' || operation.status === 'failed') && operation.result
         ? [{ work, operation }] : [])
     : []);
-  const web = savedAcquisitions(c).filter(receipt => receipt.source === 'webFetch' && !webAcquisitionError(receipt)).flatMap(receipt => {
+  const web = savedAcquisitions(c).filter(readableWebAcquisition).flatMap(receipt => {
     const work = c.intents.find(item => item.id === receipt.workId);
     if (!work) return [];
     const operation: EvidenceOperation = { id: receipt.id, namespace: 'host-web', requestHash: receipt.requestHash,
@@ -172,7 +172,7 @@ export function savedWebCapture(c: TaskContext, work: Intent, url: string, forma
     let snapshot: { input?: { format?: string }; output?: WebFetchToolOutput; hostCapture?: { pageChars?: number } };
     try { snapshot = JSON.parse(receipt.sourceSnapshot); } catch { continue; }
     if (!snapshot?.input || (snapshot.input.format ?? 'auto') !== format) continue;
-    if (!verifiedResourceAcquisition(receipt)) return;
+    if (!readableWebAcquisition(receipt)) return;
     const output = snapshot.output;
     if (!output || output.totalChars !== receipt.content.length || !Number.isSafeInteger(output.offset)
       || !(output.nextOffset === null || Number.isSafeInteger(output.nextOffset))) return;
@@ -190,7 +190,7 @@ export function canonicalEvidenceRead(c: TaskContext, work: Intent, read: Eviden
   const receipt = matches[0]!;
   const source = c.intents.find(item => item.id === receipt.workId);
   if (receipt.epoch !== c.epoch || !source || !canReadSourceWork(c, work, source, receipt.id)
-    || !['acquired', 'incomplete'].includes(receipt.status) || webAcquisitionError(receipt)) return read;
+    || !readableWebAcquisition(receipt)) return read;
   return { ...read, sourceOperationId: receipt.id };
 }
 
@@ -398,7 +398,8 @@ export function deliveryEvidence(c: TaskContext, work: Intent, refs?: readonly D
     if (expected && (expected.stdoutHash !== saved.stdoutHash || expected.stderrHash !== saved.stderrHash)) return undefined;
     if (expected && snapshot !== undefined && expected.resourceSnapshot !== snapshot) return undefined;
     if (expected && expected.cliSnapshot !== saved.cliSnapshot) return undefined;
-    const stdout = completeCapturedText(metadata.completeness, saved.stdoutHash, data.stdout);
+    const stdout = source.acquisition?.status === 'incomplete' && saved.stdoutHash && typeof data.stdout === 'string'
+      ? data.stdout : completeCapturedText(metadata.completeness, saved.stdoutHash, data.stdout);
     const stderr = completeCapturedText(metadata.stderrCompleteness, saved.stderrHash, data.stderr);
     sources.push({ id, metadata, ...(stdout === undefined ? {} : { stdout }), ...(stderr === undefined ? {} : { stderr }) });
     savedRefs.push(saved);

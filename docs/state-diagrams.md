@@ -2844,9 +2844,40 @@ flowchart LR
 
 HTTP 401、403 以认证或拒绝访问状态结算，不向模型提供其正文作为资料（BT_W17）。网页服务抛出的已知 HTTP 工具错误继续走按路线的有界重选。
 
+### 模型网络等待和续办
+
+类型为工作上下文生命周期。`src/task.machine.ts`、`src/task/model-network.ts` 与任务监督负责纯状态更新和领取校验。`WorkRunner` 领取后调用模型适配器，由宿主回传脱敏失败和连接成功事件。范围为 BT_L193–L200。
+
+```mermaid
+flowchart LR
+  running[已领取的工作] -->|"MODEL_NETWORK_WAIT [安全、当前且可补试] / 保存续办点与退避时间"| deferred[等待网络的工作]
+  running -->|"MODEL_NETWORK_WAIT [达到补试上限] / 保存续办点"| paused[暂停网络续办]
+  running -->|"MODEL_NETWORK_WAIT [任务总窗口到期] / 结算已结束的请求并记录 WINDOW_EXPIRED"| expired[等待用户决定处理窗口]
+  expired -->|"CONTINUE 或 HUMAN_GATE_DECISION [用户授权新窗口] / 恢复原目标及当前任务"| renewed[新窗口继续工作]
+  deferred -->|"CLAIM [到期且获准] / 领取同路径唯一探测工作"| running
+  running -->|"MODEL_NETWORK_OK [探测收到完整模型响应] / 错峰放行其余工作"| resumed[本轮继续]
+  deferred -->|"SUPERVISE [自动补试、局部修复或额度边界到达] / 保留已有成果"| paused
+  paused -->|"MODEL_NETWORK_DECISION [仍有处理时间和额度] / 安排原工作续办"| deferred
+  paused -->|"MODEL_NETWORK_DECISION [交付已有成果] / 冻结成果及缺口"| partial[部分交付]
+  paused -->|"STOP / 取消等待"| stopped[停止]
+```
+
+只有当前工作通过领取校验后才扣模型请求额度。等待和重启复用已保存的证据与操作回执。局部修复期限到达后，暂停的工作不能补发，用户仍可在任务总窗口内交付已有成果或停止。任务总窗口到期、停止、换目标、迟到结果、待人工审批和未知的物理效果继续走既有授权边界。
+
+#### 人工处理和网络等待的状态标签
+
+类型为 UI 投影，由 `web/src/ui.tsx` 读取服务快照，验收范围为 BT_L201。主状态优先提示待处理的人工授权。授权卡继续提供操作入口，分片保留各自的网络等待状态和既有领取条件。
+
+```mermaid
+flowchart LR
+  snapshot[已保存的任务状态] -->|仍需人工决定| human[等待你的回复]
+  snapshot -->|无人工决定且有网络等待| network[显示网络等待或暂停]
+  snapshot -->|待处理的分片| work[保留各自的状态]
+```
+
 ### 必需来源的模型上下文
 
-这是模型传输投影。当前目标、凭证结算与发布仍由任务状态机负责。适用于 BT_L160–L162 和 [SCC-01–04](requirements/source-coverage-context.md)。
+这是模型传输与来源覆盖的投影。WorkRunner 领取网页操作后回传宿主凭证，`src/task/lifecycle.ts` 沿用 `RECORD_ACQUISITION [valid] / 保存凭证`，`src/resource-acquisition.ts` 负责纯来源判定与覆盖匹配。状态及停止、恢复、额度和回执归属边界沿用现有路径。适用于 BT_L160–L162、BT_L191–L192 和 [SCC-01–07](requirements/source-coverage-context.md)。
 
 ```mermaid
 flowchart TD
@@ -2854,8 +2885,10 @@ flowchart TD
   goal[当前目标的必需来源] --> coverage[核对有效宿主凭证]
   acquired[已保存的完整匹配凭证] --> coverage
   coverage -->|存在明确必需来源| request
-  fetch[网页抓取回执] -->|登录、拒绝访问或资源不匹配| route[保留诊断，返回失败类型与读取方式提示]
-  fetch -->|匹配且完整| acquired
+  fetch[网页抓取回执] -->|登录、拒绝访问或无法追溯到入口| route[保留诊断，返回失败类型与读取方式提示]
+  fetch -->|入口相符或有宿主跳转记录，且正文完整| acquired
+  fetch -->|入口相符或有宿主跳转记录，仅取得片段| partial[保留实际来源与截断标记供查阅]
+  partial --> request
   route --> request
 ```
 

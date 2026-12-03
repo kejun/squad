@@ -166,7 +166,8 @@ function prepare(id: string, labels: string[]): Run {
     const observed = recordCliObservation(m, options); assert(observed.reply.ok); run.receipt = observed.receipt;
     run.prepared = () => { assert.equal(observed.receipt.status, status); };
     if (id === 'E104') run.act = async () => { assertReceiptBlocked(m);
-      if (label.startsWith('HTTP') || label === '请求文档五却返回文档四') await webReceiptAcceptance(semantic as WebReceiptCase);
+      if (label === '请求文档五却返回文档四') await webReceiptAcceptance('其他文档');
+      else if (label.startsWith('HTTP')) await webReceiptAcceptance(semantic as WebReceiptCase);
       else await cliReceiptAcceptance(semantic as CliReceiptCase); };
     run.verify = () => { assert.equal(run.receipt!.status, status); assert.equal(savedResourceAcquisitions(m.c).length, 0); assert.notEqual(m.c.outcome, 'complete'); };
   }

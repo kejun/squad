@@ -79,16 +79,45 @@ export function expiredDecisionModel(decision: string, prepared?: ResilienceMode
   }
   assert.deepEqual(m.c.usage, usage); return m;
 }
-export function windowFailureModel(failure: string, prepared?: ResilienceModel) {
-  const m = prepared ?? new ResilienceModel(); const work = prepared ? m.c.intents.find(work => work.status === 'inflight')! : m.claim(), before = m.c.usage.retries;
+export function prepareWindowFailureModel(failure: string) {
+  const m = new ResilienceModel(input => {
+    input.config.models = { default: 'fixture', services: { fixture: { baseUrl: 'https://fixture.model/v1', model: 'fixture' } } };
+    if (failure.includes('网络')) {
+      input.config.resilience!.automaticTimeoutMs = 15_000;
+      input.config.limits.workTimeoutMs = 10_000;
+    }
+  });
+  const work = m.claim();
+  assert.equal(work.status, 'inflight');
+  return m;
+}
+export function windowFailureModel(failure: string, m = prepareWindowFailureModel(failure)) {
+  const work = m.c.intents.find(item => item.status === 'inflight')!, before = m.c.usage.retries;
+  const identity = { intentId: work.id, attempt: work.attempt, fence: work };
+  const modelNetworkWait = { type: 'MODEL_NETWORK_WAIT', ...identity, stage: 'request', code: 'MODEL_NETWORK_ERROR' };
   if (failure.startsWith('WINDOW_EXPIRED')) {
-    m.at = 100;
-    assert(m.send({ type: 'WORK_FAILED', intentId: work.id, code: 'WINDOW_EXPIRED', reason: 'window deadline exceeded', transient: failure.includes('transient') }).ok);
+    if (failure === 'WINDOW_EXPIRED') assert(m.send({ type: 'CONSUME', ...identity }).ok);
+    m.at = processingWindow(m.c).hardDeadline;
+    assert(m.send(failure === 'WINDOW_EXPIRED' ? modelNetworkWait
+      : { type: 'WORK_FAILED', intentId: work.id, code: 'WINDOW_EXPIRED', reason: 'window deadline exceeded', transient: true }).ok);
     assert.equal(m.phase, 'waitingHuman'); assert.equal(m.c.outcome, null); assert.equal(taskHumanGate(m.c)?.cause, 'windowExpired');
     assert.equal(m.c.usage.retries, before); assert.equal(m.pending('owner').length, 0);
+    assert(m.c.intents.every(item => item.modelRetry === undefined));
   } else if (failure.includes('网络')) {
-    assert(m.send({ type: 'WORK_FAILED', intentId: work.id, code: 'MODEL_NETWORK_ERROR', reason: 'network request failed', transient: true }).ok);
-    assert.equal(m.phase, 'running'); assert.equal(m.c.usage.retries, before + 1); assert.equal(m.pending('owner').length, 1);
+    assert(m.send({ type: 'CONSUME', ...identity }).ok);
+    assert(m.send(modelNetworkWait).ok);
+    const waiting = m.c.intents.find(item => item.id === work.id)?.modelRetry;
+    assert(waiting?.retryAt);
+    assert.equal(waiting.status, 'waiting');
+    assert.equal(m.phase, 'running'); assert.equal(m.c.usage.retries, before);
+    const hardDeadline = processingWindow(m.c).hardDeadline;
+    assert(waiting.retryAt < hardDeadline);
+    m.at = waiting.retryAt - 1;
+    assert.equal(m.send({ type: 'CLAIM', intentId: work.id }).code, 'MODEL_NETWORK_NOT_DUE');
+    m.at = waiting.retryAt;
+    assert(m.send({ type: 'CLAIM', intentId: work.id }).ok);
+    assert.equal(m.c.usage.retries, before + 1);
+    assert.equal(processingWindow(m.c).hardDeadline, hardDeadline);
     assert.equal(processingWindow(m.c).failure, undefined);
   } else {
     m.at = 2;
@@ -96,6 +125,27 @@ export function windowFailureModel(failure: string, prepared?: ResilienceModel) 
     assert.equal(processingWindow(m.c).failure, undefined); assert.notEqual(taskHumanGate(m.c)?.cause, 'windowExpired');
   }
   return m;
+}
+export function networkWindowRenewalModel(viaContinue: boolean) {
+  const m = prepareWindowFailureModel('WINDOW_EXPIRED');
+  m.artifact();
+  const original = m.c.intents.find(work => work.status === 'inflight')!;
+  windowFailureModel('WINDOW_EXPIRED', m);
+
+  const gate = taskHumanGate(m.c)!;
+  const renewal = viaContinue
+    ? { type: 'CONTINUE', newWindowMs: 1000 }
+    : { type: 'HUMAN_GATE_DECISION', gateId: gate.id, decision: 'newWindow', newWindowMs: 1000 };
+  assert.equal(m.c.intents.find(work => work.id === original.id)?.status, 'done', '断开的已结束请求在续窗前应结算');
+  const response = m.send(renewal);
+  assert(response.ok, response.code);
+  assert.equal(m.phase, 'running');
+  assert.equal(taskHumanGate(m.c), undefined);
+  assert.equal(processingWindow(m.c).hardDeadline, m.at + 1000);
+  const [successor] = effectiveWork(m.c, m.phase, m.at);
+  assert(successor && successor.kind === 'owner' && successor.id !== original.id);
+  assert(m.c.artifacts.some(artifact => artifact.id === 'current-artifact'));
+  assert.equal(m.c.usage.retries, 0);
 }
 export function expiryPhysicalCustodyModel() {
   const m = new ResilienceModel(); const work = m.unknown(); m.supervise(100);
@@ -250,6 +300,7 @@ export function windowExpiryModelGate() {
   const phases = (['interpreting', 'running', 'waitingAssistance', 'coordinating', 'waitingHuman', 'checking'] as Phase[]).map(phase => ({ phase, after: expiredPhaseModel(phase).phase }));
   for (const decision of ['普通回复', '关闭提示后恢复', '明确授权三小时新窗口', '通过继续入口明确授权三小时新窗口', '明确结束并交付现有成果', '明确停止', '解决旧必需门但未授权新窗口']) expiredDecisionModel(decision);
   for (const failure of ['WINDOW_EXPIRED', 'WINDOW_EXPIRED附带transient', '窗口内网络transient', '单次工作期限早于窗口']) windowFailureModel(failure);
+  networkWindowRenewalModel(true); networkWindowRenewalModel(false);
   expiryPhysicalCustodyModel();
   for (const failureFirst of [false, true]) expiryLegacyFailureModel(failureFirst);
   expiryPermissionModel(); expiryOtherDeadlineModel();
@@ -257,6 +308,6 @@ export function windowExpiryModelGate() {
   expiryMapResumeModel(); expiryMapResumeModel(true);
   for (const phase of ['interpreting', 'running', 'waitingAssistance', 'coordinating', 'waitingHuman', 'checking'] as Phase[]) expiryPhaseCompletionModel(phase);
   expiryPhaseCompletionModel('waitingAssistance', true); expiredDecisionModel('跳过旧宿主命令后请求续窗');
-  return { status: 'passed', phases, persistence: 'real XState round trip after each event', contracts: ['BT_Y131', 'BT_Y132', 'BT_Y133', 'BT_Y134', 'BT_Y206'] };
+  return { status: 'passed', phases, persistence: 'real XState round trip after each event', contracts: ['BT_Y131', 'BT_Y132', 'BT_Y133', 'BT_Y134', 'BT_Y206', 'BT_L200'] };
 }
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) console.log(JSON.stringify(windowExpiryModelGate()));

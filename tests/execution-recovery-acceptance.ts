@@ -319,14 +319,22 @@ export async function notStartedRunnerAcceptance(role: RecoveryRole, lateBy: num
     交付检查: 'check', 讨论汇总: 'discussionSummary', 分片成员: 'assistance' }[role];
   const work = context.intents.find(item => item.kind === kind && item.status === 'pending')!;
   assert(work && work.deadline !== null);
-  const ticks = [work.deadline! - 1, work.deadline! + lateBy];
-  let at = ticks[0]!;
+  const cutoff = work.deadline;
+  let at = cutoff - 1;
   const store = new MemoryStore();
   store.transact('runner-not-started', tx => {
     tx.room.activeTaskId = context.taskId;
     tx.room.tasks[context.taskId] = { version: taskStorageVersion(context.config), snapshot: persistTask(snapshot) };
   });
-  const engine = new TeamEngine(store, context.config, () => { at = ticks.shift() ?? at; return at; });
+  const engine = new TeamEngine(store, context.config, () => at);
+  const beginExecution = engine.beginExecution.bind(engine);
+  engine.beginExecution = (roomId, taskId, claimed) => {
+    assert.equal(claimed.id, work.id);
+    assert.equal(claimed.status, 'inflight');
+    assert.equal(at, cutoff - 1);
+    at = cutoff + lateBy;
+    return beginExecution(roomId, taskId, claimed);
+  };
   let adapterCalls = 0;
   const runner = new WorkRunner(engine, { execute: async () => { adapterCalls++; throw new Error('Unstarted adapter must not run'); } }, () => at);
   try {
@@ -334,7 +342,7 @@ export async function notStartedRunnerAcceptance(role: RecoveryRole, lateBy: num
     for (let index = 0; index < 3; index++) { at++; engine.tick('runner-not-started'); engine.recover('runner-not-started'); }
     const view = engine.view('runner-not-started', context.taskId)!;
     assert.equal(adapterCalls, 0);
-    assert(view.context.trace.some(entry => entry.event === 'EXECUTION_NOT_STARTED_CONFIRMED'));
+    assert(view.context.trace.some(entry => entry.event === 'EXECUTION_NOT_STARTED_CONFIRMED' && entry.at === cutoff + lateBy));
     assert(view.context.outcome !== null || engine.pending('runner-not-started', context.taskId).length > 0
       || view.phase === 'waitingHuman' && !!view.context.reason.trim());
     return { adapterCalls, phase: view.phase, outcome: view.context.outcome, pending: engine.pending('runner-not-started', context.taskId).length };

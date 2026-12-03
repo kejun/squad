@@ -94,6 +94,29 @@ export function sameResourceIdentity(a: ResourceIdentity, b: ResourceIdentity): 
   return !!left && !!right && JSON.stringify(left) === JSON.stringify(right);
 }
 
+function webRequestUrl(value: unknown): string | undefined {
+  const resource = resourceIdentity({ kind: 'url', url: value });
+  return resource?.kind === 'url' ? resource.url.split('#', 1)[0] : undefined;
+}
+
+function observedResourceMatches(input: Pick<AcquisitionObservationInput, 'source' | 'requestedResource' | 'resource' | 'sourceSnapshot'>): boolean {
+  const { source, requestedResource, resource } = input;
+  if (!resource) return false;
+  if (source !== 'webFetch' || requestedResource.kind !== 'url' || resource.kind !== 'url')
+    return sameResourceIdentity(requestedResource, resource);
+  const requested = webRequestUrl(requestedResource.url), final = webRequestUrl(resource.url);
+  if (!requested || !final) return false;
+  if (requested === final) return true;
+  try {
+    type WebObservation = { url?: unknown; finalUrl?: unknown; redirects?: unknown };
+    const saved = JSON.parse(input.sourceSnapshot) as { hostCapture?: WebObservation; output?: WebObservation } | null;
+    const capture = saved?.hostCapture ?? saved?.output;
+    // The SDK records the URL that issued each redirect, starting with the request URL.
+    return !!capture && webRequestUrl(capture.url) === requested && webRequestUrl(capture.finalUrl) === final
+      && Array.isArray(capture.redirects) && webRequestUrl(capture.redirects[0]) === requested;
+  } catch { return false; }
+}
+
 export function operationAcquisitionSnapshot(op: LocalOperation): string {
   return JSON.stringify({ id: op.id, requestHash: op.requestHash, action: op.action,
     parentAttempt: op.parentAttempt, attempt: op.attempt, status: op.status, result: op.result,
@@ -155,7 +178,7 @@ function observedStatus(input: AcquisitionObservationInput, content: string): Ac
   if (denied) return denied;
   if (input.configuration?.authentication === 'required' || authenticationPage(content)) return 'authentication_required';
   if (!input.executionSucceeded || !input.verifier || !identityText(input.verifier.id) || !identityText(input.verifier.version)) return 'unknown';
-  if (!input.resource || !sameResourceIdentity(input.requestedResource, input.resource)) return 'resource_mismatch';
+  if (!input.resource || !observedResourceMatches(input)) return 'resource_mismatch';
   if (input.documentId !== undefined && (!identityText(input.documentId)
     || input.resource.kind === 'document' && input.resource.id !== input.documentId)) return 'resource_mismatch';
   if (input.source === 'webFetch' && input.complete && webAccessDeniedPage(content)) return 'access_denied';
@@ -245,10 +268,15 @@ export function acquisitionForOperation(c: TaskContext, work: Intent, op: LocalO
 
 export function verifiedResourceAcquisition(receipt: HostAcquisition): boolean {
   return receiptValid(receipt) && receipt.status === 'acquired' && receipt.complete && !!receipt.content.trim()
-    && hash(receipt.contentHash) && !!receipt.verifier && sameResourceIdentity(receipt.requestedResource, receipt.resource)
+    && hash(receipt.contentHash) && !!receipt.verifier && observedResourceMatches(receipt)
     && (receipt.documentId === undefined || receipt.resource.kind !== 'document' || receipt.documentId === receipt.resource.id)
     && (receipt.source !== 'webFetch' || !webAcquisitionError(receipt))
     && !authenticationPage(receipt.content) && receipt.configuration?.authentication !== 'required';
+}
+
+export function readableWebAcquisition(receipt: HostAcquisition): boolean {
+  return receipt.source === 'webFetch' && (receipt.status === 'acquired' || receipt.status === 'incomplete')
+    && !!receipt.content.trim() && observedResourceMatches(receipt) && !webAcquisitionError(receipt);
 }
 
 export function verifiedAcquisitionForOperation(c: TaskContext, work: Intent, op: LocalOperation): HostAcquisition | undefined {
@@ -361,7 +389,11 @@ export function indexedResources(requirements: readonly ResourceRequirement[], i
 }
 
 function acquisitionMatches(c: TaskContext, receipt: HostAcquisition, requirement: ResourceRequirement, work?: Intent): boolean {
-  return sameResourceIdentity(requirement.resource, receipt.resource)
+  const { resource } = requirement;
+  const url = receipt.source === 'webFetch' && resource.kind === 'url' ? webRequestUrl(resource.url) : undefined;
+  const matches = url ? [receipt.requestedResource, receipt.resource].some(item => item.kind === 'url' && webRequestUrl(item.url) === url)
+    : sameResourceIdentity(resource, receipt.resource);
+  return matches
     && (!requirement.contentHash || requirement.contentHash === receipt.contentHash)
     && (requirement.freshness !== 'current' || receipt.epoch === c.epoch && (!work || receipt.workId === work.id));
 }

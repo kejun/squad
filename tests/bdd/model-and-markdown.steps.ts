@@ -20,7 +20,7 @@ function model(w: SpecWorld, opencode = false, retries = 1) {
 function response(output: unknown, finish = 'stop') { return new Response(JSON.stringify({ choices: [{ finish_reason: finish, message: { content: JSON.stringify(output) } }] }), { headers: { 'content-type': 'application/json' } }); }
 function driver(w: SpecWorld) {
   const state = m(w);
-  const adapter = new OpenAICompatibleAdapter(w.h.config, { env: { TEST_KEY: state.secret }, clock: () => 0, transport: async (url, init) => {
+  const adapter = new OpenAICompatibleAdapter(w.h.config, { env: { TEST_KEY: state.secret }, clock: () => w.h.now, transport: async (url, init) => {
     state.requests.push({ headers: new Headers(init?.headers), body: JSON.parse(String(init?.body)) });
     if (state.transport) return state.transport(url, init);
     if (state.status) return new Response(JSON.stringify({ error: { type: 'MissingSessionID', message: `sensitive echo ${state.secret}`, param: state.secret } }), { status: state.status });
@@ -29,7 +29,7 @@ function driver(w: SpecWorld) {
     const outputs = [{ type: 'help', target: 'B', question: '核查方案', expected: '依据' }, { type: 'answer', text: '核查结论' }, { type: 'deliver', text: '汇总方案', artifactIds: [] }, { type: 'check', passed: true, gaps: [] }];
     return response(withFixtureAcceptance(outputs[state.requests.length - 1], init?.body));
   } });
-  return new WorkRunner(w.h.engine, adapter, () => 0, async () => { state.searches++; return new Response(JSON.stringify({ skills: [{ id: 'example/review', name: 'review-skill', installs: 7, source: 'example/review' }] })); });
+  return new WorkRunner(w.h.engine, adapter, () => w.h.now, async () => { state.searches++; return new Response(JSON.stringify({ skills: [{ id: 'example/review', name: 'review-skill', installs: 7, source: 'example/review' }] })); });
 }
 async function drain(w: SpecWorld) { const runner = driver(w); for (let n = 0; n < 20; n++) if (!(await runner.runOne(w.h.room, w.h.task))) return; assert.fail('模型请求未在有限步骤内结算'); }
 
@@ -42,8 +42,30 @@ When('模型适配器处理失败', async function (this: SpecWorld) { await dra
 Then('应保留 MissingSessionID 与缺少会话头的提示', function (this: SpecWorld) { assert(this.h.context().reason.includes('MissingSessionID')); assert(this.h.context().reason.includes('x-opencode-session')); });
 Then('错误记录不应包含凭据或供应商原始错误消息', function (this: SpecWorld) { const snapshot = JSON.stringify(this.h.context()); assert(!snapshot.includes(m(this).secret)); assert(!snapshot.includes('sensitive echo')); });
 Given('模型请求的瞬态重试上限为 {int} 次', function (this: SpecWorld, limit: number) { model(this, false, limit); });
-When('供应商持续返回 HTTP {int}', async function (this: SpecWorld, status: number) { m(this).status = status; await drain(this); });
-Then('实际模型请求次数应为 {int} 且最终等待用户', function (this: SpecWorld, count: number) { assert.equal(m(this).requests.length, count); assert.equal(this.h.view().phase, 'waitingHuman'); });
+When('供应商持续返回 HTTP {int}', async function (this: SpecWorld, status: number) {
+  const state = m(this), { h } = this;
+  state.status = status;
+  const runner = driver(this);
+  assert(await runner.runOne(h.room, h.task));
+  const retry = h.context().intents.find(work => work.kind === 'owner')?.modelRetry;
+  if (retry?.status === 'waiting') {
+    assert(retry.retryAt !== undefined && retry.retryAt > h.now);
+    h.now = retry.retryAt - 1;
+    assert.equal(await runner.runOne(h.room, h.task), false);
+    assert.equal(state.requests.length, 1);
+    assert.equal(h.context().usage.retries, 0);
+    h.now = retry.retryAt;
+    assert(await runner.runOne(h.room, h.task));
+  }
+});
+Then('实际模型请求次数应为 {int} 且最终等待用户', function (this: SpecWorld, count: number) {
+  const { h } = this;
+  assert.equal(m(this).requests.length, count);
+  assert.equal(h.context().outcome, null);
+  assert.deepEqual(h.engine.pending(h.room, h.task), []);
+  if (count === 1) assert.equal(h.view().phase, 'waitingHuman');
+  else assert.equal(h.context().intents.find(work => work.kind === 'owner')?.modelRetry?.status, 'paused');
+});
 Given('模型先请求搜索技能再返回答案', function (this: SpecWorld) { model(this); m(this).response = 'skills'; });
 When('通过执行器完成该工作', async function (this: SpecWorld) { await driver(this).runOne(this.h.room, this.h.task); });
 Then('模型请求、技能搜索和后续模型请求应分别计费于普通额度', function (this: SpecWorld) { assert.equal(m(this).requests.length, 2); assert.equal(m(this).searches, 1); assert.equal(this.h.context().usage.ordinary, 3); });

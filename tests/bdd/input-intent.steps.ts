@@ -169,7 +169,17 @@ Given('意图服务依次返回{string}和合法意图', function(this: SpecWorl
   else f.replies = [failure === 'Schema错误' ? bad : new Response('private-provider-body', { status: failure === 'HTTP503' ? 503 : 401 })];
 });
 When('执行意图故障恢复流程', async function(this: SpecWorld) {
-  const s = state(this); await s.f.run(); if (s.expected === 'HTTP503') await s.f.run();
+  const s = state(this);
+  await s.f.run();
+  if (s.expected === 'HTTP503') {
+    const retryAt = s.f.work.modelRetry?.retryAt;
+    assert(retryAt !== undefined && retryAt > s.f.now);
+    assert.equal(s.f.context().usage.retries, 0);
+    await s.f.run();
+    assert.equal(s.f.requests.length, 1);
+    s.f.now = retryAt;
+    await s.f.run();
+  }
 });
 Then('应按{string}结算且不应用无效解析', function(this: SpecWorld, outcome: string) {
   const f = state(this).f, success = ['格式修正成功', '有限重试成功'].includes(outcome);

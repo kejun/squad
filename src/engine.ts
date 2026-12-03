@@ -25,11 +25,13 @@ import type { ToolLoopCall, ToolLoopObservation } from './task/tool-loop.js';
 import type { DeletionIntent, SavedRoomDeletion } from './room-deletion.machine.js';
 import { runtimeCleanupPlan } from './runtime-ownership.js';
 import { unconfinedEffectsKey, type LocalResourcePolicy } from './local-resource-policy.js';
+import { modelNetworkDeferred, modelNetworkNeedsSweep } from './task/model-network.js';
 
 interface StoredTask { version: 1 | 2 | 3; snapshot: unknown }
 const protocolBoundEvents = new Set<TaskEvent['type']>([
   'CLAIM', 'CONSUME', 'REGENERATE_MODEL_OUTPUT', 'BEGIN_READ_FINALIZATION', 'ADMIT_TOOL_CALL', 'OBSERVE_TOOL_CALL', 'LOCAL_REQUEST', 'LOCAL_CLAIM', 'LOCAL_STARTED',
   'LOCAL_APPROVAL_REQUIRED', 'LOCAL_APPROVAL_DECISION', 'LOCAL_PREPARED', 'DELIVER', 'CHECK_RESULT', 'HELP_RESULT', 'WORK_FAILED',
+  'MODEL_NETWORK_WAIT', 'MODEL_NETWORK_OK', 'MODEL_NETWORK_DECISION',
 ]);
 export interface CommandResult extends Reply { taskId?: string; duplicate?: boolean; sourceCandidates?: ArtifactSourceMetadata[]; roomId?: string; deletionVersion?: number }
 export interface Submission {
@@ -89,8 +91,9 @@ export class TeamEngine {
 
   private schedule(snapshot: TaskSnapshot, room: RoomData): TaskSchedule {
     const view = { phase: taskPhase(snapshot), context: snapshot.context }, id = snapshot.context.taskId;
-    return { ready: handoffReady(view.context, this.config) || pendingWork(view, this.config).length > 0,
-      wakeAt: nextTaskWake(view, this.config, this.clock()), maintenance: !!(this.config.executionMemory && room.executionMemory?.pending[id]) };
+    const at = this.clock();
+    return { ready: handoffReady(view.context, this.config) || pendingWork(view, this.config, at).length > 0,
+      wakeAt: nextTaskWake(view, this.config, at), maintenance: !!(this.config.executionMemory && room.executionMemory?.pending[id]) };
   }
   private storeTask(tx: Transaction, snapshot: TaskSnapshot, activate = false) {
     const id = snapshot.context.taskId;
@@ -409,8 +412,12 @@ export class TeamEngine {
   }
   send(roomId: string, taskId: string, event: TaskEvent): CommandResult {
     if (event.type.startsWith('EXECUTION_') || event.type === 'RECORD_ACQUISITION' || event.type === 'START_QUEUED'
-      || event.type === 'BEGIN_READ_FINALIZATION' || event.type === 'ADMIT_TOOL_CALL' || event.type === 'OBSERVE_TOOL_CALL')
+      || event.type === 'BEGIN_READ_FINALIZATION' || event.type === 'ADMIT_TOOL_CALL' || event.type === 'OBSERVE_TOOL_CALL'
+      || event.type === 'MODEL_NETWORK_WAIT' || event.type === 'MODEL_NETWORK_OK')
       return { ok: false, code: 'HOST_ONLY_EVENT', detail: 'This event requires the trusted engine' };
+    return this.dispatch(roomId, taskId, event);
+  }
+  recordModelNetwork(roomId: string, taskId: string, event: Extract<TaskEvent, { type: 'MODEL_NETWORK_WAIT' | 'MODEL_NETWORK_OK' }>): CommandResult {
     return this.dispatch(roomId, taskId, event);
   }
   executionNotStarted(roomId: string, taskId: string, work: Intent, reason: string): CommandResult {
@@ -613,7 +620,7 @@ export class TeamEngine {
     if (this.deletionRejection(roomId)) return [];
     const view = this.view(roomId, taskId);
     if (!view) return [];
-    return pendingWork(view, this.config);
+    return pendingWork(view, this.config, this.clock());
   }
   claim(roomId: string, taskId: string, intentId: string, skillCatalogId?: string): Intent | null {
     const view = this.view(roomId, taskId);
@@ -736,7 +743,7 @@ export class TeamEngine {
         this.send(roomId, c.taskId, { type: 'LOCAL_APPROVAL_EXPIRED', id: `expire:${op.approval.id}`, at, intentId: work.id, operationId: op.id });
     }
     for (const op of c.intents.filter(i => ['pending', 'inflight'].includes(i.status) && i.kind !== 'cancel' && i.deadline !== null && i.deadline <= at)) {
-      if (localPhysicalPending(op)) continue; // The local runner enforces the parent deadline and awaits session settlement.
+      if (localPhysicalPending(op) || modelNetworkDeferred(op)) continue; // Each deferred lifecycle settles its own deadline.
       if (op.kind === 'assistance' && !op.discussionId) {
         this.send(roomId, c.taskId, { id: `timeout:${op.id}`, type: 'HELP_RESULT', requestId: String(op.payload.requestId), resultId: `timeout:${op.id}`, status: 'timeout', answer: '协助已超时', at, fence: { epoch: op.epoch, goalVersion: op.goalVersion } });
       } else {
@@ -752,7 +759,8 @@ export class TeamEngine {
       this.send(roomId, c.taskId, { type: 'TICK', id: `progress:${c.taskId}:${latest.context.epoch}:${latest.context.nextCheckAt}`, at });
     const supervised = this.view(roomId, c.taskId)!.context;
     const due = supervised.resilience?.nextSupervisionAt;
-    if (due !== null && (due === undefined || due <= at) || windowExpiryUnobserved(supervised) && processingWindow(supervised).hardDeadline <= at)
+    if (modelNetworkNeedsSweep(supervised, at) || due !== null && (due === undefined || due <= at)
+      || windowExpiryUnobserved(supervised) && processingWindow(supervised).hardDeadline <= at)
       this.send(roomId, c.taskId, { type: 'SUPERVISE', id: `supervise:${c.taskId}:${supervised.epoch}:${at}`, at, trigger: 'timer' });
   }
   nextWake(roomId: string): number | null {

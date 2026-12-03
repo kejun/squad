@@ -154,7 +154,7 @@
     例子:
       | 响应                     | 分类                    |
       | HTTP 200 重定向登录页    | authentication_required |
-      | 普通重定向               | resource_mismatch       |
+      | 普通重定向               | acquired                |
       | 同名文档但书库不同       | resource_mismatch       |
       | 正文输出截断             | incomplete              |
       | 正文页未全部返回         | incomplete              |

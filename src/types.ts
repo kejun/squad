@@ -3,7 +3,7 @@ import type { HostRetryBatch, HostRetryRequest } from './host-retry.js';
 import type { CheckDiagnostic, CheckDiagnosticRecord, CriterionJudgment, DeliveryAcceptance, DeliveryAssessment, DeliveryGap } from './delivery-acceptance.js';
 import type { DeliveryEvidenceRef } from './task/evidence.js';
 import type { HostSessionGrant } from './host-session.js';
-import type { LocalCheckpoint, LocalEvent, LocalOperation, SkillBinding } from './local-operation.js';
+import type { LocalCheckpoint, LocalEvent, LocalMessage, LocalOperation, SkillBinding } from './local-operation.js';
 import type { SourceItem } from './source-items.js';
 import type { InputIntentSpec, MapReducePlan } from './input-intent.js';
 import type { ResilienceEvent, ResiliencePolicy, TaskResilience } from './task/resilience.js';
@@ -87,6 +87,18 @@ export interface Assistance extends Fence {
   requestedBy?: string; requiredTools?: string[]; retryOf?: string;
 }
 export type WorkKind = 'interpretation' | 'owner' | 'assistance' | 'facilitator' | 'discussionSummary' | 'check' | 'cancel' | 'tool';
+export type ModelNetworkStage = 'request' | 'body' | 'http';
+export interface ModelNetworkRetry {
+  status: 'waiting' | 'probing' | 'paused' | 'recovered';
+  stage: ModelNetworkStage;
+  code: string;
+  startedAt: number;
+  deferredAt: number;
+  retries: number;
+  retryAt?: number;
+  retryAfterAt?: number;
+  checkpoint?: LocalMessage[];
+}
 export const modelOutputIssues = ['invalid_json', 'invalid_object', 'invalid_type', 'check_passed_boolean', 'check_gaps_strings', 'invalid_work_output', 'invalid_decision', 'invalid_tool_request', 'invalid_input_intent'] as const;
 export type ModelOutputIssue = typeof modelOutputIssues[number];
 export const toolFailureCodes = ['WEB_TOOL_UNSUPPORTED_RESOURCE', 'WEB_TOOL_CONFIGURATION_UNAVAILABLE', 'WEB_TOOL_UNAVAILABLE',
@@ -106,6 +118,7 @@ export interface Intent extends Fence {
   toolLoop?: ToolLoopState;
   incompleteDeliveryRecovery?: true;
   model?: ModelBinding;
+  modelRetry?: ModelNetworkRetry;
   /** Independent, read-only discussion lane; never a primary assistance dependency. */
   discussionId?: string;
   localOperations?: LocalOperation[];
@@ -289,6 +302,9 @@ export type TaskEvent = Envelope & (
   | { type: 'CONSUME'; intentId: string; capability?: WebToolKind; webRoute?: string; readFinalization?: true }
   | { type: 'BEGIN_READ_FINALIZATION'; intentId: string; attempt: number; reason?: 'evidenceProtocol' }
   | { type: 'WORK_FAILED'; intentId: string; reason: string; transient: boolean; code?: string; resultUncertain?: boolean; checkDiagnostic?: CheckDiagnostic }
+  | { type: 'MODEL_NETWORK_WAIT'; intentId: string; stage: ModelNetworkStage; code: string; retryAfterMs?: number; checkpoint?: LocalMessage[] }
+  | { type: 'MODEL_NETWORK_OK'; intentId: string }
+  | { type: 'MODEL_NETWORK_DECISION'; decision: 'retry' | 'partial' }
   | { type: 'RECOVER'; config: TeamConfig }
   | { type: 'EXHAUSTED'; reason: string }
   | { type: 'RECONCILE'; intentId: string; resolution: 'confirmed' | 'notExecuted'; detail: string }

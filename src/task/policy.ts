@@ -12,11 +12,14 @@ import { hostRetryProblem } from '../host-retry.js';
 import { legacyTerminalConfig, taskProtocolChanged } from './protocol.js';
 import { toolFailureProblem, webRecoveryExhausted } from './tool-recovery.js';
 import { mapClaimDeadline } from './map-queue.js';
+import { modelNetworkClaimProblem, modelNetworkEventProblem } from './model-network.js';
 import { readFinalizationReason } from './read-progress.js';
 import { toolLoopEventProblem } from './tool-loop.js';
 
 export function permissionProblem(c: TaskContext, e: TaskEvent): string | null {
   if (e.type === 'SUPERVISE') return null;
+  if (e.type === 'MODEL_NETWORK_WAIT' || e.type === 'MODEL_NETWORK_OK' || e.type === 'MODEL_NETWORK_DECISION')
+    return fresh(c, e) ? modelNetworkEventProblem(c, e) : 'STALE_FENCE';
   if (e.type === 'HUMAN_GATE_DECISION') return humanGateProblem(c, e);
   if (e.type === 'RECORD_ACQUISITION') return acquisitionEventProblem(c, e);
   if (e.type === 'EXECUTION_NOT_STARTED') {
@@ -125,10 +128,13 @@ export function permissionProblem(c: TaskContext, e: TaskEvent): string | null {
       if (i.kind === 'assistance' && ((i.payload.requiredTools as string[] | undefined) ?? []).some(t => !c.config.bots.find(b => b.id === i.target)?.tools.includes(t))) return 'TOOL_PERMISSION';
       if (!workLaneAvailable(c, i)) return 'WORK_BUSY';
       if (windowExpired(c, e.at)) return 'WINDOW_EXPIRED';
+      const networkProblem = modelNetworkClaimProblem(c, i, e.at);
+      if (networkProblem) return networkProblem;
       const deadline = mapClaimDeadline(c, i) ?? i.deadline;
       if (deadline !== null && e.at >= deadline) return 'WORK_EXPIRED';
       if (i.kind === 'tool' && !c.config.bots.find(b => b.id === i.target)?.tools.includes(String(i.payload.tool))) return 'TOOL_PERMISSION';
       if (i.kind === 'check' && !isBoundedCheck(i)) return 'CHECK_PROTOCOL_CHANGED';
+      if (i.modelRetry?.status === 'waiting' && isBoundedCheck(i)) return null;
       if (i.readProgress?.finalization || webRecoveryExhausted(i)) return null;
       // Recovery can reuse the claim only until the batch has authorized its first model request.
       if (c.hostRetryBatch?.workId === i.id && c.hostRetryBatch.ownerClaimed && i.requestCount === 0) return null;

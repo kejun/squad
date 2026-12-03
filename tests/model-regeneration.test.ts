@@ -31,15 +31,25 @@ describe('model output regeneration', () => {
   });
 
   it('[BT_M12] shares one retry ceiling between format corrections and transient HTTP failures', async () => {
-    const f = fixture();
+    const f = fixture('check', { retries: 1 });
+    const original = f.h.context().candidate;
     f.responseFactory = index => index === 1 ? new Response('', { status: 429 }) : modelResponse({ type: 'check' });
     await f.run();
     expect(f.work.status).toBe('pending'); expect(f.h.context().usage.retries).toBe(1);
     await f.run();
     expect(f.requests).toHaveLength(2); expect(f.repairs).toHaveLength(0);
-    expect(f.h.view().phase).toBe('ended'); expect(f.h.context().usage.checks).toBe(2);
-    expect(f.h.context().outcome).toBe('complete');
-    expect(f.h.context().candidate?.deliveryIssue?.detail).toContain('HTTP 429');
+    expect(f.h.context().usage).toMatchObject({ checks: 2, retries: 1 });
+    expect(f.work.modelRetry).toMatchObject({ status: 'paused', stage: 'http', code: 'MODEL_HTTP_429' });
+    expect(f.h.context().candidate).toEqual(original);
+    expect(f.h.context().outcome).toBeNull();
+
+    f.h.now += 30_000;
+    expect(await f.run()).toBe(false);
+    expect(f.requests).toHaveLength(2);
+    expect(f.h.event({ type: 'MODEL_NETWORK_DECISION', decision: 'partial' }).ok).toBe(true);
+    expect(f.h.context().outcome).toBe('partial');
+    expect(f.h.context().resilience?.frozen?.text).toContain('MODEL_HTTP_429');
+    expect(f.h.context().artifacts.some(item => item.content === original?.text)).toBe(true);
   });
 
   it('[BT_M14] does not send a queued check retry after the user stops', async () => {

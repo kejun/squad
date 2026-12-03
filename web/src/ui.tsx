@@ -98,8 +98,12 @@ export function Scroll({
 export const phaseLabel = (task: WebTask | undefined) =>
   !task
     ? "等待开始"
-    : task.supervision && ['repairing', 'waitingHuman', 'waitingResources', 'cleaning', 'faulted'].includes(task.supervision.status)
-      ? ({ repairing: '正在修复推进', waitingHuman: '等待你的回复', waitingResources: '等待执行资源', cleaning: '后台核对清理', faulted: '执行服务故障', running: '正在执行', settled: '已结算' })[task.supervision.status]
+    : task.supervision?.status === 'waitingHuman'
+      ? '等待你的回复'
+    : task.modelNetwork
+      ? task.modelNetwork.status === 'paused' ? '网络续办已暂停' : '等待网络重试'
+    : task.supervision && ['repairing', 'waitingResources', 'cleaning', 'faulted'].includes(task.supervision.status)
+      ? ({ repairing: '正在修复推进', waitingResources: '等待执行资源', cleaning: '后台核对清理', faulted: '执行服务故障', running: '正在执行', settled: '已结算' })[task.supervision.status]
     : task.phase === "ended"
       ? {
           complete: "已完成",
@@ -140,6 +144,8 @@ export function agentStatus(
     return "执行中";
   if (active.some(work => work.waitingResources && work.kind !== 'cancel'))
     return '等待资源';
+  if (active.some(work => work.modelNetwork === 'paused')) return '网络续办已暂停';
+  if (active.some(work => work.modelNetwork === 'waiting')) return '等待网络重试';
   if (
     active.some((work) => work.status === "pending" && work.kind !== "cancel")
   )

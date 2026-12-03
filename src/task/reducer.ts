@@ -4,6 +4,7 @@ import { startMapReduce } from './map-reduce.js';
 import { bindDeliveryCheck, deliveryCandidate, resetDeliveryMaterials, settleDeliveryCycle } from './delivery-cycle.js';
 import { mapReduceCapacity, mapReduceConcurrency } from './map-reduce-capacity.js';
 import { mapClaimDeadline } from './map-queue.js';
+import { claimModelNetwork, completeModelNetworkProbe, deferModelNetwork, modelNetworkPartialMaterial, recoverModelNetworkProbe, resumeModelNetwork } from './model-network.js';
 import { hostSessionActive, revokeHostSession } from '../host-session.js';
 import { maximumCount } from '../budget-defaults.js';
 import { artifactSourceMetadata, type BoardEntry, type Decision, type Intent, type TaskContext, type TaskEvent } from '../types.js';
@@ -129,6 +130,19 @@ export function reduce(original: TaskContext, e: TaskEvent): TaskContext {
     return c;
   }
   switch (e.type) {
+    case 'MODEL_NETWORK_WAIT':
+      if (windowExpired(c, e.at)) {
+        release(c, e.intentId);
+        requestNewWindow(c, e);
+      } else deferModelNetwork(c, c.intents.find(work => work.id === e.intentId)!, e);
+      break;
+    case 'MODEL_NETWORK_OK':
+      completeModelNetworkProbe(c, c.intents.find(work => work.id === e.intentId)!, e.at);
+      break;
+    case 'MODEL_NETWORK_DECISION':
+      if (e.decision === 'retry') resumeModelNetwork(c, e.at);
+      else freezeIncomplete(c, e, '用户选择交付已有成果，模型网络中断留下部分工作未完成', undefined, modelNetworkPartialMaterial(c));
+      break;
     case 'HUMAN_GATE_DECISION': decideHumanGate(c, e); break;
     case 'EXECUTION_NOT_STARTED': executionNotStarted(c, e); break;
     case 'RECORD_ACQUISITION': {
@@ -530,6 +544,7 @@ export function reduce(original: TaskContext, e: TaskEvent): TaskContext {
     case 'CLAIM': {
       if (!c.skillCatalogId && e.skillCatalogId) freezeLegacyCatalog(c, e.skillCatalogId);
       const work = c.intents.find(i => i.id === e.intentId)!;
+      claimModelNetwork(c, work, e.at);
       const mapDeadline = mapClaimDeadline(c, work);
       if (mapDeadline !== undefined) work.deadline = work.attempt
         ? mapDeadline : Math.min(mapDeadline, e.at + c.config.limits.workTimeoutMs);
@@ -713,6 +728,7 @@ export function reduce(original: TaskContext, e: TaskEvent): TaskContext {
         else {
           if (isBoundedCheck(work) && !webRecoveryExhausted(work) && work.requestCount > 0 && !hasDeliveryRetryPermit(c, work)) reserveDeliveryRetry(c, work);
           work.status = 'pending';
+          recoverModelNetworkProbe(work);
           if (work.kind === 'interpretation') c.inputAnalyses!.find(input => input.workId === work.id)!.status = 'pending';
         }
       }

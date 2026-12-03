@@ -164,16 +164,27 @@ function acceptComplete(world: SpecWorld): void {
   assert.equal(report.retries, 0);
   assert.equal(report.closedBeforeResponse, false);
 }
-function rejectPartial(world: SpecWorld): void {
+async function rejectPartial(world: SpecWorld): Promise<void> {
   const report = reports.get(world);
+  const fixture = fixtures.get(world);
   assert(report);
+  assert(fixture);
   assert.equal(report.requests.length, 1);
   assert.equal(report.candidate, null);
-  assert.equal(report.retries, 1);
-  assert.equal(report.pendingOwner, true);
+  assert.equal(report.retries, 0);
+  assert.equal(report.pendingOwner, false);
   assert.equal(report.phase, 'running');
   assert.equal(report.closedBeforeResponse, true);
   assert.equal(report.stopped, false);
+  const owner = fixture.h.context().intents.find(work => work.kind === 'owner');
+  const retryAt = owner?.modelRetry?.retryAt;
+  assert.equal(owner?.modelRetry?.status, 'waiting');
+  assert(retryAt !== undefined && retryAt > fixture.h.now);
+  fixture.h.now = retryAt - 1;
+  assert.equal(await fixture.run(), false);
+  assert.equal(fixture.report().requests.length, 1);
+  fixture.h.now = retryAt;
+  assert.equal(fixture.report().pendingOwner, true);
 }
 
 Given('模型迟迟不发送响应头且客户端时限长于工作期限', slow, async function (this: SpecWorld) {

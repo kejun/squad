@@ -125,6 +125,7 @@ jobs:
         run: |
           node --import tsx tests/task-resilience-model-fixture.ts
           node --import tsx tests/window-expiry-model-fixture.ts
+          node --import tsx tests/model-network-recovery-model-fixture.ts
           node --import tsx tests/cli-stdin-model-gate.ts
           node --import tsx tests/cli-input-evidence-model-gate.ts
           node --import tsx tests/execution-receipts-model-fixture.ts

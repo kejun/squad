@@ -51,6 +51,7 @@ import { HostApprovals } from './HostApprovals';
 import { HostRetryButton } from './HostRetryButton';
 import { RoomDeletion, RoomDeletionStatus } from './RoomDeletion';
 import { HumanBlockers } from './HumanBlockers';
+import { ModelNetworkRecovery } from './ModelNetworkRecovery';
 
 const MessageText = lazy(() =>
   import("./MessageText").then((module) => ({ default: module.MessageText })),
@@ -402,11 +403,12 @@ export function Workspace({
     snapshot?.room.title ??
     rooms.find((room) => room.id === roomId)?.title ??
     "新的群聊";
-  const working = task && !["waitingHuman", "stopping"].includes(task.phase)
-    && (!task.supervision || ['running', 'repairing'].includes(task.supervision.status));
   const executing = agents.filter(
     (agent) => agentStatus(agent.id, snapshot, connected) === "执行中",
   );
+  const working = task && !["waitingHuman", "stopping"].includes(task.phase)
+    && (!task.supervision || ['running', 'repairing'].includes(task.supervision.status))
+    && (!task.modelNetwork || executing.length > 0);
   const navigationExpanded = panels.layout.mobile ? sidebarOpen : !panels.leftCollapsed;
   const toggleNavigation = () => {
     if (panels.layout.mobile) setSidebarOpen((open) => !open);
@@ -787,6 +789,9 @@ export function Workspace({
             </Button>
           )}
           <div className="composer-area">
+            {roomId && snapshot && task?.modelNetwork && !deleting && <ModelNetworkRecovery
+              key={`${roomId}:${task.id}:${task.modelNetwork.epoch}:${task.modelNetwork.goalVersion}:${task.modelNetwork.status}`}
+              roomId={roomId} taskId={task.id} network={task.modelNetwork} serverTime={snapshot.serverTime} disabled={!connected || stopping} />}
             {roomId && latestTask && latestTask.outcome !== "complete"
               && snapshot?.failedSandboxCommands?.filter(command => command.taskId === latestTask.id
               && (command.canRequest || command.retry && ['pending', 'active', 'awaitingApproval', 'running', 'uncertain'].includes(command.retry.status))).slice(-2).map(command =>

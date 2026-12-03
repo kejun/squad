@@ -3,6 +3,7 @@ import type { Assistance, Fence, Intent, Outcome, Phase, TaskContext, TaskEvent 
 import { cancelLocalOperations, heldLocalResourceLeases, localAwaitingApproval, localPhysicalPending, localWorkspaceWaiting, taskResourceWaiting } from '../local-operation.js';
 import { cancelWork, coordinate, finishDeliveryCheck, message, owner, release, intent } from './operations.js';
 import { cancelHostRetries } from '../host-retry.js';
+import { pauseExhaustedModelNetwork, taskHasModelNetworkWait } from './model-network.js';
 import { settleDeliveryCycle } from './delivery-cycle.js';
 import { currentDeliveryCheck, deliveryInterruptionPending } from './delivery.js';
 import { permissionProblem } from './policy.js';
@@ -289,7 +290,8 @@ export function recordApprovalExplanation(c: TaskContext, e: TaskEvent): boolean
   gate.responseId = e.id; gate.response = e.text ?? ''; message(c, e, 'user', e.text ?? '', 'user');
   return true;
 }
-export function freezeIncomplete(c: TaskContext, e: Pick<TaskEvent, 'id' | 'at'>, reason: string, forced?: 'stopped'): void {
+export function freezeIncomplete(c: TaskContext, e: Pick<TaskEvent, 'id' | 'at'>, reason: string, forced?: 'stopped',
+  modelNetworkMaterial?: { content: string; gaps: string[] }): void {
   const r = ensureResilience(c);
   if (r.frozen) { settleCleanup(c, e.at); return; }
   if (taskHumanGate(c) && forced !== 'stopped') { r.nextSupervisionAt = null; return; }
@@ -303,6 +305,11 @@ export function freezeIncomplete(c: TaskContext, e: Pick<TaskEvent, 'id' | 'at'>
     const artifact = { id: `${r.window.id}:unverified-draft:${r.frozenHistory?.length ?? 0}`, name: 'unverified-draft.md', content: currentDraft, goalVersion: c.goalVersion };
     c.artifacts = [...c.artifacts, artifact]; drafts.push(artifact);
   }
+  if (modelNetworkMaterial?.content) {
+    const artifact = { id: `${r.window.id}:model-network-results:${r.frozenHistory?.length ?? 0}`,
+      name: 'model-network-results.md', content: modelNetworkMaterial.content, goalVersion: c.goalVersion };
+    c.artifacts = [...c.artifacts, artifact]; drafts.push(artifact);
+  }
   const outcome = forced ?? (drafts.length ? 'partial' : 'failed');
   const reportId = `${r.window.id}:report:${r.frozenHistory?.length ?? 0}`;
   const items = drafts.map(a => ({ artifactId: a.id, ...artifactVerification(c, a) }));
@@ -314,7 +321,7 @@ export function freezeIncomplete(c: TaskContext, e: Pick<TaskEvent, 'id' | 'at'>
     '', '## 已取得的源材料（取得正文不等于草稿已独立核验）',
     ...(acquisitions.length ? acquisitions.map(a => `- 资源 ${JSON.stringify(a.resource)}；凭证 ${a.id}；操作 ${a.operationId}；内容哈希 ${a.contentHash}；采集轮次 ${a.epoch}/${a.goalVersion}/${a.attempt}`) : ['- 无匹配的已取得正文凭证']),
     '', '## 失败', `- ${reason}`, '', '## 跳过和缺口', ...r.skips.map(s => `- ${s.targetKind} ${s.targetId}：${s.reason}`),
-    ...(c.discussion?.incomplete ? [`- ${c.discussion.incomplete}`] : []),
+    ...(c.discussion?.incomplete ? [`- ${c.discussion.incomplete}`] : []), ...(modelNetworkMaterial?.gaps.map(gap => `- ${gap}`) ?? []),
     '', '## 未决物理效果', ...r.cleanup.filter(i => i.state === 'pending').map(i => `- ${i.operationId}：由独立清理继续核对，资源未据此释放`)].join('\n');
   r.frozen = { id: finalId, windowId: r.window.id, at: e.at, outcome, verification: 'incomplete', text,
     reportArtifactId: reportId, artifactIds: [reportId, ...drafts.map(a => a.id)],
@@ -516,6 +523,7 @@ export function effectiveWork(c: TaskContext, phase: Phase, at: number): Intent[
 export type SupervisionDecision = 'none' | 'human' | 'windowExpired' | 'resources' | 'repair' | 'freeze' | 'stopped' | 'settled' | 'checkExpired';
 export function progressCoordinationAllowed(c: TaskContext, at: number): boolean {
   return !discussionActive(c) && inflight(c).length === 0
+    && !taskHasModelNetworkWait(c)
     && !c.intents.some(work => localPhysicalPending(work) || localAwaitingApproval(work))
     && (c.repeat.count > 1 || effectiveWork(c, 'running', at).length === 0);
 }
@@ -527,6 +535,7 @@ export function supervisionDecision(c: TaskContext, phase: Phase, at: number): S
   if (phase === 'ended') return 'freeze';
   const window = processingWindow(c);
   if (at >= window.hardDeadline) return 'windowExpired';
+  if (taskHasModelNetworkWait(c)) return 'none';
   if (window.repairDeadline !== undefined && at >= window.repairDeadline) return 'freeze';
   const check = phase === 'checking' ? currentDeliveryCheck(c) : undefined;
   if (check && ['pending', 'inflight'].includes(check.status) && check.epoch === c.epoch && check.deadline !== null && at >= check.deadline) {
@@ -547,6 +556,7 @@ export function applySupervision(c: TaskContext, e: TaskEvent, phase: Phase): vo
   if ((trigger === 'hostFailure' || trigger === 'workerFailure') && !taskHumanGate(c) && !c.reason) c.reason = diagnostic;
   settleCleanup(c, e.at);
   skipOptionalStalls(c, e);
+  pauseExhaustedModelNetwork(c, e.at);
   const decision = supervisionDecision(c, phase, e.at);
   if (decision === 'checkExpired') { finishDeliveryCheck(c, e, '核检超过工作时限', 'WORK_EXPIRED'); return; }
   if (decision === 'windowExpired' || decision === 'human' && windowExpired(c, e.at)) requestNewWindow(c, e);
@@ -572,7 +582,9 @@ export function applySupervision(c: TaskContext, e: TaskEvent, phase: Phase): vo
     if (coordinator) r.window.repairCoordinatorId = coordinator.id;
     else delete r.window.repairCoordinatorId;
   }
-  r.nextSupervisionAt = Math.min(r.window.hardDeadline, r.window.repairDeadline ?? e.at + resiliencePolicy(c).repairTimeoutMs);
+  const repairDeadline = r.window.repairDeadline;
+  r.nextSupervisionAt = Math.min(r.window.hardDeadline,
+    repairDeadline !== undefined && e.at < repairDeadline ? repairDeadline : e.at + resiliencePolicy(c).repairTimeoutMs);
 }
 
 export function settleRepairCoordination(c: TaskContext, e: Pick<TaskEvent, 'at' | 'workId'>) {

@@ -39,7 +39,23 @@ When('当前检查响应只包含部分要求',async function(this:SpecWorld){f(
 Then('应保留全部要求并进行一次协议补试且不派发作者',function(this:SpecWorld){const run=f(this);assert.equal(run.h.context().outcome,null);assert.equal(run.h.context().usage.retries,1);assert.equal(run.h.context().intents.filter(w=>w.kind==='owner').length,1);assert.equal(run.h.context().publishedDelivery,undefined);});
 When('已冻结来源的捕获哈希发生变化',async function(this:SpecWorld){const run=f(this);run.h.store.transact(run.h.room,tx=>{const c=(tx.room.tasks[run.h.task] as {snapshot:{context:import('../../src/types.js').TaskContext}}).snapshot.context;const op=c.intents.flatMap(w=>w.localOperations??[]).find(o=>o.id===run.sourceId)!;(op.result!.data.capturedEvidence as {stdout:{capturedContentHash:string}}).stdout.capturedContentHash='b'.repeat(64);});run.h.reopen();await run.run();});
 Then('应明确记录证据变化且不伪造可信检查',function(this:SpecWorld){assert.equal(f(this).requests.length,0);assert.equal(f(this).h.context().publishedDelivery,undefined);assert(f(this).h.context().candidate!.deliveryIssue);});
-When('网络故障后重启并继续本次检查',async function(this:SpecWorld){const run=f(this);run.mode='technical';await run.run();run.h.reopen();run.mode='repair';await run.run();});
+When('网络故障后重启并继续本次检查', async function (this: SpecWorld) {
+  const run = f(this), { h } = run;
+  run.mode = 'technical';
+  await run.run();
+  const check = h.context().intents.find(work => work.kind === 'check')!;
+  const retryAt = check.modelRetry?.retryAt;
+  assert.equal(check.modelRetry?.status, 'waiting');
+  assert(retryAt !== undefined && retryAt > h.now);
+  assert.equal(h.context().usage.retries, 0);
+  h.reopen();
+  assert.equal(h.context().intents.find(work => work.id === check.id)?.modelRetry?.retryAt, retryAt);
+  assert(!h.engine.pending(h.room, h.task).some(work => work.id === check.id));
+  assert.equal(run.requests.length, 1);
+  h.now = retryAt;
+  run.mode = 'repair';
+  await run.run();
+});
 Then('应使用原完整材料完成交付且不重开上游',function(this:SpecWorld){const run=f(this);run.full();assert.deepEqual(run.requests[1],run.requests[0]);assert.equal(run.h.context().outcome,'complete');assert.equal(run.h.context().intents.filter(w=>w.kind==='check').length,1);});
 When('检查员修正付款状态但仍发现另一项遗漏',async function(this:SpecWorld){f(this).mode='regression';await f(this).run();});
 Then('应保留最新遗漏并正常交付且不追加复审',function(this:SpecWorld){const run=f(this);assert.equal(run.h.context().outcome,'complete');assert(run.h.context().candidate!.text.includes('仍遗漏'));assert.equal(run.requests.length,1);});

@@ -17,6 +17,7 @@ import { OpenAICompatibleAdapter } from "../model-adapter.js";
 import { measurementRun, type ExecutionObservation, type MeasurementContext, type MeasurementIdentity, type MeasurementRecord, type MeasurementRun } from "../measurement.js";
 import { resolveModel } from "../model-config.js";
 import {
+  ModelNetworkFailure,
   WorkFailure,
   WorkRunner,
   type WorkAdapter,
@@ -29,6 +30,7 @@ import { DebugJournal } from "./debug-journal.js";
 import type { DebugFeed } from "../task-debug.js";
 import type { InputIntentSpec, Intent, TaskContext, TeamConfig } from "../types.js";
 import { approvalGateSuperseded, effectiveWork, processingWindow } from '../task/resilience.js';
+import { modelNetworkDeferred, modelNetworkEventProblem } from '../task/model-network.js';
 import { coordinationView, type CoordinationView } from '../coordination-view.js';
 import type { WebTools } from "../web-tools.js";
 import type {
@@ -38,6 +40,7 @@ import type {
   WebRoom,
   WebTask,
   WebWork,
+  WebModelNetwork,
   WebHostApproval,
   WebFailedSandboxCommand,
   WebBlocker,
@@ -47,6 +50,34 @@ import type {
 
 function publicIntentSpec({ okr: _internal, ...spec }: InputIntentSpec) {
   return spec;
+}
+
+function modelNetworkSnapshot(c: TaskContext, at: number) {
+  const works = new Map<string, 'waiting' | 'paused'>();
+  let oldestWait: NonNullable<Intent['modelRetry']> | undefined;
+  let paused: NonNullable<Intent['modelRetry']> | undefined;
+  if (!c.stopped && c.outcome === null) for (const work of c.intents) {
+    if (!modelNetworkDeferred(work) || work.epoch !== c.epoch || work.goalVersion !== c.goalVersion
+      || work.discussionId && (work.discussionId !== c.discussion?.id || ['cancelled', 'delivered'].includes(c.discussion.status))) continue;
+    const retry = work.modelRetry!;
+    if (retry.status === 'paused') { works.set(work.id, 'paused'); paused ??= retry; }
+    else if (retry.status === 'waiting') {
+      works.set(work.id, 'waiting');
+      if (!oldestWait || (retry.retryAt ?? Infinity) < (oldestWait.retryAt ?? Infinity)) oldestWait = retry;
+    }
+  }
+  const retry = paused ?? oldestWait;
+  let task: WebModelNetwork | undefined;
+  if (retry) {
+    const reason = retry.code === 'MODEL_HTTP_429' ? '模型服务正在限流'
+      : retry.code === 'MODEL_HTTP_408' || retry.code === 'MODEL_HTTP_504' ? '模型服务响应超时'
+        : retry.stage === 'http' ? '模型服务暂时不可用' : retry.stage === 'body' ? '模型响应读取中断' : '模型连接中断';
+    const allowed = (decision: 'retry' | 'partial') => !modelNetworkEventProblem(c, { type: 'MODEL_NETWORK_DECISION', id: '', at, decision });
+    task = { status: paused ? 'paused' : 'waiting', reason, epoch: c.epoch, goalVersion: c.goalVersion,
+      ...(paused ? { actions: { retry: allowed('retry'), partial: allowed('partial') } }
+        : retry.retryAt === undefined ? {} : { retryAt: retry.retryAt }) };
+  }
+  return { task, works };
 }
 
 function traceReadMetadataOnly(action: LocalAction): boolean {
@@ -433,7 +464,9 @@ export class WebService {
       const cleanup = c.resilience?.cleanup.some(item => item.state === 'pending');
       const resourceWaiting = taskResourceWaiting(c);
       const resourceOnly = resourceWaiting && effectiveWork(c, phase, Date.now()).length === 0;
+      const modelNetwork = modelNetworkSnapshot(c, Date.now());
       tasks.push({
+        ...(modelNetwork.task ? { modelNetwork: modelNetwork.task } : {}),
         ...(phase === 'queued' ? {} : { supervision: { status: this.failedRooms.has(roomId) ? 'faulted' : cleanup ? 'cleaning' : c.resilience?.gates.some(g => g.scope === 'task' && g.status === 'open') ? 'waitingHuman'
           : c.outcome !== null ? 'settled' : resourceOnly ? 'waitingResources' : c.resilience?.window.repairUsed ? 'repairing' : 'running',
           reason: this.failedRooms.has(roomId) ? '执行服务发生错误，正在自动核查与恢复。'
@@ -508,8 +541,10 @@ export class WebService {
               ...(stdin ? { stdin: structuredClone(stdin) } : {}) };
             hostApprovals.push(this.localRuntime ? this.localRuntime.clean(visible) : visible);
           }
+        const networkStatus = modelNetwork.works.get(i.id);
         works.push({
           ...(localWorkspaceWaiting(i) ? { waitingResources: true } : {}),
+          ...(networkStatus ? { modelNetwork: networkStatus } : {}),
           id: i.id,
           agentId: i.target,
           taskId,
@@ -667,6 +702,19 @@ export class WebService {
     this.kick(roomId);
     return result;
   }
+  decideModelNetwork(roomId: string, data: { id: string; taskId: string; epoch: number; goalVersion: number; decision: 'retry' | 'partial' }) {
+    this.room(roomId);
+    const c = this.engine.view(roomId, data.taskId)?.context;
+    if (c?.epoch !== data.epoch || c.goalVersion !== data.goalVersion)
+      throw new WebError(409, '网络续办状态已更新，请查看最新任务。');
+    const result = this.engine.send(roomId, data.taskId, { type: 'MODEL_NETWORK_DECISION', id: data.id,
+      at: Date.now(), fence: { epoch: data.epoch, goalVersion: data.goalVersion }, decision: data.decision });
+    if (!result.ok) throw new WebError(409, result.code === 'MODEL_NETWORK_RETRY_UNAVAILABLE' ? '当前额度或处理时限不足，暂时无法恢复重试。'
+      : result.code === 'HUMAN_GATE_REQUIRED' ? '请先处理任务中其他待确认事项。' : '网络续办状态已更新，请查看最新任务。', result);
+    if (data.decision === 'partial') this.scheduleCancellation(roomId, data.taskId);
+    this.kick(roomId);
+    return result;
+  }
   decideBlocker(roomId: string, data: { id: string; taskId: string; blockerId: string; blockerVersion: number;
     actionId: 'reply' | 'skip' | 'stop' | 'newWindow'; text?: string; newWindowMs?: number }) {
     this.room(roomId);
@@ -803,6 +851,7 @@ export class WebService {
           ...(scope.beginReadFinalization ? { beginReadFinalization: scope.beginReadFinalization } : {}),
           ...(scope.runToolCall ? { runToolCall: scope.runToolCall } : {}),
           ...(scope.observeModel ? { observeModel: scope.observeModel } : {}),
+          ...(scope.modelNetworkRecovered ? { modelNetworkRecovered: scope.modelNetworkRecovered } : {}),
           ...(scope.recordToolFailure ? { recordToolFailure: scope.recordToolFailure } : {}),
           ...(scope.localTools ? { localTools: {
             get catalog() { return scope.localTools!.catalog; },
@@ -903,7 +952,7 @@ export class WebService {
             roomId,
             work,
             signal.aborted ? "cancelled" : "error",
-            signal.aborted ? "执行已取消" : "执行失败",
+            signal.aborted ? "执行已取消" : error instanceof ModelNetworkFailure ? "模型连接异常" : "执行失败",
             String(error),
           );
           throw error;
