@@ -15,10 +15,11 @@ import { taskHumanGate } from './resilience.js';
 const text = z.string().trim().min(1).max(32_000);
 const input = z.strictObject({ id: text, optional: z.boolean().optional() });
 const inputs = z.array(input).max(64);
-const partition = z.strictObject({ id: text, objective: text, expectedOutput: text, inputs: inputs.optional(), replaces: text.optional() });
+const replacement = z.string().trim().max(32_000).optional();
+const partition = z.strictObject({ id: text, objective: text, expectedOutput: text, inputs: inputs.optional(), replaces: replacement });
 const stageFields = { name: text, inputs };
 export const stageStepSchema = z.discriminatedUnion('action', [
-  z.strictObject({ action: z.literal('save'), ...stageFields, text, replaces: text.optional() }),
+  z.strictObject({ action: z.literal('save'), ...stageFields, text, replaces: replacement }),
   z.strictObject({ action: z.literal('split'), ...stageFields, synthesis: text,
     partitions: z.array(partition).min(1).max(maximumMapPartitions)
       .refine(parts => new Set(parts.map(part => part.id)).size === parts.length) }),

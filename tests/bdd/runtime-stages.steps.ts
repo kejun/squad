@@ -46,9 +46,13 @@ When('宿主提示使用适用成果版次或空输入后负责人重新保存',
   await f.run(f.pending('owner')[0]!, ({ context }) => {
     const fallback = context.stageFallback as { reason: string };
     assert.match(fallback.reason, /travel.*已保存的适用成果.*空的 inputs 数组/);
-    return stageSave('候选城市', '巴黎、罗马');
+    const response = stageSave('候选城市', '巴黎、罗马');
+    return { ...response, step: { ...response.step, replaces: '' } };
   });
-  current.cities = f.context().stages!.results[0]!.id;
+  const saved = f.context().stages!.results[0];
+  assert(saved, '修正后的结果应成功保存');
+  assert.equal(saved.replaces, undefined);
+  current.cities = saved.id;
 });
 Then('负责人可以引用保存的候选城市发起分片', timeout, async function (this: SpecWorld) {
   const current = state(this);
