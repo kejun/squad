@@ -9,14 +9,18 @@ import { OpenAICompatibleAdapter } from '../src/model-adapter.js';
 import { WorkRunner } from '../src/runner.js';
 import { SqliteStore } from '../src/store.js';
 import { stageSources, type StageStep } from '../src/task/stages.js';
-import type { Intent, TaskEvent, TeamConfig } from '../src/types.js';
+import type { Goal, Intent, TaskEvent, TeamConfig } from '../src/types.js';
 import { fixtureJudgments, fixtureWorkInput } from './delivery-protocol-fixture.js';
 import { configuration } from './helpers.js';
 import { modelResponse } from './model-regeneration-fixture.js';
 import { checkReviewSources, type AcceptanceCriterion } from '../src/delivery-acceptance.js';
 
-type ProviderRequest = ReturnType<typeof fixtureWorkInput>;
+type ProviderRequest = ReturnType<typeof fixtureWorkInput> & { messages: { role: string; content: string }[] };
 type Reply = (request: ProviderRequest) => unknown | Promise<unknown>;
+interface RuntimeStageOptions {
+  task?: { text: string; goal: Goal };
+  deliveryReport?: 'summary';
+}
 const partition = (id: string) => ({ id, objective: `调查${id}`, expectedOutput: `保留${id}资料与出处` });
 export const stageSave = (name: string, text: string, inputs: string[] = []) => ({
   type: 'stage', step: { action: 'save', name, text, inputs: inputs.map(id => ({ id })) } satisfies StageStep,
@@ -38,25 +42,26 @@ export class RuntimeStageFixture {
   engine: TeamEngine;
   private now = Date.now();
 
-  private constructor(private readonly root: string, private readonly server: Server, readonly config: TeamConfig) {
+  private constructor(private readonly root: string, private readonly server: Server, readonly config: TeamConfig, task?: RuntimeStageOptions['task']) {
     this.path = join(root, 'stages.sqlite');
     this.store = new SqliteStore(this.path);
     this.engine = new TeamEngine(this.store, this.config, () => this.now);
-    const result = this.engine.submit(this.room, { id: 'travel', text: '制订一份十五天的欧洲自由行攻略',
-      goal: { text: '制订一份十五天的欧洲自由行攻略', constraints: ['使用公开资料'], criteria: ['列出逐日行程与费用'], requiredArtifacts: 0 } });
+    const result = this.engine.submit(this.room, { id: 'travel', ...(task ?? { text: '制订一份十五天的欧洲自由行攻略',
+      goal: { text: '制订一份十五天的欧洲自由行攻略', constraints: ['使用公开资料'], criteria: ['列出逐日行程与费用'], requiredArtifacts: 0 } }) });
     assert(result.ok && result.taskId);
     this.task = result.taskId;
     this.adapter = new OpenAICompatibleAdapter(this.config, { clock: () => this.now });
   }
 
-  static async open(helpers = 2, ordinary = 40) {
+  static async open(helpers = 2, ordinary = 40, options: RuntimeStageOptions = {}) {
     const root = await mkdtemp(join(tmpdir(), 'squad-stage-'));
     let fixture: RuntimeStageFixture;
     const server = createServer(async (request, response) => {
       try {
         let raw = '';
         for await (const chunk of request) raw += chunk;
-        const input = fixtureWorkInput(raw);
+        const body = JSON.parse(raw) as { messages: ProviderRequest['messages'] };
+        const input = { ...fixtureWorkInput(body), messages: body.messages };
         fixture.requests.push(input);
         const reply = fixture.scripts.get(input.workId);
         assert(reply, `unexpected model request ${input.workId}`);
@@ -74,12 +79,13 @@ export class RuntimeStageFixture {
         server.listen(0, '127.0.0.1', resolve);
       });
       const config = configuration({ ordinary, assists: 16, retries: 0, workTimeoutMs: 20_000 });
+      if (options.deliveryReport) config.deliveryReport = options.deliveryReport;
       config.inputAnalysis = { enabled: false };
       config.bots = [config.bots[0]!, ...['B', 'C'].slice(0, helpers).map(id => ({ id, name: id, instructions: '', tools: [] }))];
       config.models = { default: 'stage-fixture', services: { 'stage-fixture': {
         model: 'scripted-stage', baseUrl: `http://127.0.0.1:${(server.address() as AddressInfo).port}/v1`,
       } } };
-      fixture = new RuntimeStageFixture(root, server, config);
+      fixture = new RuntimeStageFixture(root, server, config, options.task);
       return fixture;
     } catch (error) {
       server.close();
