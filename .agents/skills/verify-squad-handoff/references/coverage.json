@@ -51,7 +51,7 @@
     "src/local-skills.ts": "655b701eebb63a292c591b3e3017f3dacbb105f7c840f9a5cd0dd9bc56054038",
     "src/local-stdin.ts": "3ba3b53ee6583598f78edc2abb1e164897e0fc0b5523cb6344ebffb7e1faaf6d",
     "src/measurement.ts": "86fc4d8e4e0981a6679b160298dabe978c2f1c67fe922b3c8f2658f051975729",
-    "src/model-adapter.ts": "f3723637657aead4b492f6b1b43e3b37d5466e49f18e21c71f11129c66d706e1",
+    "src/model-adapter.ts": "846cf4f2051ed5a9fc692ee6d0ac80630543610b478a97a312ed6ce12706da41",
     "src/model-config.ts": "154ff18366132b4acd963767d2a522b0b37e1f960442ecb3e6eabd036d2b321e",
     "src/model-env.ts": "eba7d8b4bf4c8425b7ab84e6a7d5ae6af5c5933a813f2127a0d2702a87ff4523",
     "src/model-inventory-format.ts": "6f22e2ef4319c1b7a1cbb7a5f7995277f7022cb2eeac4d4cd7298a0128744b23",
@@ -870,5 +870,6 @@
   "toolLoopDetectionReview": "docs/requirements/tool-loop-detection.md#形式化对应审查",
   "privateCliUsageReview": "docs/requirements/private-cli-usage.md#形式化对应审查",
   "toolEvidenceContinuationReview": "docs/requirements/evidence-continuation.md#形式化对应审查",
-  "toolDecisionFeedbackReview": "docs/requirements/tool-decisions.md#形式化对应审查"
+  "toolDecisionFeedbackReview": "docs/requirements/tool-decisions.md#形式化对应审查",
+  "ownerExplorationReview": "docs/implementation/owner-exploration-formal-review.json"
 }

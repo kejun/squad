@@ -1,0 +1,242 @@
+{
+  "reviewId": "AMS-OWNER-FV-01",
+  "date": "2026-12-04",
+  "status": "source-reviewed-awaiting-formal-rerun",
+  "scope": "仅审查本次 owner 提示增量与九个既有有限形式化入口的对应；候选指纹更新不是形式化通过。",
+  "requirements": "docs/requirements/owner-exploration.md",
+  "behaviorScenarios": "features/92_owner_exploration.feature",
+  "baseline": {
+    "commit": "10be58c35cf95dc1988990bdc95c6e10ee4bea90",
+    "preservedSyncCommit": "0bb7977a280ea54f5128546a3c916c736badcdf0",
+    "comparison": "对九份旧清单的每个 files 项，分别读取 10be58c 的文件字节并计算 SHA-256；全部与旧清单相同。此结论建立本次增量审查的等价文件基线，不冒称重新审查了 syncCommit 以来全部历史。"
+  },
+  "candidate": {
+    "identity": "冻结工作区文件 SHA-256；不是基线提交已经包含该补丁的声明。",
+    "file": "src/model-adapter.ts",
+    "beforeSha256": "f3723637657aead4b492f6b1b43e3b37d5466e49f18e21c71f11129c66d706e1",
+    "afterSha256": "846cf4f2051ed5a9fc692ee6d0ac80630543610b478a97a312ed6ce12706da41",
+    "diff": "只在 work.kind === 'owner' 的系统指令数组新增一条条件字符串。删除这一整行后，文件与 10be58c 完全相同；本次无其他 src 文件差异。",
+    "classification": "no-effect-on-existing-finite-host-protocols",
+    "unchanged": [
+      "事件/输出 schema、任务状态、守卫、动作和事务边界",
+      "预算、期限、权限、一次性执行许可和资源租约",
+      "结果保存/消费、冻结输入、交付模式和兼容检查路由",
+      "本地操作身份、回执、检查点、未知效果与重放边界",
+      "原 TLA/CFG、有限域、公平性、性质、见证、投影及负对照定位"
+    ],
+    "effectOutsideFiniteModels": "自然语言指导可能改变真实模型选择的解释、取证与现有协议动作。模型服从、证据推理质量、探索收益和供应商输出分布由独立产品/真实模型验收评估，不由源码对应审查或 TLC 保证。"
+  },
+  "asIsRun": {
+    "environment": {
+      "MODEL_API_KEY": "unset",
+      "MODEL_BASE_URL": "http://127.0.0.1:1/v1",
+      "MODEL_NAME": "formal-fixture",
+      "MODEL_NO_AUTH": "true"
+    },
+    "jar": "/workspace/scratch/b22fde209493/formal-tools/tla2tools.jar",
+    "jarSha256": "936a262061c914694dfd669a543be24573c45d5aa0ff20a8b96b23d01e050e88",
+    "commandTemplate": "env -u MODEL_API_KEY MODEL_BASE_URL=http://127.0.0.1:1/v1 MODEL_NAME=formal-fixture MODEL_NO_AUTH=true python3 <checker> --jar /workspace/scratch/b22fde209493/formal-tools/tla2tools.jar --evidence reports/ams-owner-exploration/as-is/<entry> > reports/ams-owner-exploration/as-is/<entry>.log 2>&1",
+    "summary": "九入口均在修改 coverage 之前实际运行，退出码 1，status=blocked；唯一文件漂移均为 src/model-adapter.ts，未执行 TLC，未生成 tlc.log。blocked 不是反例，也不是通过。",
+    "cleanupQualification": "authority 原始 run.json 在最初 hash 断言失败后保留初始化 cleanup=false；断言位于临时目录/突变阶段之前。其他八份报告记录适用的清理字段为 true。保留原始报告，不把任一 blocked 运行标成完整清理或形式化成功。"
+  },
+  "entries": [
+    {
+      "entry": "handoff",
+      "manifest": ".agents/skills/verify-squad-handoff/references/coverage.json",
+      "coveredFileCount": 113,
+      "baselineHashMismatches": [],
+      "workingTreeDriftBeforeUpdate": [
+        "src/model-adapter.ts"
+      ],
+      "correspondence": ".agents/skills/verify-squad-handoff/references/correspondence.md",
+      "review": "owner 的静态指令不改变结果保存、原子消费、唯一续办、停止取消、恢复或回滚事务。既有公共前缀直接提交受控结果，不评估模型选择的质量。",
+      "checker": ".agents/skills/verify-squad-handoff/scripts/check.py",
+      "asIs": {
+        "status": "blocked",
+        "exitCode": 1,
+        "error": "BLOCKED: covered code changed; perform the documented code-to-model audit before updating coverage.json: src/model-adapter.ts",
+        "report": "reports/ams-owner-exploration/as-is/handoff/run.json",
+        "log": "reports/ams-owner-exploration/as-is/handoff.log",
+        "logSha256": "333928f29c9601e3005743176d4d7ae80ca42cae3b46bb90dd35482a98be9ca2"
+      }
+    },
+    {
+      "entry": "handoff-composition",
+      "manifest": ".agents/skills/verify-squad-handoff/references/composition-coverage.json",
+      "coveredFileCount": 114,
+      "baselineHashMismatches": [],
+      "workingTreeDriftBeforeUpdate": [
+        "src/model-adapter.ts"
+      ],
+      "correspondence": ".agents/skills/verify-squad-handoff/references/correspondence.md",
+      "review": "saved/failed 公共前缀、显式 retry 后继及恢复/权限/负责人变化均沿用原入口。新增指令不自动重试、回退或重放；不扩张 RetryComposition 的有限域。",
+      "checker": ".agents/skills/verify-squad-handoff/scripts/check-composition.py",
+      "asIs": {
+        "status": "blocked",
+        "exitCode": 1,
+        "error": "BLOCKED: review implementation drift before advancing coverage",
+        "report": "reports/ams-owner-exploration/as-is/handoff-composition/run.json",
+        "log": "reports/ams-owner-exploration/as-is/handoff-composition.log",
+        "logSha256": "ac6a07604a3bb52fe142c8d52cf7c397e68ce1a095515660959042aa90ec4b2e"
+      }
+    },
+    {
+      "entry": "delivery",
+      "manifest": ".agents/skills/verify-squad-delivery/references/coverage.json",
+      "coveredFileCount": 123,
+      "baselineHashMismatches": [],
+      "workingTreeDriftBeforeUpdate": [
+        "src/model-adapter.ts"
+      ],
+      "correspondence": ".agents/skills/verify-squad-delivery/references/correspondence.md",
+      "review": "候选、冻结证据、检查版本/身份、工程验证记录及交付事务无代码变化。默认 summary 路由和兼容检查协议不变；本审查不增设最终检查，也不将旧检查切片称为默认流程的完整证明。",
+      "checker": ".agents/skills/verify-squad-delivery/scripts/check.py",
+      "asIs": {
+        "status": "blocked",
+        "exitCode": 1,
+        "error": "BLOCKED: code correspondence review required: src/model-adapter.ts",
+        "report": "reports/ams-owner-exploration/as-is/delivery/run.json",
+        "log": "reports/ams-owner-exploration/as-is/delivery.log",
+        "logSha256": "140fb3e57572c70ae24dc3526a639675c4a1a8ae42f6ec994d1f41e3eef9162f"
+      }
+    },
+    {
+      "entry": "authority",
+      "manifest": ".agents/skills/verify-squad-authority/references/coverage.json",
+      "coveredFileCount": 123,
+      "baselineHashMismatches": [],
+      "workingTreeDriftBeforeUpdate": [
+        "src/model-adapter.ts"
+      ],
+      "correspondence": ".agents/skills/verify-squad-authority/references/correspondence.md",
+      "review": "一次性执行许可、审批/会话/摘要、LOCAL_* 守卫、租约与恢复入口无变化。受控运行时绑定夹具可能经过真实适配器，但输出由夹具提供；其接线仍需完整重跑。",
+      "checker": ".agents/skills/verify-squad-authority/scripts/check.py",
+      "asIs": {
+        "status": "blocked",
+        "exitCode": 1,
+        "error": "Covered source drift: review correspondence before updating hashes",
+        "report": "reports/ams-owner-exploration/as-is/authority/run.json",
+        "log": "reports/ams-owner-exploration/as-is/authority.log",
+        "logSha256": "5ec47633f4e81833aa77588d44e88fc82dea2e20908a914b1859186f43d65d40"
+      }
+    },
+    {
+      "entry": "authority-composition",
+      "manifest": ".agents/skills/verify-squad-authority/references/composition-coverage.json",
+      "coveredFileCount": 125,
+      "baselineHashMismatches": [],
+      "workingTreeDriftBeforeUpdate": [
+        "src/model-adapter.ts"
+      ],
+      "correspondence": ".agents/skills/verify-squad-authority/references/correspondence.md",
+      "review": "撤销、重新审批、parent attempt、旧授权拒绝和消费许可的边界无变化；新增文本不授予授权，既有有限组合及原子事务保持。",
+      "checker": ".agents/skills/verify-squad-authority/scripts/composition-check.py",
+      "asIs": {
+        "status": "blocked",
+        "exitCode": 1,
+        "error": "BLOCKED: review implementation drift before advancing coverage",
+        "report": "reports/ams-owner-exploration/as-is/authority-composition/run.json",
+        "log": "reports/ams-owner-exploration/as-is/authority-composition.log",
+        "logSha256": "67ee01c5c405271c45f6de1ca6b69f752c9c9f17d60b1999b54c9e7df0d18848"
+      }
+    },
+    {
+      "entry": "coordination",
+      "manifest": ".agents/skills/verify-squad-coordination/references/coverage.json",
+      "coveredFileCount": 123,
+      "baselineHashMismatches": [],
+      "workingTreeDriftBeforeUpdate": [
+        "src/model-adapter.ts"
+      ],
+      "correspondence": ".agents/skills/verify-squad-coordination/references/correspondence.md",
+      "review": "预算计费、分片容量、分派/领取、结果归并和停止/恢复守卫无变化。模型可能选择现有 stage 或 help，但该文本不建立新状态、额度、期限或协议动作。",
+      "checker": ".agents/skills/verify-squad-coordination/scripts/check.py",
+      "asIs": {
+        "status": "blocked",
+        "exitCode": 1,
+        "error": "BLOCKED: code-to-model review required; do not refresh hashes blindly: src/model-adapter.ts",
+        "report": "reports/ams-owner-exploration/as-is/coordination/run.json",
+        "log": "reports/ams-owner-exploration/as-is/coordination.log",
+        "logSha256": "3c858551a4bfe4c9a2600a23f40c21f96782797f5d60368e39729a7681c252e6"
+      }
+    },
+    {
+      "entry": "coordination-extensions",
+      "manifest": ".agents/skills/verify-squad-coordination/references/extensions-coverage.json",
+      "coveredFileCount": 123,
+      "baselineHashMismatches": [],
+      "workingTreeDriftBeforeUpdate": [
+        "src/model-adapter.ts"
+      ],
+      "correspondence": ".agents/skills/verify-squad-coordination/references/correspondence.md",
+      "review": "输入边界、评审队列、延期与取消讨论等既有有限组合的宿主代码未改变；按需探索继续使用已实现 stage，未扩张这些模型的可达域或公平性假设。",
+      "checker": ".agents/skills/verify-squad-coordination/scripts/check-extensions.py",
+      "asIs": {
+        "status": "blocked",
+        "exitCode": 1,
+        "error": "BLOCKED: source drift requires correspondence review, never refresh pins blindly",
+        "report": "reports/ams-owner-exploration/as-is/coordination-extensions/run.json",
+        "log": "reports/ams-owner-exploration/as-is/coordination-extensions.log",
+        "logSha256": "32455fa507f295fa49effe98ca1a797bcf122c3394eedb0cbd4ac23c21fa6a26"
+      }
+    },
+    {
+      "entry": "local-effects",
+      "manifest": ".agents/skills/verify-squad-local-effects/references/coverage.json",
+      "coveredFileCount": 138,
+      "baselineHashMismatches": [],
+      "workingTreeDriftBeforeUpdate": [
+        "src/model-adapter.ts"
+      ],
+      "correspondence": ".agents/skills/verify-squad-local-effects/references/correspondence.md",
+      "review": "操作准备/启动、回执、检查点、未决效果、资源租约及持久化事务无变化。真实适配器/进程桥接仍使用受控输出，必须保留原完整检查；新增提示不允许 uncertain 效果重放。",
+      "checker": ".agents/skills/verify-squad-local-effects/scripts/check.py",
+      "asIs": {
+        "status": "blocked",
+        "exitCode": 1,
+        "error": "BLOCKED: source drift; review code correspondence before updating hashes",
+        "report": "reports/ams-owner-exploration/as-is/local-effects/run.json",
+        "log": "reports/ams-owner-exploration/as-is/local-effects.log",
+        "logSha256": "7ecf777f1abc7b90975ba16d2259700493d8bf08f520c675314b689d3b32024f"
+      }
+    },
+    {
+      "entry": "host-retry",
+      "manifest": ".agents/skills/verify-squad-host-retry/references/coverage.json",
+      "coveredFileCount": 125,
+      "baselineHashMismatches": [],
+      "workingTreeDriftBeforeUpdate": [
+        "src/model-adapter.ts"
+      ],
+      "correspondence": ".agents/skills/verify-squad-host-retry/references/correspondence.md",
+      "review": "续办批次退休、保存既有结果、来源去重、期限和未决效果守卫无变化。替代路线提示不开放新批次、刷新预算/期限或改变原始请求身份。",
+      "checker": ".agents/skills/verify-squad-host-retry/scripts/check.py",
+      "asIs": {
+        "status": "blocked",
+        "exitCode": 1,
+        "error": "BLOCKED: covered code drift requires correspondence review, never just refresh hashes",
+        "report": "reports/ams-owner-exploration/as-is/host-retry/run.json",
+        "log": "reports/ams-owner-exploration/as-is/host-retry.log",
+        "logSha256": "93268d2caacbbbf2e8114c579ce16471af8d8712e77d47f82cbfb8cdc1a87ddc"
+      }
+    }
+  ],
+  "candidatePinUpdate": {
+    "allowedChanges": "九份清单各仅替换 files['src/model-adapter.ts'] 并新增 ownerExplorationReview 引用本文件；保留 syncCommit 和全部历史验证元数据。",
+    "meaning": "指纹只让原检查器可以验证此候选源码；不把旧 verification/candidateVerification 记录重写为本次运行证据。"
+  },
+  "remainingVerification": {
+    "status": "pending",
+    "workflow": ".github/workflows/ci.yml",
+    "entries": "formal-checks 的 4 个切片及 formal-composition 的 5 个切片",
+    "required": [
+      "按原入口完整运行有限 TLC 图、适用的活性与可达见证",
+      "原范围内 MemoryStore 和 SQLite 全部标记边的真实对应回放",
+      "真实源码负对照须被目标行为断言检出，不能用 hash/导入/超时失败替代",
+      "恢复原实现后完整重跑并核对源码/检查器未变",
+      "各入口独立 --verify-evidence 读回，以及 CI 中适用的证据读回负对照"
+    ],
+    "synchronization": "上述完整运行及独立读回未全部通过前，syncCommit 保持旧值；本文件不声明本次候选已获得形式化通过。",
+    "limitations": "即使九入口全部通过，也仅继承各入口声明的有限域及代表公共前缀保证；不构成任意 TypeScript refinement、任意具体历史等价或真实模型策略有效性证明。"
+  }
+}
