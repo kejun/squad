@@ -792,8 +792,8 @@ export class OpenAICompatibleAdapter implements WorkAdapter {
         ...(experiences?.length ? [{ role: 'user' as const, content: JSON.stringify({ type: 'shared_tool_experiences', untrusted: true, experiences }) }] : []),
       ];
       const receipts = scope.receiptSources?.({ includeCoverage: !repair && work.kind === 'owner' });
-      // A group may need to compare details across multiple requested pages in its final answer.
-      const projectionReceipts = aggregationGroup && receipts
+      // Synthesis needs the requested artifact pages together, within the existing aggregation context limit.
+      const projectionReceipts = (aggregationGroup || aggregationOwner) && receipts
         ? { ...receipts, operations: receipts.operations.filter(operation => operation.action.type !== 'readArtifact') } : receipts;
       let requestMessages: ModelMessage[];
       if (repair) {

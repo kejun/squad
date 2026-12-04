@@ -129,7 +129,12 @@ Then('主笔应只收到一次交接并可查阅失败组的原始资料和缺�
   assert(failed.reason?.includes('AGGREGATION_READ_ONLY') && !failed.content);
   assert.equal(current.backend.calls.length, 0);
   const id = failed.sources[0]!.artifactIds[0];
-  assert(requests.some(request => receiptMessages(request, 'ARTIFACT_PAGE').some(page => page.artifact.artifactId === id && page.text.includes(rawMarker))));
+  assert(requests.some(request => {
+    const pages = receiptMessages(request, 'ARTIFACT_PAGE')
+      .filter(page => page?.artifact?.artifactId === id && typeof page.text === 'string');
+    return pages.some(page => page.text.includes(rawMarker))
+      && pages.some(page => page.text.includes('END_OF_LONG_PARTITION'));
+  }), '主笔的同一归并请求应包含已领取原始资料的首尾正文');
 });
 
 Given('当前有一个进行中的结果聚合组', async function (this: SpecWorld) {
