@@ -52,8 +52,13 @@ export class OwnerAggregationFixture extends InputIntentFixture {
     }
     if (request.kind === 'owner') {
       const failed = (context.groups as Group[] | undefined)?.find(group => group.status === 'failed');
-      if (failed && receiptMessages(request, 'ARTIFACT_PAGE').length === 0)
-        return modelResponse({ type: 'readArtifact', artifactId: failed.sources[0]!.artifactIds[0] });
+      if (failed) {
+        const artifactId = failed.sources[0]!.artifactIds[0]!;
+        const last = receiptMessages(request, 'ARTIFACT_PAGE')
+          .filter(page => page?.artifact?.artifactId === artifactId && typeof page.text === 'string').at(-1);
+        if (!last || last.nextCursor)
+          return modelResponse({ type: 'readArtifact', artifactId, ...(last ? { cursor: last.nextCursor } : {}) });
+      }
       if (this.variant === '含执行凭证的工程交付' && receiptMessages(request, 'EVIDENCE_PAGE').length === 0) {
         const source = (context.partitions as { evidenceIds?: string[] }[]).find(partition => partition.evidenceIds?.length)!;
         return modelResponse({ type: 'readEvidence', sourceOperationId: source.evidenceIds![0], stream: 'stdout' });

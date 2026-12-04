@@ -1,0 +1,158 @@
+{
+  "reviewId": "PR-107-FV-01",
+  "date": "2026-12-04",
+  "status": "source-reviewed-awaiting-formal-rerun",
+  "pullRequest": "https://github.com/kejun/squad/pull/107",
+  "originalRun": "https://github.com/kejun/squad/actions/runs/47278452411",
+  "baseline": "f93bf4099f19b932677b00e392ca1175f4a27462",
+  "candidate": "7e3527441b711e92ffc9536f6ad09930325e5f1f",
+  "sourceDiff": {
+    "path": "src/model-adapter.ts",
+    "beforeSha256": "846cf4f2051ed5a9fc692ee6d0ac80630543610b478a97a312ed6ce12706da41",
+    "afterSha256": "5668d3dc9e863f4ef0c69f1e524917ee54afa762d50dcbcdba662fadb581d5a4"
+  },
+  "review": [
+    "逐字节核对 main 中九份清单的全部 files 项，并比较候选分支。九份清单中需要更新的唯一源码指纹是 src/model-adapter.ts。",
+    "理解、协作摘要、主笔和网页工具提示面向既有协议。作用范围、成员、额度、回执、停机以及交付由宿主现有的校验、状态机和事务决定。",
+    "唯一非提示词的逻辑差分是把归并主笔加入既有的 readArtifact 投影例外。projectModelToolResults 仍只处理现有消息，已发出的授权分页因操作不参与收据卡投影而保留正文。投影沿用现有请求上下文上限，也可影响过大原始响应后用于传输恢复的紧凑快照；快照仍受原体积上限限制。",
+    "BT_Q60 直接核对归并主笔同一请求中首尾分页的正文，以及复用原工具读取和游标。有限状态证明覆盖对应宿主协议，提供方对提示的遵从与成稿事实一致性另由真实模型回归评估。"
+  ],
+  "entries": [
+    {
+      "manifest": ".agents/skills/verify-squad-handoff/references/coverage.json",
+      "checker": ".agents/skills/verify-squad-handoff/scripts/check.py",
+      "coveredFileCount": 113,
+      "baselineHashMismatches": [],
+      "candidateHashMismatchesBeforeUpdate": [
+        "src/model-adapter.ts"
+      ],
+      "asIs": {
+        "status": "blocked",
+        "exitCode": 1,
+        "tlcExecuted": false
+      },
+      "correspondence": "Handoff 的已保存协助、单次消费、续办、停止和回滚仍由原宿主事件与 Store 事务执行。已领取归并的适配器投影发生在这些动作之外。"
+    },
+    {
+      "manifest": ".agents/skills/verify-squad-handoff/references/composition-coverage.json",
+      "checker": ".agents/skills/verify-squad-handoff/scripts/check-composition.py",
+      "coveredFileCount": 114,
+      "baselineHashMismatches": [],
+      "candidateHashMismatchesBeforeUpdate": [
+        "src/model-adapter.ts"
+      ],
+      "asIs": {
+        "status": "blocked",
+        "exitCode": 1,
+        "tlcExecuted": false
+      },
+      "correspondence": "组合模型中的成功/失败公共前缀、恢复和用户显式重试保持原消息与操作身份。适配器中的分工提示仍只产生原协议输出。"
+    },
+    {
+      "manifest": ".agents/skills/verify-squad-delivery/references/coverage.json",
+      "checker": ".agents/skills/verify-squad-delivery/scripts/check.py",
+      "coveredFileCount": 123,
+      "baselineHashMismatches": [],
+      "candidateHashMismatchesBeforeUpdate": [
+        "src/model-adapter.ts"
+      ],
+      "asIs": {
+        "status": "blocked",
+        "exitCode": 1,
+        "tlcExecuted": false
+      },
+      "correspondence": "交付候选、冻结来源、有效判据、直接修正和发布使用原校验。在归并请求中保留正文不修改已保存的产物、来源回执或持久化来源链。"
+    },
+    {
+      "manifest": ".agents/skills/verify-squad-authority/references/coverage.json",
+      "checker": ".agents/skills/verify-squad-authority/scripts/check.py",
+      "coveredFileCount": 123,
+      "baselineHashMismatches": [],
+      "candidateHashMismatchesBeforeUpdate": [
+        "src/model-adapter.ts"
+      ],
+      "asIs": {
+        "status": "blocked",
+        "exitCode": 1,
+        "tlcExecuted": false
+      },
+      "correspondence": "分工和取证建议通过原有解析、角色、工具和审批守卫。模型看到的是既有已授权跨页读取结果，投影不索取或授予访问。"
+    },
+    {
+      "manifest": ".agents/skills/verify-squad-authority/references/composition-coverage.json",
+      "checker": ".agents/skills/verify-squad-authority/scripts/composition-check.py",
+      "coveredFileCount": 125,
+      "baselineHashMismatches": [],
+      "candidateHashMismatchesBeforeUpdate": [
+        "src/model-adapter.ts"
+      ],
+      "asIs": {
+        "status": "blocked",
+        "exitCode": 1,
+        "tlcExecuted": false
+      },
+      "correspondence": "审批、撤回、消费、工作区和会话作用域仍在宿主边界结算。提示中的网页回退与普通协助使用原入口。"
+    },
+    {
+      "manifest": ".agents/skills/verify-squad-coordination/references/coverage.json",
+      "checker": ".agents/skills/verify-squad-coordination/scripts/check.py",
+      "coveredFileCount": 123,
+      "baselineHashMismatches": [],
+      "candidateHashMismatchesBeforeUpdate": [
+        "src/model-adapter.ts"
+      ],
+      "asIs": {
+        "status": "blocked",
+        "exitCode": 1,
+        "tlcExecuted": false
+      },
+      "correspondence": "共同任务范围和合成提示可改变模型选择的内容。分片容量、请求预留、双存储的结算及主笔领取规则沿用原边界。"
+    },
+    {
+      "manifest": ".agents/skills/verify-squad-coordination/references/extensions-coverage.json",
+      "checker": ".agents/skills/verify-squad-coordination/scripts/check-extensions.py",
+      "coveredFileCount": 123,
+      "baselineHashMismatches": [],
+      "candidateHashMismatchesBeforeUpdate": [
+        "src/model-adapter.ts"
+      ],
+      "asIs": {
+        "status": "blocked",
+        "exitCode": 1,
+        "tlcExecuted": false
+      },
+      "correspondence": "输入解析、评审、下游发布与证据收尾仍使用原事件及额度。投影在请求体组装中使用，现有上下文预检先于后续请求授权。"
+    },
+    {
+      "manifest": ".agents/skills/verify-squad-local-effects/references/coverage.json",
+      "checker": ".agents/skills/verify-squad-local-effects/scripts/check.py",
+      "coveredFileCount": 138,
+      "baselineHashMismatches": [],
+      "candidateHashMismatchesBeforeUpdate": [
+        "src/model-adapter.ts"
+      ],
+      "asIs": {
+        "status": "blocked",
+        "exitCode": 1,
+        "tlcExecuted": false
+      },
+      "correspondence": "readArtifact 分页正文沿用原工具动作和操作身份。回执保存、外部命令效果、证据失效与恢复仍由执行器和持久化状态决定。"
+    },
+    {
+      "manifest": ".agents/skills/verify-squad-host-retry/references/coverage.json",
+      "checker": ".agents/skills/verify-squad-host-retry/scripts/check.py",
+      "coveredFileCount": 125,
+      "baselineHashMismatches": [],
+      "candidateHashMismatchesBeforeUpdate": [
+        "src/model-adapter.ts"
+      ],
+      "asIs": {
+        "status": "blocked",
+        "exitCode": 1,
+        "tlcExecuted": false
+      },
+      "correspondence": "归并可以保留原请求已有的分页，适配器构造传输恢复快照时仍应用原体积上限。宿主操作的未知效果、重试许可、原回执和唯一后继路径相同。"
+    }
+  ],
+  "expectedRerun": "原 CI 入口完整运行其有限域、性质、双存储对应回放、真实源码故障对照与独立读回。候选指纹更新等待这些检查给出结论。"
+}
