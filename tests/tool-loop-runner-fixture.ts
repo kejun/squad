@@ -13,7 +13,7 @@ import { modelResponse } from './model-regeneration-fixture.js';
 
 export type OutputShape = '空结果' | '正文完全相同' | '正文近似且关键事实相同';
 export type EffectKind = '未分类的动作' | '写入动作';
-export type ProgressKind = '新的授权证据范围' | '可核实的实际效果' | '可区分的新命令结果';
+export type ProgressKind = '新的授权证据范围' | '可核实的实际效果' | '可区分的新命令结果' | '否定范围变化的命令正文';
 export type CloseoutKind = '再次请求工具' | '无效结构' | '额度用尽';
 export type LoopBoundary = '收尾领取前重启' | '收尾领取后重启' | '用户停止' | '用户明确续办';
 
@@ -32,6 +32,10 @@ const originalBody = '{"entity":"Atlas LLC","amount":-130.50,"count":120}';
 const revisedBody = '{"entity":"Delta LLC","amount":-145.75,"count":125}';
 const safetyToolLimit = 12;
 const receiptCount = 10;
+const repeatedDecisions = 8;
+const decisionContext = 'The record lists the same reviewed materials. '.repeat(2) + 'Can this case be closed now? ';
+const requiresAction = `${decisionContext}No, further action is required.`;
+const requiresNoAction = `${decisionContext}No further action is required.`;
 const ledgerRow = (index: number) => ({ account: `Ledger ${101 + index}`, amount: -130_50 - index * 125, count: 120 + index });
 const readLedger = (index: number) => ({ type: 'runCli', executable: 'node',
   args: ['-e', 'process.stdout.write(JSON.stringify(JSON.parse(process.argv[1])))', JSON.stringify(ledgerRow(index))] });
@@ -169,7 +173,17 @@ export class ToolLoopRunnerFixture {
     return this.stage((_request, index) => webSearch(`ledger records scope hint ${index + 1}`), webSearch('unwanted request after closeout'), 1);
   }
 
-  prepareProgress() {
+  async prepareProgress(kind: ProgressKind) {
+    if (kind === '否定范围变化的命令正文') {
+      await this.stage((_request, index) => {
+        if (index >= repeatedDecisions + 2) return { type: 'answer', text: verifiedAnswer };
+        // Distinct arguments allow each command to settle while its output can stay the same.
+        const text = index < repeatedDecisions ? requiresAction : requiresNoAction;
+        return { type: 'runCli', executable: 'node', args: ['-e', 'process.stdout.write(process.argv[1])', text, String(index)] };
+      }, { type: 'answer', text: safetyAnswer }, repeatedDecisions);
+      assert.equal(this.work().toolLoop?.noProgress, repeatedDecisions - 1);
+      return;
+    }
     this.outputShape = '空结果';
     return this.stage((_request, index) => {
       if (this.progressKind === '可区分的新命令结果' && index >= 7) {
@@ -255,6 +269,17 @@ export class ToolLoopRunnerFixture {
   }
 
   assertContinuedAfterProgress(kind: ProgressKind) {
+    if (kind === '否定范围变化的命令正文') {
+      assert.deepEqual(this.finalTurns().map(turn => turn.reason), [], 'A change in the scope of negation must not end tool work');
+      const receipts = this.operations().filter(operation => operation.action.type === 'runCli' && operation.result?.ok);
+      assert.deepEqual(receipts.map(operation => operation.result!.data.stdout), [
+        ...Array<string>(repeatedDecisions).fill(requiresAction), requiresNoAction, requiresNoAction,
+      ]);
+      assert.equal(this.local.backend.calls.length, repeatedDecisions + 2);
+      assert.equal(this.work().toolLoop?.noProgress, 1, 'The next duplicate starts a new no-progress count');
+      assert.deepEqual(this.offered.at(-1), { type: 'answer', text: verifiedAnswer });
+      return;
+    }
     assert.equal(this.requests.length, kind === '可区分的新命令结果' ? 7 + receiptCount + 2 + 1 : 12);
     assert.equal(this.finalTurns().length, 0);
     assert.deepEqual(this.offered.at(-1), { type: 'answer', text: verifiedAnswer });

@@ -12,8 +12,8 @@
     "resumedOwnerClaims": 0
   },
   "files": {
-    "package-lock.json": "5c275b58fd3511b0bfd8b8ccf0c020c6e184d8dcd9a4e6463a23ea767adba5f2",
-    "package.json": "3083d7df97ecdc601e3845f099010b2a1d8b835a4b83bfe4f08e1619b7d02e88",
+    "package-lock.json": "e9ca64122ae0513557d986c170a4fdcf2bbb028736a1d5078718b0c63323ee7c",
+    "package.json": "737015fdb8833bac4d8d8cc77f57e17396dc084073baaefd8cd964c59056dbe6",
     "src/acquisition-readers.ts": "241ad55c756c2c57d1127a5164f0cd1111a34680ec2eb09a5b4856f4ef07db04",
     "src/agent-behavior.ts": "992067470792d027f09f78fd0d012aa2cec5f4ac664045fc1860c04079ce5642",
     "src/artifact-request.ts": "1639e0e36d9512d4aeea03a645a56272132a3c2ea3fd4b04cd33921d59dcbe4a",
@@ -64,7 +64,7 @@
     "src/resource-acquisition.ts": "4ff6669488dd465095c53e69c01b02616bbadbe9b4d2dbcfdfd20dc907187efd",
     "src/room-deletion.machine.ts": "0c3612e96d95064146ce9741e7594e44182354d2b3b146202ef71162f293da7c",
     "src/room.machine.ts": "f7d9d37923315e54ef66efc0bcd6469960c39597ff5ad43980dff65076a06350",
-    "src/runner.ts": "0249273e5ce65190b3ee741a98ea1a314ed062b7dc7157ad8075612b4a030320",
+    "src/runner.ts": "622328c683bc97490e60efd019d0e4d9a381b53591cd9c5895755a50aa6da92e",
     "src/runtime-ownership.ts": "efd65d030f7d9a13ea767e217f1413c1ee30a23fddd6dc7965ff020e38f9ed58",
     "src/skills.ts": "7439fbc2ffe15ed2915a5c57e9afc678992ebee03491a42e3e72206048dddffa",
     "src/source-artifact.ts": "f327955a96029f7b852982fe72dde4875c24f2a8724cf556285d598467d706ef",
@@ -101,7 +101,7 @@
     "src/task/policy.ts": "8bb293c34cb770f8274ea64016125b4d21b9d4ea137154df39f291d00dca9a4d",
     "src/task/read-progress.ts": "2e71e91440f5245ef5b773fa3354c15369c318c51d31d719b4130563f5111b4b",
     "src/task/tool-loop.ts": "dbc81f1681444e89439513cecc8a73db655a48347e4c0206bacf89d3257256d1",
-    "src/tool-loop-fingerprint.ts": "064cbd4657767b63fecce3e6b5b4fac0e8a66009e319eeecdbb83626e1b82da4",
+    "src/tool-loop-fingerprint.ts": "e4bf6f87a6c592dbb1f035e3588d96417e346a52e4ffb6b60610f7d31d9f4e2a",
     "src/workspace-text.ts": "a6951e718fc64933ec20c9bf0f3430fe15685add5eb23f300b4df202e9858b36",
     "src/task/protocol.ts": "1708d6db214f9332b9268406ebf0c245751415d2a96760d9bd75b64a64692936",
     "src/task/execution-summary.ts": "0cda4d2ea975391d9c94846eade40b974a2ab7a2266b49c813847aa90fdd9e33",

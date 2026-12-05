@@ -534,10 +534,11 @@ export class WorkRunner {
       if (!validWebFetchInput(input)) throw new WorkFailure('invalid_web_fetch_input');
       const combined = AbortSignal.any([controller.signal, signal]);
       if (this.engine.config.webTools?.enabled === false) throw new WorkFailure('WEB_TOOLS_DISABLED');
-      const url = input.url.trim(), offset = input.offset ?? 0, format = input.format ?? 'auto';
+      const url = input.url.trim(), offset = Math.max(0, input.offset ?? 0), format = input.format ?? 'auto';
       const requestedResource = resourceIdentity({ kind: 'url', url });
-      const routeUrl = requestedResource?.kind === 'url' ? requestedResource.url.split('#', 1)[0]! : url;
-      return runToolCall('web_fetch', { url, offset, format }, true, async () => {
+      const canonicalUrl = requestedResource?.kind === 'url' ? requestedResource.url : undefined;
+      const routeUrl = canonicalUrl?.split('#', 1)[0] ?? url;
+      return runToolCall('web_fetch', { url: canonicalUrl ?? url, offset, format }, true, async () => {
         const request = authorizeWeb('web_fetch', combined, [routeUrl, format]);
         if (offset > 0) {
           const context = this.engine.view(roomId, taskId)!.context;

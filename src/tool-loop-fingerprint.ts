@@ -149,9 +149,11 @@ function proseFeatures(texts: readonly string[], context: unknown): ToolLoopObse
     const normalized = text.normalize('NFC');
     const points = Array.from(normalized.replace(/\s+/gu, ' ').trim());
     if (points.length < 12) return;
-    // Token overlap cannot confirm a changed name or swapped instruction. Preserve ordered
-    // lexical content while tolerating formatting whitespace and prose clause punctuation.
-    const words = normalized.replace(/[.,](?=\s|$)/gu, '').replace(wrappedCjk, '').replace(/\s+/gu, ' ').trim();
+    // Keep the answer boundary in "No, more work is needed". Without it, the same
+    // words can say that no more work is needed. Other clause punctuation may vary.
+    const words = normalized.replace(/\b(no)\s*([.,])(?=\s|$)|[.,](?=\s|$)/giu,
+      (_match, answer: string | undefined, boundary: string) => answer ? answer + boundary : '',
+    ).replace(wrappedCjk, '').replace(/\s+/gu, ' ').trim();
     facts.push({ critical: [...normalized.matchAll(criticalToken)].map(match => match[0]), words });
     for (let index = 2; index < points.length; index++) {
       let feature = 0x811c9dc5;
