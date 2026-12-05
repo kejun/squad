@@ -54,7 +54,9 @@ Then('无进展达到八次结算后应仅进入一次收尾', function (this: S
   fixture(this).assertStalled(shape);
 });
 
-Given('当前工作已记录无进展次数', async function (this: SpecWorld) { await (await setup(this)).prepareProgress(); });
+Given('当前工作在「{word}」到来前已记录无进展次数', async function (this: SpecWorld, kind: ProgressKind) {
+  await (await setup(this)).prepareProgress(kind);
+});
 When('宿主取得「{word}」', async function (this: SpecWorld, kind: ProgressKind) {
   progressKinds.set(this, kind);
   await fixture(this).continueWithProgress(kind);
