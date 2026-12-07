@@ -294,6 +294,7 @@ stateDiagram-v2
 | 技能搜索错误回执与依赖恢复 | [工具调用后的决策](docs/state-diagrams.md#工具调用后的决策)，BT_Y65、BT_Y66、BT_L173 |
 | 任务内证据查读、刷新与历史观测 | [任务级证据读取](docs/state-diagrams.md#任务级证据读取)：BT_L38–BT_L43 |
 | 只读取证进度、一次收尾和模型传输时限 | [执行证据分页与收尾](docs/state-diagrams.md#只读取证进度与一次收尾)（BT_L134–BT_L140、BT_L178、BT_L180–BT_L185） |
+| 已读正文的请求投影 | [已保存正文的请求投影](docs/state-diagrams.md#已保存正文的请求投影)（BT_L203–BT_L205） |
 | 通用工具循环、真正进展和单次收尾 | [通用工具循环与单次收尾](docs/state-diagrams.md#通用工具循环与单次收尾)（BT_L141–BT_L147、BT_L202） |
 | 网页失败回执与工具进展 | [网页回执的工具进展判定](docs/state-diagrams.md#网页回执的工具进展判定)（BT_L163） |
 | 长快照分页与命令回执的截断状态 | [已保存证据的续读位置](docs/state-diagrams.md#已保存证据的续读位置)（BT_L186、BT_L187） |

@@ -117,9 +117,21 @@ export function savedEvidencePageForModel(operation: LocalOperation) {
   if (!sourceOperationId || !result) return;
   const { text, stdout, offset, end, nextCursor, atSavedBoundary, atSourceEnd, sourceComplete, capturedContentHash, coverage } = result.data;
   const body = action.type === 'readEvidence' ? String(text) : Array.from(String(stdout)).slice(0, savedPageCodePoints).join('');
+  const workspaceText = workspaceTextSnapshot(operation)
+    ?? (result.data.evidence as { workspaceText?: WorkspaceTextSnapshot } | undefined)?.workspaceText;
   return { type: 'saved_evidence_page', untrusted: true, operationId: operation.id, sourceOperationId,
     stream: action.type === 'readEvidence' ? action.stream : 'stdout', text: body, offset, end, nextCursor,
-    atSavedBoundary, atSourceEnd, sourceComplete, capturedContentHash, coverage };
+    atSavedBoundary, atSourceEnd, sourceComplete, capturedContentHash, coverage, workspaceText };
+}
+
+/** Model projection uses only authorized, settled pages and never advances their saved cursors. */
+export function currentEvidencePages(c: TaskContext, work: Intent): LocalOperation[] {
+  if (!work.localOperations?.length || !localEnabled(c.config, work.target)) return [];
+  const sources = new Set(settledSources(c).filter(source => canSeeEvidence(c, work, source)).map(source => source.operation.id));
+  return work.localOperations.filter(operation => {
+    const id = pageSourceId(operation);
+    return id !== undefined && sources.has(id);
+  });
 }
 
 function resolveHandoffPages(c: TaskContext, work: Intent, pageIds: ReadonlySet<string>): LocalOperation[] {

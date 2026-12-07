@@ -4,7 +4,7 @@ import { maximumTimeoutMs } from './budget-defaults.js';
 import { cliOutputTruncated } from './cli-output.js';
 import { deliveryObservations, initialModelRequestId, publishObservation, type ExecutionObservation, type MeasurementSink, type ModelObservation } from './measurement.js';
 import { readSavedArtifact, readSavedEvidence } from './evidence-reader.js';
-import { canReadSourceWork, deliveryCheckEvidence, deliveryEvidence, evidenceIndex, inheritedEvidencePages, savedEvidencePageForModel, savedWebCapture,
+import { canReadSourceWork, currentEvidencePages, deliveryCheckEvidence, deliveryEvidence, evidenceIndex, inheritedEvidencePages, savedEvidencePageForModel, savedWebCapture,
   selectEvidenceReadPosition, unreadEvidenceAlternative } from './task/evidence.js';
 import { evidencePageStallLimit, readFinalizationReason, readStallDeadline, type ReadFinalization, type ReadProgress } from './task/read-progress.js';
 import { nextToolCallId, type SavedWebPage } from './task/tool-loop.js';
@@ -95,6 +95,7 @@ export interface WorkScope {
   webFetch: WebTools['fetch'];
   /** Settled receipts for request projection. Absent scopes keep the original tool text. */
   receiptSources?(options?: { includeCoverage: boolean }): { operations: readonly LocalOperation[]; acquisitions: readonly HostAcquisition[];
+    evidencePages?: readonly LocalOperation[];
     inheritedPages?: readonly LocalOperation[];
     assignedWebAcquisitions?: readonly HostAcquisition[];
     unavailableEvidenceIds?: readonly string[];
@@ -111,7 +112,7 @@ export class ModelNetworkFailure extends WorkFailure {
   constructor(message: string, readonly recovery: Pick<Extract<TaskEvent, { type: 'MODEL_NETWORK_WAIT' }>,
     'stage' | 'code' | 'retryAfterMs' | 'checkpoint'>) { super(message, true, false, undefined, recovery.code); }
 }
-export function evidenceCloseoutOutput(work: Intent, scope: Pick<WorkScope, 'receiptSources' | 'readFinalization'>): WorkOutput {
+export function evidenceCloseoutOutput(work: Intent, scope: Pick<WorkScope, 'receiptSources' | 'readFinalization'>, contextGap?: string): WorkOutput {
   const sources = scope.receiptSources?.();
   const unavailable = new Set(sources?.unavailableEvidenceIds);
   const receipts = [...(sources?.inheritedPages ?? []), ...(sources?.operations ?? [])].filter(op => op.status === 'succeeded' && op.result?.ok
@@ -136,7 +137,7 @@ export function evidenceCloseoutOutput(work: Intent, scope: Pick<WorkScope, 'rec
   const stopped = cause === 'toolCallRepeated' ? '工具调用反复使用同一操作，已停止。'
     : cause === 'toolCallOscillation' ? '工具调用反复在相同路线间切换，已停止。'
     : cause === 'toolCallStalled' ? '连续工具调用没有取得新进展，已停止。' : '证据读取已停止。';
-  const reason = stopped + '未覆盖或无法核实的范围仍待核验。'
+  const reason = stopped + (contextGap ?? '未覆盖或无法核实的范围仍待核验。')
     + (refs.length ? `可用回执：${refs.join('、')}。` : '目前没有可用的正文回执。');
   if (work.kind === 'assistance') return { type: 'answer', text: reason, status: refs.length ? 'partial' : 'failed' };
   if (work.kind === 'owner') return { type: 'blocked', reason };
@@ -623,6 +624,7 @@ export class WorkRunner {
       }) : [];
       const inheritedPages = localEnabled(this.engine.config, current.target) ? inheritedEvidencePages(context, current) : [];
       return { operations, acquisitions: savedAcquisitions(context, current.id),
+        ...(options ? { evidencePages: currentEvidencePages(context, current) } : {}),
         ...(inheritedPages.length ? { inheritedPages } : {}),
         ...(assignedWebAcquisitions.length ? { assignedWebAcquisitions } : {}),
         ...(unavailableEvidenceIds.length ? { unavailableEvidenceIds } : {}),

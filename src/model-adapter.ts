@@ -1,6 +1,6 @@
 import { registeredCliHelp, skillInputJsonSchema } from './skill-gateway.js';
-import { defaultModelTransportTimeoutMs, maximumTimeoutMs } from './budget-defaults.js';
-import { localActionFields, localActionProblems, localEnabled, validLocalAction, type LocalMessage } from './local-operation.js';
+import { defaultModelTransportTimeoutMs, maximumTimeoutMs, savedContextTextLimit } from './budget-defaults.js';
+import { localActionFields, localActionProblems, localEnabled, validLocalAction, type LocalMessage, type LocalOperation } from './local-operation.js';
 import { projectModelToolResults } from './receipt-projection.js';
 import { planningDiscoveryMessage } from './planning-tool-discovery.js';
 import { serializeModelInventory } from './model-inventory-format.js';
@@ -310,6 +310,52 @@ function exceedsFixedContext(service: ModelService, messages: readonly ModelMess
     .filter((value): value is number => typeof value === 'number' && value > 0);
   const outputReserve = configuredOutputs.length ? Math.max(...configuredOutputs) : 2048;
   return inputBound + outputReserve > service.contextWindowTokens;
+}
+
+function restoreEvidencePages(service: ModelService, messages: ModelMessage[], operations: readonly LocalOperation[],
+  restoreOtherSources: boolean, excludedId?: string): void {
+  // Only the latest local result can still contain a page body after receipt projection.
+  const latest = [...messages].reverse().find(message => message.role === 'user' && message.content.startsWith('{"type":"local_tool_result",'));
+  const visible = latest ? JSON.parse(latest.content) as { operationId?: string; ok?: boolean; data?: { text?: string } } : undefined;
+  const counts = new Map<string, number>();
+  const candidates = operations.flatMap(operation => {
+    if (operation.id === excludedId) return [];
+    const page = savedEvidencePageForModel(operation);
+    if (!page || !page.text || !restoreOtherSources && !page.workspaceText) return [];
+    const { sourceOperationId, stream, offset, end, coverage } = page;
+    const source = JSON.stringify([sourceOperationId, stream]);
+    const order = counts.get(source) ?? 0;
+    counts.set(source, order + 1);
+    if (visible?.operationId === page.operationId && visible.ok === true && visible.data?.text === page.text) return [];
+    const body: ModelMessage = { role: 'user', content: JSON.stringify(page) };
+    return [{ body, order, range: { sourceOperationId, stream, offset, end, coverage } }];
+  }).sort((a, b) => a.order - b.order);
+  if (!candidates.length) return;
+
+  const gaps = (missing: typeof candidates): ModelMessage[] => missing.length ? [{
+    role: 'user', content: JSON.stringify({ type: 'saved_evidence_gaps', readOnly: true, ranges: missing.map(item => item.range),
+      instruction: 'These saved ranges could not fit in this request. Continue from the first unread position if allowed. If the omitted ranges are needed for your result, report the specific gap.' }),
+  }] : [];
+  const fits = (extra: ModelMessage[]) => extra.reduce((bytes, message) => bytes + Buffer.byteLength(message.content), 0) <= savedContextTextLimit
+    && !exceedsFixedContext(service, [...messages, ...extra]);
+  let appended = candidates.map(item => item.body);
+  if (!fits(appended)) {
+    const missing = new Set(candidates);
+    appended = [];
+    for (const item of candidates) {
+      missing.delete(item);
+      if (fits([...appended, item.body, ...gaps([...missing])])) appended.push(item.body);
+      else missing.add(item);
+    }
+    const notice = gaps([...missing]);
+    appended.push(...notice);
+    if (!fits(appended)) {
+      const ranges = [...missing].map(({ range }) => `${range.sourceOperationId} ${range.stream} [${range.offset}, ${range.end})`);
+      throw new WorkFailure(`模型上下文无法容纳以下已保存正文范围：${ranges.join('、')}。`, false, false, undefined, 'SAVED_EVIDENCE_CONTEXT_LIMIT');
+    }
+  }
+  const closeout = messages.findIndex(message => message.role === 'user' && message.content.startsWith('{"type":"evidence_read_limit",'));
+  messages.splice(closeout >= 0 ? closeout : messages.length - 1, 0, ...appended);
 }
 
 function withoutSummaryTruncation(extra: Record<string, unknown> | undefined): Record<string, unknown> | undefined {
@@ -737,7 +783,7 @@ export class OpenAICompatibleAdapter implements WorkAdapter {
     const { tools: _tools, tool_choice: _toolChoice, functions: _functions, function_call: _functionCall, ...providerBody } = extraBody ?? {};
     const dispatcher = this.options.transport ? undefined : openModelTransport(modelTransportTimeouts(env));
     let closingEvidence = false;
-    const evidenceLimitResult = () => evidenceCloseoutOutput(work, scope);
+    const evidenceLimitResult = (contextGap?: string) => evidenceCloseoutOutput(work, scope, contextGap);
     try {
     let turn = 0;
     let repair: ToolActionValidationError | undefined;
@@ -818,20 +864,6 @@ export class OpenAICompatibleAdapter implements WorkAdapter {
             ? 'Tool calls stopped after a repeated pattern or lack of progress. Finish this work now using this schema and the saved results. State what is verified and what remains unresolved. Do not request another tool or delegate.'
             : 'Evidence paging cannot advance with that request. Finish this work now using this schema and the saved pages and sources. Report any remaining gap. Do not request another tool or delegate.' }) });
       }
-      const lastProgress = receipts?.operations.at(-1)?.result;
-      if (receipts && (finishEvidence || stalledPage && lastProgress?.data.nextUnreadCursor === null)) {
-        // Prior tool bodies were compacted. Restore up to three distinct saved pages for synthesis, nearest first.
-        const pages = receipts.operations.filter(op => op.action.type === 'readEvidence' && op.result?.code === 'EVIDENCE_PAGE'
-          && !receipts.unavailableEvidenceIds?.includes(op.action.sourceOperationId)
-          || finishEvidence && op.action.type === 'readWorkspaceText' && op.result?.code === 'WORKSPACE_TEXT_PAGE').slice(-3);
-        const insertion = requestMessages.length - 1;
-        for (const page of pages.reverse()) {
-          const saved = savedEvidencePageForModel(page);
-          if (!saved) continue;
-          const material: ModelMessage = { role: 'user', content: JSON.stringify(saved) };
-          if (!exceedsFixedContext(service, [...requestMessages, material])) requestMessages.splice(insertion, 0, material);
-        }
-      }
       const discovery = !repair && turn === 0 && !finishEvidence && !aggregationGroup && !aggregationOwner
         && (work.kind === 'interpretation' || work.kind === 'owner') ? await scope.planningDiscovery?.() : undefined;
       // Prepend data inside the existing user message. Durable checkpoints still contain only exchanges after it.
@@ -856,6 +888,11 @@ export class OpenAICompatibleAdapter implements WorkAdapter {
         if (!exceedsFixedContext(service, [...requestMessages, observation])) requestMessages.push(observation);
       }
       if (!repair && latestRewrite) requestMessages.push(latestRewrite);
+      if (!repair && canUseLocal && receipts?.evidencePages?.length) {
+        const lastProgress = receipts.operations.at(-1)?.result;
+        restoreEvidencePages(service, requestMessages, receipts.evidencePages,
+          finishEvidence || !!stalledPage && lastProgress?.data.nextUnreadCursor === null, materials?.verification?.id);
+      }
       if ((fixedInput || aggregationGroup || aggregationOwner) && exceedsFixedContext(service, requestMessages)) throw contextFailure();
       // First request was already reserved by WorkRunner. Every follow-up needs another reservation.
       const requestId = turn === 0 && finalization ? 'read-finalization:0' : turn === 0 ? initialModelRequestId : `model:${turn}`;
@@ -1286,7 +1323,8 @@ export class OpenAICompatibleAdapter implements WorkAdapter {
     }
     } catch (error) {
       if (!signal.aborted && !(error instanceof WorkFailure && (error.resultUncertain || error.code === 'TOOL_RECOVERY_EXHAUSTED'))
-        && (closingEvidence || scope.readFinalization?.())) return evidenceLimitResult();
+        && (closingEvidence || scope.readFinalization?.()))
+        return evidenceLimitResult(error instanceof WorkFailure && error.code === 'SAVED_EVIDENCE_CONTEXT_LIMIT' ? error.message : undefined);
       throw error;
     } finally { if (dispatcher) await Promise.resolve(dispatcher.destroy()).catch(() => undefined); }
   }
