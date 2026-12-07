@@ -1,6 +1,6 @@
 import { localEnabled, type Intent, type TaskContext } from '../types.js';
 import type { LocalOperation } from '../local-operation.js';
-import { partitionResources, verifiedReadMethods, type VerifiedReadMethod } from './map-scheduling.js';
+import { methodAppliesToPartition, verifiedReadMethods, type VerifiedReadMethod } from './map-scheduling.js';
 import { sameResourceIdentity } from '../resource-acquisition.js';
 import type { ToolInventorySnapshot } from '../tool-inventory.js';
 
@@ -52,9 +52,7 @@ export function referenceToolObservation(metadata: Record<string, unknown>, inve
 
 function methodForWork(c: TaskContext, method: VerifiedReadMethod, work: Intent): boolean {
   const partition = work.payload.partition as { id?: string; objective?: string; expectedOutput?: string } | undefined;
-  if (partition?.id && c.goal.partitionResources) return partitionResources(c, partition.id).some(resource =>
-    method.scope.kind === 'resource' ? sameResourceIdentity(resource, method.scope.resource)
-      : resource.kind === 'url' && new URL(resource.url).origin === method.scope.origin);
+  if (partition?.id) return methodAppliesToPartition(c, method, partition.id);
   const goal = work.payload.goal as { text?: string } | undefined;
   const assignment = partition ? `${partition.objective ?? ''}\n${partition.expectedOutput ?? ''}`
     : `${work.payload.question ?? ''}\n${work.payload.expected ?? ''}\n${goal?.text ?? ''}`;

@@ -67,7 +67,11 @@ Given('同一个{string}请求已经在新尝试中执行', function (this: Spec
 When('旧尝试迟到一个{string}消息', function (this: SpecWorld, type: string) { state(this).lateResult = state(this).late!(type); });
 Then('应拒绝消息并保留新尝试的执行状态和预算', function (this: SpecWorld) { const result = state(this).lateResult!; assert.equal(result.afterReject.code, 'STALE_ATTEMPT'); assert.equal(result.afterReject.stage, 'running'); assert.equal(result.afterReject.phase, result.beforePhase); assert.deepEqual(result.afterReject.usage, result.beforeUsage); assert.deepEqual(result.afterReject.analyses, result.beforeAnalyses); });
 Then('新尝试的有效结果仍能正常结算', function (this: SpecWorld) { const result = state(this).lateResult!; assert.equal(result.completionCode, 'OK'); assert.equal(result.finalStage, 'settled'); });
-Given('旧尝试未返回而安全恢复已经启动同一工作的下一次尝试', function (this: SpecWorld) { cases.set(this, { race: new LateAttemptRace() }); });
+Given('旧尝试未返回而安全恢复已经启动同一工作的下一次尝试', async function (this: SpecWorld) {
+  const race = new LateAttemptRace();
+  cases.set(this, { race });
+  await race.ready;
+});
 When('旧尝试迟到结束后用户停止当前任务', async function (this: SpecWorld) { state(this).modelCleanup = oldExecutionCleanup(); await state(this).race!.finish(); });
 Then('应只归档旧结果并中止当前尝试的真实外部调用', function (this: SpecWorld) { const s = state(this), result = s.modelCleanup!, race = s.race!; assert.equal(result.oldStage, 'interrupted'); assert.equal(result.staleCode, 'STALE_ATTEMPT'); assert.equal(result.afterStop, 'cancelling'); assert.equal(race.test.engine.executionPhase(race.test.room, race.test.task, race.calls[0]!), 'interrupted'); assert.equal(race.test.engine.executionPhase(race.test.room, race.test.task, race.calls[1]!), 'settled'); });
 Then('两次尝试应分别结算且不发布旧结果或创建额外续办', function (this: SpecWorld) { const s = state(this), result = s.modelCleanup!, race = s.race!; assert.equal(result.finalStage, 'settled'); assert.equal(result.outcome, 'stopped'); assert.equal(result.candidate, null); assert.equal(race.calls.length, 2); assert.equal(race.test.context().outcome, 'stopped'); assert.equal(race.test.context().candidate, null); assert(!race.test.context().messages.some(message => message.text.includes('不得发布'))); });

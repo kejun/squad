@@ -174,7 +174,7 @@ export class WebService {
             const reconciliation = await this.localRuntime.reconcile(op);
             if (this.closing) return;
             if (reconciliation) {
-              const reply = this.engine.send(roomId, taskId, { type: 'LOCAL_RECONCILE', id: randomUUID(), at: Date.now(),
+              const reply = this.engine.recordLocalReadResult(roomId, taskId, { type: 'LOCAL_RECONCILE', id: randomUUID(), at: Date.now(),
                 intentId: work.id, operationId: op.id, sessionId: op.sessionId, ...reconciliation });
               if (reply.ok) this.localRuntime.notifyResourceRelease(op);
             }
@@ -251,7 +251,7 @@ export class WebService {
           const reconciliation = await this.localRuntime!.reconcile(op);
           if (this.closing) return;
           if (reconciliation) {
-            const reply = this.engine.send(room.id, taskId, { type: 'LOCAL_RECONCILE', id: `startup-local:${randomUUID()}`, at: Date.now(),
+            const reply = this.engine.recordLocalReadResult(room.id, taskId, { type: 'LOCAL_RECONCILE', id: `startup-local:${randomUUID()}`, at: Date.now(),
               intentId: work.id, operationId: op.id, sessionId: op.sessionId, ...reconciliation });
             const { artifact: _artifact, ...receipt } = reconciliation;
             if (reply.ok) {
@@ -760,7 +760,7 @@ export class WebService {
     const { work, op } = this.operation(roomId, data.taskId, data.workId, data.operationId);
     const receipt = await this.localRuntime!.acknowledgeOperation(work, op, data.reviewDigest);
     if (this.closing) throw new WebError(503, '服务正在关闭，持久回执将在重启后继续核对。');
-    const result = this.engine.send(roomId, data.taskId, { type: 'LOCAL_RECONCILE', id: data.id, at: Date.now(), intentId: work.id,
+    const result = this.engine.recordLocalReadResult(roomId, data.taskId, { type: 'LOCAL_RECONCILE', id: data.id, at: Date.now(), intentId: work.id,
       operationId: op.id, sessionId: op.sessionId!, ...receipt });
     if (!result.ok) throw new WebError(409, result.detail, result);
     this.localRuntime!.notifyResourceRelease(op); this.kick(roomId); return result;
@@ -785,7 +785,7 @@ export class WebService {
       if (!work || !op?.sessionId || op.status !== 'uncertain') continue;
       const job = this.localRuntime.reconcile(op).then(receipt => {
         if (!receipt || this.closing || this.retiredRooms.has(roomId)) return;
-        const result = this.engine.send(roomId, taskId, { type: 'LOCAL_RECONCILE', id: randomUUID(), at: Date.now(), intentId: work.id,
+        const result = this.engine.recordLocalReadResult(roomId, taskId, { type: 'LOCAL_RECONCILE', id: randomUUID(), at: Date.now(), intentId: work.id,
           operationId: op.id, sessionId: op.sessionId!, ...receipt });
         if (result.ok) this.localRuntime!.notifyResourceRelease(op);
         this.kick(roomId);

@@ -23,6 +23,7 @@ python3 .agents/skills/verify-squad-coordination/scripts/check-extensions.py
 - Shards：两分片，各 success/partial/failed，一次归并及 owner 交接，停止/一次目标变化/一次重开；保留原结果状态，Progress 依赖可执行动作弱公平。
 - ForwardDelivery：两分片已结算（成功/失败）的公共前缀；一 owner/check、三种结论、一次直接修正、旧候选、停止、换目标、一次重开及回滚。NoReviewBackflow、DeclaredGaps、CurrentVerdict、HistoryImmutable 和 Progress。新历史结论的两种快照输入独立列为探针，不混作 TLC 可达历史。
 - 其余组合：DiscussionBudget、review/retry/host 三种 ReservedRequests、help/check 两种 InputBoundary、ReviewQueue、DeferredCoordination、ToolRecovery、12 种 CancelledDiscussion，保持各自有限域及真实效果保护。
+- ReadPrerequisite：绑定到同一语雀路径的两个分片和另一账号的一片。使用可信宿主回执、受控时钟、一次恢复，以及原分片的一个付费验证。检查同路径隔离、到期前拒绝领取、恢复不重复扣费、已验证放行和持续失败缺口。实际 CLI 与 Web 传输使用独立 Gherkin 验收。
 - MapRecovery 逐片补救验收、自动作者修订计数和 verification 作者预留切片已因用户明确删除该机制而退休；其原保护由上述新性质按新承诺替代，旧证据仍是历史。
 
 ## 完成条件

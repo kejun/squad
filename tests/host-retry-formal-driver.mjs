@@ -16,13 +16,21 @@ export async function hostRetryDriver(root, backend, mode = 0) {
   const room = 'formal-host-retry', task = 'task:start';
   const c = () => engine.view(room, task).context;
   const send = body => engine.send(room, task, { id: `formal:${++sequence}`, at: now, ...body });
+  const settleReceipt = body => {
+    const { result } = body;
+    const sandbox = result.data.execution === 'sandbox';
+    const cliExecutionScope = { environment: (sandbox ? 'a' : 'c').repeat(64), backend: (sandbox ? 'b' : 'd').repeat(64) };
+    const event = { id: `formal:${++sequence}`, at: now, ...body, result: { ...result, data: { ...result.data, cliExecutionScope } } };
+    assert.equal(engine.send(room, task, event).code, 'HOST_ONLY_EVENT', 'ReceiptAuthority: execution scope requires a trusted receipt');
+    return engine.recordLocalReadResult(room, task, event);
+  };
   assert(engine.submit(room, { id: 'start', text: '核查两条命令' }).ok);
   const source = engine.claim(room, task, engine.pending(room, task)[0].id); assert(source);
   const sourceOps = [];
   for (const name of ['first', 'second']) {
     const op = engine.requestLocal(room, task, source.id, source.attempt, { type: 'runCli', executable: 'node', args: [name] }, [], 'formal-project');
     const claim = engine.claimLocal(room, task, source.id, op.id, source.attempt); assert(claim.response.ok);
-    assert(send({ type: 'LOCAL_RESULT', intentId: source.id, operationId: op.id, sessionId: claim.operation.sessionId,
+    assert(settleReceipt({ type: 'LOCAL_RESULT', intentId: source.id, operationId: op.id, sessionId: claim.operation.sessionId,
       result: { ok: false, code: 'failed', data: { execution: 'sandbox', exitCode: 1 } }, settled: true, effectsKnown: true }).ok);
     sourceOps.push(c().intents.find(w => w.id === source.id).localOperations.find(o => o.id === op.id));
   }
@@ -35,7 +43,10 @@ export async function hostRetryDriver(root, backend, mode = 0) {
   assert(engine.requestHostRetry(room, task, source.id, sourceOps[1].id, sourceOps[1].requestHash, 'retry:second').ok);
   const work = () => c().intents.find(w => w.id === oldWork.id);
   const op = () => work().localOperations.find(o => o.id === oldOperationId);
-  const local = (type, fields = {}) => send({ type, intentId: oldWork.id, operationId: oldOperationId, sessionId: op().sessionId, ...fields });
+  const local = (type, fields = {}) => {
+    const event = { type, intentId: oldWork.id, operationId: oldOperationId, sessionId: op().sessionId, ...fields };
+    return (type === 'LOCAL_RESULT' || type === 'LOCAL_RECONCILE' ? settleReceipt : send)(event);
+  };
   if (mode > 0) {
     const claim = engine.claimLocal(room, task, oldWork.id, oldOperationId, work().attempt); assert(claim.response.ok);
     if (mode === 2) {

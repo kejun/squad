@@ -10,17 +10,23 @@ import { CapacityModel, capacityModelIntent } from './map-capacity-model-fixture
 export const partitionUrls = Array.from({ length: 8 }, (_, index) => `https://docs.example.com/doc-${index + 1}`);
 export class ResilientPartitionModel extends CapacityModel {
   operation = 0;
-  constructor(change: (input: TaskInput) => void = () => {}, otherOrigin = false) {
+  constructor(change: (input: TaskInput) => void = () => {}, otherOrigin = false, twoPaths = false) {
+    const urls = partitionUrls.map((url, index) => twoPaths
+      ? url.replace('/doc-', index >= 4 ? '/web-book/doc-' : '/cli-book/doc-')
+      : otherOrigin && index >= 4 ? url.replace('docs.example.com', 'other.example.com') : url);
     super(input => {
-      input.goal.text = `读取并汇总${partitionUrls.join(' ')}`;
+      input.goal.text = `读取并汇总${urls.join(' ')}`;
       input.message.text = input.goal.text;
       input.config.limits.ordinary = 90; input.config.limits.assists = 30; input.config.limits.retries = 8;
+      input.readingPaths = [{ key: `cli:${'a'.repeat(64)}`, kind: 'cli', executable: 'node', execution: 'sandbox',
+        urlPrefix: twoPaths ? 'https://docs.example.com/cli-book/' : 'https://docs.example.com/' }];
+      if (twoPaths) input.readingPaths.push({ key: `web_fetch:${'b'.repeat(64)}`, kind: 'web',
+        urlPrefix: 'https://docs.example.com/web-book/' });
       change(input);
     });
     this.claim(); this.consume();
     const spec = capacityModelIntent();
-    spec.decomposition!.partitions = partitionUrls.map((url, index) => ({ id: `part-${index + 1}`,
-      objective: `读取${otherOrigin && index >= 4 ? url.replace('docs.example.com', 'other.example.com') : url}`, expectedOutput: '独立正文和出处' }));
+    spec.decomposition!.partitions = urls.map((url, index) => ({ id: `part-${index + 1}`, objective: `读取${url}`, expectedOutput: '独立正文和出处' }));
     assert(this.interpret(spec).ok);
   }
   get queue() { return this.context.discussion!.mapReduce!.queue!; }

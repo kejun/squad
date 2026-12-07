@@ -41,6 +41,7 @@ const knownFailures: Record<string, ToolFailureCode> = {
   web_search_payment_required: 'WEB_TOOL_CONFIGURATION_UNAVAILABLE',
   web_search_unauthorized: 'WEB_TOOL_CONFIGURATION_UNAVAILABLE',
   web_search_rate_limited: 'WEB_TOOL_RATE_LIMITED',
+  web_fetch_rate_limited: 'WEB_TOOL_RATE_LIMITED',
 };
 /** Only a fixed category crosses the model/persistence boundary, never the provider error body. */
 export function recoverableWebFailure(tool: WebToolKind, message: string): ToolFailureCode | undefined {

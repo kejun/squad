@@ -1,7 +1,7 @@
 import type { Candidate, DiscussionRound, Intent, MapPartitionRun, TaskContext, TaskEvent } from '../types.js';
 import { localEnabled, localPhysicalPending } from '../local-operation.js';
 import { availableMapReduceMembers, mapQueueWindowDeadline } from './map-reduce-capacity.js';
-import { discussionIntent, summarizeDiscussion } from './discussion.js';
+import { discussionFailed, discussionIntent, summarizeDiscussion } from './discussion.js';
 import { assignSummaryBatch } from './hierarchical-summary.js';
 import { hostRetryReservation } from '../host-retry.js';
 import { consumePartitionMethod, newPartitionMethod, partitionMayDispatch, schedulingState, sharedPrerequisiteFailures } from './map-scheduling.js';
@@ -11,12 +11,15 @@ import { requiredResources } from '../resource-acquisition.js';
 import { historicalRouteDispatch } from './execution-memory.js';
 import { aggregationGroupPayload } from './result-aggregation.js';
 import { mapNetworkResumeTargets, mapNetworkSlots } from './model-network.js';
+import { exhaustedReadPrerequisite, partitionReadDispatchProblem, readPrerequisiteDeferred, readPrerequisiteNeedsSweep,
+  readPrerequisiteResumeTargets, sweepReadPrerequisites } from './read-prerequisite.js';
 import { stagePartitionPayload } from './stages.js';
 
 const active = (part: MapPartitionRun) => ['running', 'uncertain'].includes(part.status);
-function mayDispatch(c: TaskContext, part: MapPartitionRun, target: string): boolean {
+function mayDispatch(c: TaskContext, part: MapPartitionRun, target: string, at: number): boolean {
   const group = c.discussion?.mapReduce?.resultAggregation?.[part.partitionId];
-  return group ? group.inline || localEnabled(c.config, target) : partitionMayDispatch(c, part, target) && historicalRouteDispatch(c, part.partitionId, target) !== 'wait';
+  return group ? group.inline || localEnabled(c.config, target) : !partitionReadDispatchProblem(c, part, at, target)
+    && partitionMayDispatch(c, part, target) && historicalRouteDispatch(c, part.partitionId, target) !== 'wait';
 }
 export const queuedMapPartitions = (c: TaskContext) => c.discussion?.status === 'collecting'
   ? c.discussion.mapReduce?.queue?.filter(part => part.status === 'queued').length ?? 0 : 0;
@@ -101,7 +104,8 @@ export function mapClaimDeadline(c: TaskContext, work: Intent): number | undefin
 function waitingExpired(c: TaskContext, part: MapPartitionRun, at: number): boolean {
   if (part.status === 'queued') return at >= partitionDeadline(c, part);
   const work = c.intents.find(item => item.id === part.workId);
-  return active(part) && work?.status === 'pending' && work.attempt === 0 && at >= partitionDeadline(c, part, work);
+  return active(part) && work?.status === 'pending' && (work.attempt === 0 || readPrerequisiteDeferred(work))
+    && at >= partitionDeadline(c, part, work);
 }
 
 function observedStatus(c: TaskContext, part: MapPartitionRun): MapPartitionRun['status'] {
@@ -161,15 +165,16 @@ export function mapQueueNeedsProgress(c: TaskContext, at: number): boolean {
   if (JSON.stringify(c.discussion!.mapReduce!.scheduling?.blockedPrerequisites ?? []) !== JSON.stringify(sharedPrerequisiteFailures(c))) return true;
   if (queue.some(part => observedStatus(c, part) !== part.status)) return true;
   if (!current(c)) return queue.some(part => part.status === 'queued');
+  if (readPrerequisiteNeedsSweep(c, at) || queue.some(part => exhaustedReadPrerequisite(c, part, at))) return true;
   if (queue.some(part => waitingExpired(c, part, at))) return true;
   if (at >= mapQueueWindowDeadline(c)) return false;
   const queued = queue.filter(part => part.status === 'queued');
   if (!queue.some(part => active(part) || part.status === 'queued')) return true;
   if (queued.length && !queueBudget(c)) return true;
   if (!queued.length) return false;
-  const resuming = mapNetworkResumeTargets(c, queue, at);
+  const resuming = new Set([...mapNetworkResumeTargets(c, queue, at), ...readPrerequisiteResumeTargets(c, at)]);
   return mapNetworkSlots(c, queue) + resuming.size < c.discussion!.mapReduce!.concurrency!
-    && availableMapReduceMembers(c).some(member => !resuming.has(member.id) && queued.some(part => mayDispatch(c, part, member.id)));
+    && availableMapReduceMembers(c).some(member => !resuming.has(member.id) && queued.some(part => mayDispatch(c, part, member.id, at)));
 }
 
 export function advanceMapQueue(c: TaskContext, e: TaskEvent): void {
@@ -181,6 +186,7 @@ export function advanceMapQueue(c: TaskContext, e: TaskEvent): void {
     return;
   }
   reevaluateMapFailure(c, e.at);
+  sweepReadPrerequisites(c, e.at);
   const failures = sharedPrerequisiteFailures(c);
   if (failures.length || plan.scheduling) schedulingState(c).blockedPrerequisites = failures;
   const collecting = current(c);
@@ -190,6 +196,18 @@ export function advanceMapQueue(c: TaskContext, e: TaskEvent): void {
       const hardExpired = windowExpired(c, e.at);
       part.status = hardExpired ? 'timeout' : 'cancelled';
       part.reason = hardExpired ? 'WINDOW_EXPIRED' : 'WORK_EXPIRED';
+      continue;
+    }
+    const unavailable = collecting && exhaustedReadPrerequisite(c, part, e.at);
+    if (unavailable) {
+      const work = c.intents.find(item => item.id === part.workId);
+      if (work) {
+        discussionFailed(c, { type: 'WORK_FAILED', id: `${e.id}:read-prerequisite:${work.id}`, at: e.at, intentId: work.id,
+          attempt: work.attempt, fence: work, code: 'READ_PREREQUISITE_EXHAUSTED', reason: unavailable, transient: false }, work, unavailable);
+      } else {
+        part.status = 'failed';
+        part.reason = unavailable;
+      }
       continue;
     }
     const status = observedStatus(c, part);
@@ -205,13 +223,13 @@ export function advanceMapQueue(c: TaskContext, e: TaskEvent): void {
   if (!queueBudget(c)) for (const part of queue.filter(part => part.status === 'queued')) {
     part.status = 'cancelled'; part.reason = 'MAP_BUDGET_EXHAUSTED';
   }
-  const resuming = mapNetworkResumeTargets(c, queue, e.at);
+  const resuming = new Set([...mapNetworkResumeTargets(c, queue, e.at), ...readPrerequisiteResumeTargets(c, e.at)]);
   const slots = Math.max(0, plan.concurrency! - mapNetworkSlots(c, queue) - resuming.size);
   const members = availableMapReduceMembers(c).filter(member => !resuming.has(member.id));
   let dispatched = 0;
   for (const member of members) {
     if (dispatched >= slots) break;
-    const part = queue.find(part => part.status === 'queued' && mayDispatch(c, part, member.id));
+    const part = queue.find(part => part.status === 'queued' && mayDispatch(c, part, member.id, e.at));
     if (!part) continue;
     const group = plan.resultAggregation?.[part.partitionId];
     const method = group ? undefined : consumePartitionMethod(c, part, member.id);

@@ -4,6 +4,7 @@ import { acquisitionsForOperation, resourceIdentity, sameResourceIdentity, verif
 import type { LocalAction, LocalOperation } from '../local-operation.js';
 import type { Goal, Intent, TaskContext } from '../types.js';
 import { canReadSourceWork } from './evidence.js';
+import { yuqueDocumentCommand, yuqueDocumentPath } from '../yuque-cli.js';
 
 type CliAction = Extract<LocalAction, { type: 'runCli' }>;
 
@@ -53,6 +54,16 @@ function yuqueResource(goal: Goal, id: string | undefined) {
   if (!id || id.startsWith('-')) return;
   const url = resourceIdentity({ kind: 'url', url: id });
   if (url) return url;
+  const path = yuqueDocumentPath(id);
+  if (path) {
+    const declared = goal.resourceRequirements?.map(item => item.resource).filter(resource => {
+      if (resource.kind !== 'url') return false;
+      const parsed = URL.parse(resource.url);
+      return !!parsed && /(?:^|\.)yuque\.com$/.test(parsed.hostname) && parsed.pathname.slice(1) === id;
+    });
+    if (declared?.length === 1) return declared[0];
+    return { kind: 'document' as const, service: 'yuque', namespace: path.slice(0, 2).join('/'), id: path[2]! };
+  }
   // Resolve a slug to its declared URL only if it is unambiguous.
   const declared = goal.resourceRequirements?.filter(({ resource }) => resource.kind === 'url' && !!resourceIdentity(resource) && new URL(resource.url).pathname.split('/').at(-1) === id);
   return declared?.length === 1 ? declared[0]!.resource : resourceIdentity({ kind: 'document', service: 'yuque', namespace: 'show-doc', id });
@@ -64,7 +75,7 @@ export function documentReadTarget(goal: Goal, action: CliAction, readers: reado
   if (action.stdin || action.artifactPath || action.args.some(arg => /^(?:--(?:out|output|output-file|write|save)(?:=|$)|-o$)/.test(arg))) return;
   const reader = readerForAction(readers, action);
   if (reader && 'index' in reader.resource) return readerTargets(reader, action.args)[0]?.resource;
-  if (action.executable === 'yuque' && action.args[0] === 'show' && action.args[1] === 'doc') return yuqueResource(goal, action.args[2]);
+  if (yuqueDocumentCommand(action)) return yuqueResource(goal, action.args[2]);
   if (!scriptHosts.has(action.executable)) return;
   const script = action.args.join(' '), invoke = yuqueInvocation.exec(script);
   if (!invoke) return;

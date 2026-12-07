@@ -46,7 +46,7 @@ export class ForceRoomDeletionBrowserCase {
       const op = claim.operation;
       const execution = await this.runtime.execute(work, op, new AbortController().signal, () => {}, undefined,
         { roomId: this.room.id, taskId: this.taskId });
-      assert(engine.send(this.room.id, this.taskId, { type: 'LOCAL_RESULT', id: randomUUID(), at: Date.now(),
+      assert(engine.recordLocalReadResult(this.room.id, this.taskId, { type: 'LOCAL_RESULT', id: randomUUID(), at: Date.now(),
         intentId: work.id, operationId: op.id, sessionId: op.sessionId, ...execution, effectsKnown: false }).ok);
       this.work = work;
       assert(engine.send(this.room.id, this.taskId, { type: 'ARTIFACT', id: randomUUID(), at: Date.now(),

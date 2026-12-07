@@ -23,6 +23,7 @@ python3 .agents/skills/verify-squad-authority/scripts/composition-check.py
 - SessionScope：八个二值作用域、revoked 共 512 个有限输入；这是输入域对应，不是 512 条事务历史。
 - ApprovalComposition：撤销、重新审批及 parent attempt 更新后的旧授权不能启动；精确域见 composition-spec.json。
 - 原有双存储生命周期、commandDigest 文件/参数输入探针保留；不启动真实宿主命令，也不证明已发生的副作用被撤回。
+- 已提交回执探针分别核对两类宿主标记在 LOCAL_RESULT 和 LOCAL_RECONCILE 的可信入口、拒绝后的原操作与租约、同事件编号的可信结算，覆盖 MemoryStore 和重新打开的 SQLite。
 
 ## 完成条件
 

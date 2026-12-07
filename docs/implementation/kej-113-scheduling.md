@@ -78,13 +78,17 @@ flowchart LR
 
 ## 同版本前提失效补充
 
-R23/R25的配置版本相同不代表认证状态持续有效。BT_Y50补充时序契约：新的可信同域认证/配置失败使旧acquired方法失效；后续真实完整acquired可开始新的有界generation，重复同一故障之后的同方法观察仍幂等。纯方法投影同时比较可信失败观察时间与acquired时间；不把版本相同当作认证仍有效。原失败历史、任务重试总额度及原期限继续约束新generation。
+R23/R25的配置版本相同不代表认证状态持续有效。BT_Y50补充时序契约：当可信认证或配置失败与原方法使用同一读取路径且晚于其正文回执时，系统应使旧方法失效。后续可信完整正文可开启新的有界补做。原失败历史、任务重试总额度及原期限继续约束补做。
+
+KEJ-118 的路径范围由 BT_Y269 验收。当分片有可信的读取路径绑定且其路径共享前提已失败时，队列应暂缓受影响的派发，保留同域的其他读取路径及已验证方法。普通参数错误、单目标权限、人工拒绝及未确认的执行效果沿用原处置。核查采用宿主绑定与已结算回执，域名用于描述来源。
+
+BT_Y270 核对已结算的命令缺失与沙箱不可用。命令缺失只影响在该执行环境解析同一命令的方法，沙箱不可用只影响该运行后端的方法。当前环境变化后重新核对可用性。
 
 ```mermaid
 stateDiagram-v2
     [*] --> methodUnavailable
     methodUnavailable --> methodVerified: 正文回执 [宿主验证通过且前提匹配] / 保存方法generation
-    methodVerified --> methodUnavailable: 可信同域失败 [观察晚于正文回执] / 旧方法失效
+    methodVerified --> methodUnavailable: 可信同路径失败 [观察晚于正文回执] / 旧方法失效
     methodUnavailable --> methodVerified: 新正文回执 [晚于故障且仍有期限额度] / 开启一次有界generation
     methodVerified --> methodVerified: 重复观察或恢复 [同方法同generation] / 不重复补做计费
 ```

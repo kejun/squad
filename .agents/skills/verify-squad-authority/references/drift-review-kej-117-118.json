@@ -1,0 +1,222 @@
+{
+  "issue": [
+    "KEJ-117",
+    "KEJ-118"
+  ],
+  "pullRequest": 109,
+  "equivalentMainBase": "828b8c67ac90d8c6f380977ef2585e0e07e20bc5",
+  "sourceCommit": "5de9db1603b3b54ef3e49a5ec9eff9c5c8dd30e7",
+  "baseline": "The older sync object is unavailable in this checkout. Every source hash in both prior manifests matches the bytes in 828b8c6 exactly. Both original checkers failed at source drift before any TLC run.",
+  "coverage": {
+    "coverage.json": {
+      "oldSyncCommit": "0bb7977a280ea54f5128546a3c916c736badcdf0",
+      "oldFileCount": 123,
+      "reviewedFileCount": 127
+    },
+    "composition-coverage.json": {
+      "oldSyncCommit": "0bb7977a280ea54f5128546a3c916c736badcdf0",
+      "oldFileCount": 125,
+      "reviewedFileCount": 129
+    }
+  },
+  "changedFiles": {
+    "src/acquisition-readers.ts": {
+      "baseSha256": "241ad55c756c2c57d1127a5164f0cd1111a34680ec2eb09a5b4856f4ef07db04",
+      "reviewedSha256": "657c07d24c9efd59eddd721715a7c9021a3b020865367a13d90de729a21fa1bd",
+      "correspondence": "Qualified Yuque argument matching requires the registered namespace and changes only document evidence identification. The approval digest and LOCAL_STARTED path still check the exact original argv."
+    },
+    "src/cli-failure.ts": {
+      "baseSha256": "08cb6a56e47dc95e749287ebc8bb8a819dc84c5f0d0b081f085618e4fbdb42c4",
+      "reviewedSha256": "a3e588bbb8443ce3ab109a1d1aeba0eca83651092c9e338afec710d8ec827fc8",
+      "correspondence": "Yuque device status and argument-format feedback change classification of settled results. The authority TLA prefixes contain no repeated settled failure; the new class is excluded from the legacy exact-argv repeat counter."
+    },
+    "src/engine.ts": {
+      "baseSha256": "730e960f60f97514afc87b821b9c60e2c7acbeeba858ce6b4a2ed988d214071d",
+      "reviewedSha256": "abc68a1d3967cdb75faef8d10228613861e801a40ff3410e46de2a776f07691d",
+      "correspondence": "New host-only result/scope and inventory events use the existing dispatch transaction. Trusted LOCAL_RESULT and LOCAL_RECONCILE retain session, status, deletion and resource-settlement guards. Existing approval, claim and start transactions are unchanged. The stamped-result probe exercises this added ingress distinction."
+    },
+    "src/local-runtime.ts": {
+      "baseSha256": "8ecde1c3b9f8f947863d7f5a50f5b1d794561d27c840e8aefde74912f689d8e3",
+      "reviewedSha256": "5de202e08c262cf038c26ecf3fc8c19ca56c89e9484a59e093dc0d6fc68c8b56",
+      "correspondence": "Scope fingerprints derive from observed installation/host/backend metadata. Full URL feedback returns before process work. Device status is attached only to a launched, settled, effect-known read and retained with the journal receipt. Digest, active grant, work/session fence and start callback precede the actual spawn as before. The original thirteen runtime binding probes still cover this existing start boundary."
+    },
+    "src/model-adapter.ts": {
+      "baseSha256": "5668d3dc9e863f4ef0c69f1e524917ee54afa762d50dcbcdba662fadb581d5a4",
+      "reviewedSha256": "da9129752ff24ed9a3f2cc369a9cadef46635a7c08194d54079d5d8f64c570f0",
+      "correspondence": "KEJ-117 adds authorized saved-body projection when composing a request. KEJ-118 adds probe feedback and shared Retry-After parsing. The authority and approval-composition drivers issue no model requests."
+    },
+    "src/runner.ts": {
+      "baseSha256": "622328c683bc97490e60efd019d0e4d9a381b53591cd9c5895755a50aa6da92e",
+      "reviewedSha256": "fb221e96341735c4ae8ccd60a6328e9c2ae065d554492445dad6be223f76e259",
+      "correspondence": "Recognized read path admission adds a scheduling gate before local claim and is checked again at process start. Probe resumes the saved action through requestLocal, claimLocal, normal approval and LOCAL_STARTED. Settled stamped results pass through trusted dispatch; uncertainty continues the old reconciliation lane. Existing finite replays call public Engine and LocalRuntime directly, not WorkRunner."
+    },
+    "src/task/context.ts": {
+      "baseSha256": "fc1c8176d88afafac56d4eb0a4dfb9e796625aca69bcaf8d818196f27d54303a",
+      "reviewedSha256": "bdd2c70a9d6f9025e8fc4a53234c85ec8480d60385edc1800f0e42df00bba8ef",
+      "correspondence": "Copies trusted optional readingPaths at task creation. Existing drivers supply no inventory; no new permit, operation, or grant is created."
+    },
+    "src/task/discussion.ts": {
+      "baseSha256": "f2055caf0933b1a02985c6d7d5a3b307e17f525f3ea075e7e1beb6643975c230",
+      "reviewedSha256": "07c4ee0d8d7da4727349b15898e19a1e13a0d25b2d6849df2892751d00fa468a",
+      "correspondence": "READ_PREREQUISITE_EXHAUSTED retains that partition’s already verified receipts for a gap. Original authority drivers have no discussion and cannot take this branch."
+    },
+    "src/task/document-read.ts": {
+      "baseSha256": "6e679b8eb44c952cd4a6cc79999098edd0a2b66f6a459ac6d7c80b09c3675e84",
+      "reviewedSha256": "c26c9bc4be83d36beab09412db6242158358b913ff53277acbbde1b35a7bd792",
+      "correspondence": "Console document action resolves a qualified target to the matching declared URL or scoped document ID. Saved-evidence reuse preserves authorization and is outside the one-operation start prefixes."
+    },
+    "src/task/evidence.ts": {
+      "baseSha256": "b0cc19c115a70dd3c88acec53aefeee5e5ca789761f4ca52960d7a805e45da5b",
+      "reviewedSha256": "be867fcc1af22560771c7cf26a31e333ef05ac8d471ac75c39afba79b4656823",
+      "correspondence": "Current receipt bodies are derived from settled authorized sources and projected as saved pages. No claim, authorization check, lease acquisition, disk reread, or state transition is introduced by the projection. Authority members never issue readEvidence in this domain."
+    },
+    "src/task/lifecycle.ts": {
+      "baseSha256": "25e42986d8a76b0e73de583dc727684b0bd03322afe92a33c419c2f23f834210",
+      "reviewedSha256": "83e5d8037d12af49c9e886c697587fa349e5d86175da603af10793e07a99bc8a",
+      "correspondence": "Routing adds host-only path claim and defer to existing valid/apply lifecycle. Neither event is in the original Authority or ApprovalComposition finite alphabet."
+    },
+    "src/task/map-queue.ts": {
+      "baseSha256": "83c7a5ddc7bb752a26c21e4bcdd10d923c11d3524003c59bc22748a6417b3e7f",
+      "reviewedSha256": "d0325fe805b28c75efa3c3ad9263226b4bf60862cc95aa469ee55eb7eb7e2b12",
+      "correspondence": "Deferred active partitions release scheduling slots and expired or exhausted paths close with gaps. Existing authority drivers have no map queue."
+    },
+    "src/task/map-reduce-capacity.ts": {
+      "baseSha256": "69fccb4b62b91b244f9b2da434462aacad6ea78a84bb3af7372a5e5a117755d5",
+      "reviewedSha256": "0871f09176e401e488a596e7e22a3dafc5df830243583f25396ab53e207aae4c",
+      "correspondence": "Excludes read-deferred partitions from busy member capacity. Both authority slices use a single non-discussion owner."
+    },
+    "src/task/map-scheduling.ts": {
+      "baseSha256": "6070c9efc80b4814926d1ea340a390b8e8e0efbce30eaf81acd3aa8a09d5ffd5",
+      "reviewedSha256": "11f5aa698d8e78c6d9c76313a088cca7ec72abf55e647e14a541303e8ceed4f4",
+      "correspondence": "Legacy shared failure/method association uses scoped tool, runtime and backend identifiers and only invalidates matching paths. This scheduling projection grants no local start authority and is outside the fixed owner domains."
+    },
+    "src/task/model-network.ts": {
+      "baseSha256": "3e8393a90fc32de8ad71c8043b036b8c04eee5da2acc3d6456fd1088ccdaa684",
+      "reviewedSha256": "771e739fe87b133d79073eecd5529b44ac356a2b7226ca50815f3c54abeb4c32",
+      "correspondence": "Slot accounting excludes read-prerequisite waits alongside existing model retries. No task owner/model network work is dispatched by these drivers."
+    },
+    "src/task/policy.ts": {
+      "baseSha256": "8bb293c34cb770f8274ea64016125b4d21b9d4ea137154df39f291d00dca9a4d",
+      "reviewedSha256": "b3db083330053963ab1f7ddf7be7da1199d66f52723d3d261d456a9d266fdada",
+      "correspondence": "Adds path event/claim guards and safe reuse of a previously charged probe claim. This never substitutes for execution ticket or local start/approval/lease validation. No authority graph work has a readPrerequisiteRetry."
+    },
+    "src/task/reducer.ts": {
+      "baseSha256": "510948fcea5016007fe588a66995e651ec5682cd2474077d54bb405d47357b7f",
+      "reviewedSha256": "8d34eb737cb5a0db2d5e81005f967a52954a4efd246d5606350390c4d9f10248",
+      "correspondence": "Trusted settled/reconciled CLI status can update prerequisite state after the existing local settlement in the same transaction; unknown effects continue to block. The added mutations are partition-scoped and inapplicable to prior owner prefixes. RECOVER retains original grant revocation and operation recovery."
+    },
+    "src/task/scheduling.ts": {
+      "baseSha256": "0ed48e64821a0a41ee90a6e451e82002eef9e531663e54eb18a12af6ba367ed5",
+      "reviewedSha256": "3a0499712f6341cd1a49f92e1552379ba605a89d6d9c28277b0816e865a10d1b",
+      "correspondence": "Pending-work selection and wake add only the read prerequisite wait state; absent waits in the original replay, public claim times and approval lifetime are unchanged."
+    },
+    "src/task/tool-guidance.ts": {
+      "baseSha256": "a1205a8c6c575d224ba95a7bca9e866eda53e212dbdd3d41c59242d566e4d05f",
+      "reviewedSha256": "b34f2ee02253e3f1955fa2f3c17a85a14667e4e1dfef7862eeec377d75fa6fd9",
+      "correspondence": "Device authorization guidance is displayed as feedback. It does not grant approvals or launch a process."
+    },
+    "src/task/tool-knowledge.ts": {
+      "baseSha256": "43ba0feaa172fea0d5f330f164a2e0d989be1c813f5c6ed8165097f64efee4d6",
+      "reviewedSha256": "2c8b8369f44300af0c5bdc0d85dd1ad313c66f2f0bdbf487a838ab6adcc182dd",
+      "correspondence": "Known methods use the same typed partition application rule. The result is advisory and all actual local requests still require the original authorization."
+    },
+    "src/task/tool-loop.ts": {
+      "baseSha256": "dbc81f1681444e89439513cecc8a73db655a48347e4c0206bacf89d3257256d1",
+      "reviewedSha256": "d2bddac084cddabb1eddf0304f25b02209a9e29a873014d1aa980b53c5821bcf",
+      "correspondence": "Web path observations require a matching pending readonly tool and charged request; known results may influence only current partition dispatch. Existing graph actions do not admit Web tools."
+    },
+    "src/task/tool-recovery.ts": {
+      "baseSha256": "4b25ac143602ca1c1c4369e0c8e8bce252077d370f36845c70b9d4414d401456",
+      "reviewedSha256": "78c874b54d724da3136b1711ee2dd718e4eecef7342ba22b1d9a4effdf2cf636",
+      "correspondence": "Maps trusted Web fetch rate-limit status to existing feedback terminology. No Web I/O occurs in the original authority model scopes."
+    },
+    "src/tool-inventory.ts": {
+      "baseSha256": "04c22a6ded78fee8daf489eed1948b08e6a1cfd97ae82a8b69f9f6a71a377a96",
+      "reviewedSha256": "07175e6feed90fc0988555689b68979695a61b8c3e4d421a976b56f244fbe354",
+      "correspondence": "Adds optional trusted reading-path facts to inventory. Authority driver uses no such inventory; runtime binding probe continues using an empty catalogue and a controlled executable."
+    },
+    "src/types.ts": {
+      "baseSha256": "2181ab7433fb1353e4917b27886d2dae88de236c0d76051662c719cb3f7be7d6",
+      "reviewedSha256": "d82d7ebbde0e3bae12d15f5728062c012de8a651bf6447bb7de2e81a2b73c5a5",
+      "correspondence": "Adds optional prerequisite state and fresh host-only events. Types preserve existing event envelopes, host approval and session representations."
+    },
+    "src/web-tools.ts": {
+      "baseSha256": "dc5b87b04ecccff132d5ca2ab2f976a6864a86c17b7cbf5843b72c6bc2b440b0",
+      "reviewedSha256": "f305909e95af6c926b7c82e2e93a3ccde029a06096090301ba56dedf14092cb2",
+      "correspondence": "Transport supplies quota/gateway observations and Retry-After; it cannot manufacture an execution permit or host approval. Authority replays never send HTTP."
+    },
+    "src/web/service.ts": {
+      "baseSha256": "08de15ae7f6b608c6bd18058f9e45c5b323a479cad226249db2b44322b06c8d8",
+      "reviewedSha256": "82e70bae2644c333b73a663573290b7eaca10e82eb8c77448869b40820224f4d",
+      "correspondence": "Startup, cleanup and explicit reviewed journal reconciliation use the trusted local-result dispatch. The underlying LOCAL_RECONCILE receipt and session checks are identical, including deletion settlement and lease release."
+    },
+    "src/retry-after.ts": {
+      "baseSha256": null,
+      "reviewedSha256": "aff81fb18411cf098583da561d7c60d1018897146d6582b24825d92b15139471",
+      "correspondence": "Shared transport delay parsing imported by model-adapter/web-tools."
+    },
+    "src/task/read-prerequisite.ts": {
+      "baseSha256": null,
+      "reviewedSha256": "44fe55cb3f3d8fb598b51049193f75263f20d6fed82e9b3610882eaef802bb9e",
+      "correspondence": "New policy/reducer and scheduler dependency; physical uncertainty blocks defer/reuse, and current partition fencing conditions each route observation."
+    },
+    "src/work-failure.ts": {
+      "baseSha256": null,
+      "reviewedSha256": "88de233dd9ce2c89b63dd7b4229921448c4269d93b95b8e997e2b9fe028d1c92",
+      "correspondence": "Shared WorkFailure identity extracted from Runner for tool callers; no authority change."
+    },
+    "src/yuque-cli.ts": {
+      "baseSha256": null,
+      "reviewedSha256": "5f636cd6fc2ad69b10916c92f76593a5dd8c6275341e2e1f1bc119d9f6db2425",
+      "correspondence": "New argument and device-result classification helper used by LocalRuntime and pure policy dependencies."
+    }
+  },
+  "stampedResultBoundary": "Auxiliary fixed examples use the real Engine and both stores. Each field is checked independently on LOCAL_RESULT and SQLite/Memory recovery LOCAL_RECONCILE. Public refusal leaves the same running/uncertain operation, quota and lease unchanged. The trusted path can submit the same event ID, settle and release the lease. A scoped source control removes only stamped-result admission and the same assertion detects it in both stores.",
+  "scope": "The declared Execution, Host, SessionScope and ApprovalComposition TLA/CFG, fairness, witnesses, every-edge replay and previous source controls are preserved. The stamped result test is a concrete input-domain probe, not a new TLC domain. These checks do not exhaust all MapReduce wait histories, Web provider behavior, model content, or real Yuque account/OS effects. Product scenarios BT_L203–BT_L212 supply separate evidence.",
+  "verification": {
+    "status": "verified",
+    "scope": "Both complete producers, their real-source controls, original implementation replays and independent readers",
+    "originalAuthority": {
+      "steps": 38,
+      "execution": {
+        "states": 8,
+        "edges": 19
+      },
+      "host": {
+        "states": 48,
+        "edges": 174
+      },
+      "sessionScopeInputs": 512,
+      "sessionScopeObservations": 1044,
+      "stampedResultObservations": 8,
+      "realCodeControls": 7,
+      "evidence": "/workspace/scratch/ci-authority/authority-final",
+      "retainedArtifacts": 156
+    },
+    "approvalComposition": {
+      "states": 36,
+      "edgesPerStore": 182,
+      "witnesses": 4,
+      "realCodeControls": 4,
+      "liveness": "verified on baseline and restored implementation replay",
+      "evidence": "/workspace/scratch/ci-authority/composition",
+      "retainedArtifacts": 255
+    },
+    "independentReadback": {
+      "authority": [
+        "Evidence verified: /workspace/scratch/ci-authority/authority-final"
+      ],
+      "composition": [
+        "Evidence verified: 255 artifacts",
+        "Authority composition: both negative backends, all witnesses and liveness independently verified"
+      ]
+    },
+    "syncAdvancedAfterReadback": "5de9db1603b3b54ef3e49a5ec9eff9c5c8dd30e7",
+    "supersededAttempt": {
+      "evidence": "/workspace/scratch/ci-authority/authority",
+      "status": "not independently verified",
+      "reason": "The two stamped-result steps omitted their stdout summaries. The complete producer and separate reader were rerun with the corrected fixture; the evidence requirements were retained."
+    },
+    "producerInputsPreserved": "Captured producer inputs retain the previous syncCommit; this metadata update is not a second full run."
+  }
+}

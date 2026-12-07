@@ -6,6 +6,9 @@ import { bindDeliveryCheck, deliveryCandidate, resetDeliveryMaterials, settleDel
 import { mapReduceCapacity, mapReduceConcurrency } from './map-reduce-capacity.js';
 import { mapClaimDeadline } from './map-queue.js';
 import { claimModelNetwork, completeModelNetworkProbe, deferModelNetwork, modelNetworkPartialMaterial, recoverModelNetworkProbe, resumeModelNetwork } from './model-network.js';
+import { applyReadPrerequisiteEvent, canReuseReadPrerequisiteClaim, claimReadPrerequisiteWork, consumeReadPrerequisiteClaim,
+  observeLocalReadPrerequisite, recoverReadPrerequisiteWork, releaseRefusedReadPrerequisite,
+  replaceReadPrerequisitePaths } from './read-prerequisite.js';
 import { hostSessionActive, revokeHostSession } from '../host-session.js';
 import { maximumCount } from '../budget-defaults.js';
 import { artifactSourceMetadata, type BoardEntry, type Decision, type Intent, type TaskContext, type TaskEvent } from '../types.js';
@@ -109,6 +112,15 @@ export function reduce(original: TaskContext, e: TaskEvent): TaskContext {
     const work = c.intents.find(item => item.id === local.intentId);
     const resumeCheck = isBoundedCheck(work) && work.status === 'uncertain';
     applyLocalEvent(c, saveEvidenceArtifact(c, saveCliArtifact(c, local, work!), work!));
+    if (work && (local.type === 'LOCAL_RESULT' && local.settled && local.effectsKnown || local.type === 'LOCAL_RECONCILE' && local.resolution === 'receipt')) {
+      const operation = work.localOperations?.find(item => item.id === local.operationId);
+      if (operation) observeLocalReadPrerequisite(c, work, operation, e.at);
+    }
+    if (work && (local.type === 'LOCAL_APPROVAL_DECISION' && local.decision === 'deny' || local.type === 'LOCAL_APPROVAL_EXPIRED'
+      || local.type === 'LOCAL_REJECTED' || local.type === 'LOCAL_RESULT' && local.settled && local.effectsKnown)) {
+      const operation = work.localOperations?.find(item => item.id === local.operationId);
+      if (operation) releaseRefusedReadPrerequisite(c, work, operation, e.at);
+    }
     if (work && work.epoch === c.epoch && work.goalVersion === c.goalVersion && !c.stopped && c.outcome === null) {
       if (local.type === 'LOCAL_REQUEST') activateReadProgress(work, e.at, local.action);
       if (local.type === 'LOCAL_REJECTED' || local.type === 'LOCAL_RESULT' && local.settled && local.effectsKnown)
@@ -152,11 +164,12 @@ export function reduce(original: TaskContext, e: TaskEvent): TaskContext {
       break;
     }
     case 'BEGIN_READ_FINALIZATION': beginReadFinalization(c.intents.find(item => item.id === e.intentId)!, e.at, e.reason); break;
+    case 'READ_PREREQUISITE_CLAIM': case 'READ_PREREQUISITE_DEFER': applyReadPrerequisiteEvent(c, e); break;
     case 'ADMIT_TOOL_CALL': case 'OBSERVE_TOOL_CALL': {
       const work = c.intents.find(item => item.id === e.intentId)!;
       const verifiedProgress = e.type === 'OBSERVE_TOOL_CALL' && !!e.observation.savedWebPage
         && observeSavedWebPage(c, work, e.observation.savedWebPage, e.at, e.observation.progress === true);
-      applyToolLoopEvent(work, e, verifiedProgress);
+      applyToolLoopEvent(work, e, verifiedProgress, c);
       break;
     }
     case 'REVOKE_HOST_SESSION': revokeHostSession(c, e.id); break;
@@ -548,6 +561,8 @@ export function reduce(original: TaskContext, e: TaskEvent): TaskContext {
       if (!c.skillCatalogId && e.skillCatalogId) freezeLegacyCatalog(c, e.skillCatalogId);
       const work = c.intents.find(i => i.id === e.intentId)!;
       claimModelNetwork(c, work, e.at);
+      const reusedReadClaim = canReuseReadPrerequisiteClaim(work);
+      claimReadPrerequisiteWork(c, work, e.at);
       const mapDeadline = mapClaimDeadline(c, work);
       if (mapDeadline !== undefined) work.deadline = work.attempt
         ? mapDeadline : Math.min(mapDeadline, e.at + c.config.limits.workTimeoutMs);
@@ -559,7 +574,7 @@ export function reduce(original: TaskContext, e: TaskEvent): TaskContext {
       retireToolLoopAdmission(work);
       if (!isBoundedCheck(work)) work.requestCount = 0;
       activateReadProgress(work, e.at);
-      if (!claimHostRetryOwner(c, work, previousRequests) && work.bucket !== 'none' && !isBoundedCheck(work) && !work.readProgress?.finalization && !webRecoveryExhausted(work)) c.usage[work.bucket]++;
+      if (!claimHostRetryOwner(c, work, previousRequests) && !reusedReadClaim && work.bucket !== 'none' && !isBoundedCheck(work) && !work.readProgress?.finalization && !webRecoveryExhausted(work)) c.usage[work.bucket]++;
       if (work.kind === 'interpretation') {
         c.inputAnalyses!.find(input => input.workId === work.id)!.status = 'inflight';
         if (typeof work.payload.maxPartitions === 'number') {
@@ -578,6 +593,7 @@ export function reduce(original: TaskContext, e: TaskEvent): TaskContext {
       } else if ((work.requestCount > 0 || e.readFinalization) && work.bucket !== 'none') c.usage[work.bucket]++;
       if (e.readFinalization) work.readProgress!.finalization!.requestUsed = true;
       work.requestCount++;
+      consumeReadPrerequisiteClaim(work, e);
       syncLocalApprovalGate(c, e);
       break;
     }
@@ -687,6 +703,7 @@ export function reduce(original: TaskContext, e: TaskEvent): TaskContext {
       c.hostSession = undefined;
       cancelUnclaimedReplacedReview(c);
       for (const work of c.intents) recoverLocalOperations(work, e.id);
+      if (e.readingPaths) replaceReadPrerequisitePaths(c, e.readingPaths);
       syncLocalApprovalGate(c, e);
       for (const work of c.intents.filter(work => canRetireDiscussionWork(c, work))) release(c, work.id);
       if (c.resilience?.frozen || c.stopped) for (const work of c.intents.filter(work => work.kind !== 'cancel' && work.replay === 'safe'
@@ -732,6 +749,7 @@ export function reduce(original: TaskContext, e: TaskEvent): TaskContext {
           if (isBoundedCheck(work) && !webRecoveryExhausted(work) && work.requestCount > 0 && !hasDeliveryRetryPermit(c, work)) reserveDeliveryRetry(c, work);
           work.status = 'pending';
           recoverModelNetworkProbe(work);
+          recoverReadPrerequisiteWork(c, work, e.at);
           if (work.kind === 'interpretation') c.inputAnalyses!.find(input => input.workId === work.id)!.status = 'pending';
         }
       }

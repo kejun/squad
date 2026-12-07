@@ -1,5 +1,12 @@
 # 当前单向交付对应（2026-11-12）
 
+## KEJ-117 与 KEJ-118 对应审查
+
+Delivery、Verification、Cycles 和 SourceLineage 继续通过公开 TeamEngine 事件验证候选、冻结证据、发布和版本链。当前前缀没有分片读取路径清单、语雀命令或外部模型请求。工作区页投影只读取原回执，未改变冻结证据或候选输入。现有 `CHECK_RESULT`、直接修正与发布仍在同一事务。
+
+覆盖清单纳入四个新传递依赖。逐文件分类、执行依据和证据范围见[本轮审查](drift-review-kej-117-118.json)。分片等待、探测和模型请求正文由各自的行为场景验收。
+
+
 当前维护范围、逐文件分类、退休性质及版本链真实反例见 [本轮审查](../../../../docs/implementation/forward-delivery-formal.md) 与 [逐文件记录](../../../../docs/implementation/forward-delivery-formal-review.json)。精确源码和同步状态见 coverage.json。以下旧章节中的自动作者修订、MapRecovery、验证失败不交付等描述仅保留为历史；与当前流程冲突时采用本节及实际模型/配置。
 
 - Delivery：单任务、候选、文档及固定技能回执，goal1..2，一次崩溃/回滚。AtomicPublication、CurrentCandidate、VersionIsolation 与 Progress 保留；九种损坏回执是独立有限输入检查。

@@ -22,16 +22,19 @@ import { handoffReady, nextTaskWake, pendingWork, readFinalizationWake, windowEx
 import { permissionProblem } from './task/policy.js';
 import { canonicalEvidenceRead } from './task/evidence.js';
 import type { ToolLoopCall, ToolLoopObservation } from './task/tool-loop.js';
+import { toolLoopInputKey } from './tool-loop-fingerprint.js';
 import type { DeletionIntent, SavedRoomDeletion } from './room-deletion.machine.js';
 import { runtimeCleanupPlan } from './runtime-ownership.js';
 import { unconfinedEffectsKey, type LocalResourcePolicy } from './local-resource-policy.js';
 import { modelNetworkDeferred, modelNetworkNeedsSweep } from './task/model-network.js';
+import { readPrerequisiteNeedsSweep } from './task/read-prerequisite.js';
 
 interface StoredTask { version: 1 | 2 | 3; snapshot: unknown }
 const protocolBoundEvents = new Set<TaskEvent['type']>([
   'CLAIM', 'CONSUME', 'REGENERATE_MODEL_OUTPUT', 'BEGIN_READ_FINALIZATION', 'ADMIT_TOOL_CALL', 'OBSERVE_TOOL_CALL', 'LOCAL_REQUEST', 'LOCAL_CLAIM', 'LOCAL_STARTED',
   'LOCAL_APPROVAL_REQUIRED', 'LOCAL_APPROVAL_DECISION', 'LOCAL_PREPARED', 'DELIVER', 'CHECK_RESULT', 'HELP_RESULT', 'WORK_FAILED',
   'MODEL_NETWORK_WAIT', 'MODEL_NETWORK_OK', 'MODEL_NETWORK_DECISION',
+  'READ_PREREQUISITE_CLAIM', 'READ_PREREQUISITE_DEFER',
 ]);
 export interface CommandResult extends Reply { taskId?: string; duplicate?: boolean; sourceCandidates?: ArtifactSourceMetadata[]; roomId?: string; deletionVersion?: number }
 export interface Submission {
@@ -390,14 +393,16 @@ export class TeamEngine {
       const taskId = `task:${input.id}`;
       const goal = input.goal ?? { text: input.text, constraints: [], criteria: ['Answer the user request'], requiredArtifacts: 0 };
       const history = conversationHistory(Object.values(tx.room.tasks).map(task => decode(task).context), sourceArtifact);
+      const inventory = this.executionInventory?.();
       const taskInput = { taskId, owner, goal, config: this.config, at,
+        ...(inventory?.readPrerequisitePaths ? { readingPaths: inventory.readPrerequisitePaths } : {}),
         ...(this.currentSkillCatalog ? { skillCatalogId: this.currentSkillCatalog() } : {}),
         message: { id: input.id, text: input.text, author: 'user', at, taskId, kind: 'user' as const }, history,
         analyzeRequest: !input.goal && !input.mentions?.length, queued,
         ...(sourceArtifact ? { sourceArtifact } : {}), ...requestedReview(input.text, input.mentions ?? [], this.config.bots, owner) };
       if (this.config.executionMemory && this.config.deliveryReport === 'summary')
         Object.assign(taskInput, { executionMemory: taskExecutionMemory(tx.room.executionMemory, this.config,
-          this.executionInventory?.(), input.text,
+          inventory, input.text,
           id => tx.room.tasks[id] ? decode(tx.room.tasks[id]).context : undefined, goal.resourceRequirements) });
       let snapshot: TaskSnapshot, evidence: DebugEvidence | undefined;
       if (this.observe) {
@@ -413,7 +418,11 @@ export class TeamEngine {
   send(roomId: string, taskId: string, event: TaskEvent): CommandResult {
     if (event.type.startsWith('EXECUTION_') || event.type === 'RECORD_ACQUISITION' || event.type === 'START_QUEUED'
       || event.type === 'BEGIN_READ_FINALIZATION' || event.type === 'ADMIT_TOOL_CALL' || event.type === 'OBSERVE_TOOL_CALL'
-      || event.type === 'MODEL_NETWORK_WAIT' || event.type === 'MODEL_NETWORK_OK')
+      || event.type === 'MODEL_NETWORK_WAIT' || event.type === 'MODEL_NETWORK_OK'
+      || event.type === 'READ_PREREQUISITE_CLAIM' || event.type === 'READ_PREREQUISITE_DEFER'
+      || event.type === 'RECOVER' && event.readingPaths !== undefined
+      || (event.type === 'LOCAL_RESULT' || event.type === 'LOCAL_RECONCILE')
+        && (event.result?.data?.readPrerequisite !== undefined || event.result?.data?.cliExecutionScope !== undefined))
       return { ok: false, code: 'HOST_ONLY_EVENT', detail: 'This event requires the trusted engine' };
     return this.dispatch(roomId, taskId, event);
   }
@@ -451,6 +460,17 @@ export class TeamEngine {
     return this.dispatch(roomId, taskId, { type: 'OBSERVE_TOOL_CALL', id: `observe:${callId}`, at: this.clock(),
       intentId: work.id, attempt: work.attempt, fence: { epoch: work.epoch, goalVersion: work.goalVersion }, callId, observation });
   }
+  claimReadPrerequisitePath(roomId: string, taskId: string, work: Pick<Intent, 'id' | 'attempt' | 'epoch' | 'goalVersion'>, key: string): CommandResult {
+    return this.dispatch(roomId, taskId, { type: 'READ_PREREQUISITE_CLAIM', id: `read-prerequisite-claim:${work.id}:${work.attempt}:${randomUUID()}`,
+      at: this.clock(), intentId: work.id, attempt: work.attempt, fence: { epoch: work.epoch, goalVersion: work.goalVersion }, key });
+  }
+  deferReadPrerequisite(roomId: string, taskId: string, work: Pick<Intent, 'id' | 'attempt' | 'epoch' | 'goalVersion'>, key: string): CommandResult {
+    return this.dispatch(roomId, taskId, { type: 'READ_PREREQUISITE_DEFER', id: `read-prerequisite-defer:${work.id}:${work.attempt}:${key}`,
+      at: this.clock(), intentId: work.id, attempt: work.attempt, fence: { epoch: work.epoch, goalVersion: work.goalVersion }, key });
+  }
+  recordLocalReadResult(roomId: string, taskId: string, event: Extract<TaskEvent, { type: 'LOCAL_RESULT' | 'LOCAL_RECONCILE' }>): CommandResult {
+    return this.dispatch(roomId, taskId, event);
+  }
   private dispatch(roomId: string, taskId: string, event: TaskEvent): CommandResult {
     const deletion = this.roomDeletion(roomId);
     let proof: DeletionSettlementProof | undefined;
@@ -477,6 +497,14 @@ export class TeamEngine {
       return this.receipt(tx, event.id, { taskId, event: identity }, () => {
         if (!value) return { ok: false, code: 'TASK_NOT_FOUND', detail: taskId };
         const current = checked ?? decode(value);
+        if (event.type === 'OBSERVE_TOOL_CALL' && event.observation.webPrerequisite?.webRequest) {
+          const { intentId } = event;
+          const { type, input } = event.observation.webPrerequisite.webRequest;
+          const pending = current.context.intents.find(work => work.id === intentId)?.toolLoop?.pending;
+          const key = toolLoopInputKey(type, input);
+          if (!key || pending?.call.fingerprint !== key)
+            return { ok: false, code: 'INVALID_TOOL_OBSERVATION', detail: '网页读取请求和已领取工具不匹配', taskId };
+        }
         const reactivating = taskPhase(current) === 'ended'
           && (event.type === 'CONTINUE' || event.type === 'RETRY_ASSISTANCE' || event.type === 'REQUEST_HOST_RETRY');
         if (reactivating && tx.room.activeTaskId && tx.room.activeTaskId !== taskId)
@@ -538,8 +566,8 @@ export class TeamEngine {
         return reply;
       }, result => {
         if (!result.ok && event.type === 'RECORD_ACQUISITION' && result.code === 'ACQUISITION_WORK_UNAVAILABLE') return false;
-        if (!result.ok && ['BEGIN_READ_FINALIZATION', 'ADMIT_TOOL_CALL', 'OBSERVE_TOOL_CALL'].includes(event.type)) return false;
-        return event.type !== 'CLAIM' || result.ok || !['WORK_BUSY', 'WORK_NOT_PENDING', 'HOST_APPROVAL_REQUIRED', 'WAIT_FOR_BOUNDARY'].includes(result.code);
+        if (!result.ok && ['BEGIN_READ_FINALIZATION', 'ADMIT_TOOL_CALL', 'OBSERVE_TOOL_CALL', 'READ_PREREQUISITE_CLAIM', 'READ_PREREQUISITE_DEFER'].includes(event.type)) return false;
+        return event.type !== 'CLAIM' || result.ok || !['WORK_BUSY', 'WORK_NOT_PENDING', 'HOST_APPROVAL_REQUIRED', 'WAIT_FOR_BOUNDARY', 'READ_PREREQUISITE_WAIT'].includes(result.code);
       });
     }, proof);
   }
@@ -688,13 +716,15 @@ export class TeamEngine {
     if (this.deletionRejection(roomId)) return;
     this.refreshSchedule(roomId);
     const room = this.store.read(roomId);
+    const inventory = this.executionInventory?.();
     for (const [id, value] of Object.entries(room.tasks)) {
       if (queuedTask(value)) continue;
       const snapshot = decode(value);
       if (taskPhase(snapshot) === 'ended' && !snapshot.context.resilience?.cleanup.some(item => item.state === 'pending')
         && !snapshot.context.intents.some(work => canRetireDiscussionWork(snapshot.context, work) || localPhysicalPending(work)
           || work.kind !== 'cancel' && work.replay !== 'unsafe' && ['pending', 'inflight'].includes(work.status))) continue;
-      this.send(roomId, id, { type: 'RECOVER', id: `recover:${this.instanceId}:${id}`, at: this.clock(), config: this.config });
+      this.dispatch(roomId, id, { type: 'RECOVER', id: `recover:${this.instanceId}:${id}`, at: this.clock(), config: this.config,
+        ...(inventory?.refresh.status === 'current' ? { readingPaths: inventory.readPrerequisitePaths ?? [] } : {}) });
       while (this.flushResults(roomId, id)) { /* Each durable result is consumed at most once. */ }
     }
     this.tick(roomId);
@@ -759,7 +789,7 @@ export class TeamEngine {
       this.send(roomId, c.taskId, { type: 'TICK', id: `progress:${c.taskId}:${latest.context.epoch}:${latest.context.nextCheckAt}`, at });
     const supervised = this.view(roomId, c.taskId)!.context;
     const due = supervised.resilience?.nextSupervisionAt;
-    if (modelNetworkNeedsSweep(supervised, at) || due !== null && (due === undefined || due <= at)
+    if (modelNetworkNeedsSweep(supervised, at) || readPrerequisiteNeedsSweep(supervised, at) || due !== null && (due === undefined || due <= at)
       || windowExpiryUnobserved(supervised) && processingWindow(supervised).hardDeadline <= at)
       this.send(roomId, c.taskId, { type: 'SUPERVISE', id: `supervise:${c.taskId}:${supervised.epoch}:${at}`, at, trigger: 'timer' });
   }
