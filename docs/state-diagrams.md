@@ -2344,6 +2344,27 @@ stateDiagram-v2
 
 旧 map 快照由原 assignments、intent 和已保存 results 推导队列，已有的绝对期限继续生效。总窗口到期仍由 WINDOW_EXPIRED 人类续窗门处理；修复窗口到期仍由监督收敛。旧工作不因恢复获得新授权。原合并分组计划仍合法。工作请求的额外工具调用和重试必须让出尚未派发分片、归并与负责人额度。
 
+### 分片读取前提与延迟补试（KEJ-118）
+
+类型为 taskMachine 分片队列中的持久化上下文生命周期。状态由 `src/task/read-prerequisite.ts` 管理，覆盖 BT_L206–BT_L212。同域路径、执行环境和后端的适用范围由 BT_Y269–BT_Y270 核对。
+
+```mermaid
+stateDiagram-v2
+    [*] --> unverified
+    unverified --> validating: READ_PREREQUISITE_CLAIM [当前分片、原路径与许可有效] / 保留一个验证名额
+    validating --> ready: LOCAL_RESULT [实际只读验证成功] / 保存有时限的就绪回执
+    validating --> unverified: 未确认前提 [调用参数、文档权限或人工拒绝] / 继续正常结算
+    validating --> waiting: LOCAL_RESULT [可信设备授权待定] / 记录原操作和补试时间
+    ready --> waiting: LOCAL_RESULT 或 OBSERVE_TOOL_CALL [可信新的共享故障] / 按路径保存等待
+    ready --> unverified: 就绪证据过期 / 核对相同执行环境
+    waiting --> waiting: RECOVER [路径与版本一致] / 保留原补试时间、期限和回执
+    waiting --> probing: CLAIM [补试到期且权限、额度和槽位有效] / 领取一次同路径验证
+    probing --> ready: LOCAL_RESULT 或 OBSERVE_TOOL_CALL [同路径验证成功] / 继续未完成工作
+    probing --> exhausted: 补试结束 [仍未就绪] / 保留授权或网络缺口
+```
+
+等待中的安全工作释放槽位，保持原工作身份和已保存证据。调用仍通过正常领取、审批和期限检查，已结算调用不会重新执行。未知效果走原核对路径。停止、目标变化和无效授权按既有边界退休；补试不可行或持续失败按具体缺口归并。Web 限流按可信配额身份处理并遵守 Retry-After，明确的共用网关或出口故障按受影响路径处理。普通超时与单次权限错误继续按调用结算。需求见[分片读取前提](requirements/read-prerequisite-recovery.md)。
+
 ## 任务能力事实与充分分片（KEJ-110）
 
 类型：上下文只读投影与既有输入理解／分片队列生命周期；所有者：`src/task/tool-knowledge.ts`、真实 `taskMachine` 的 `Intent.localOperations` 及 `discussion.mapReduce.queue`。验收 BT_L113–L116、BT_Q34–Q35。能力事实不增加 XState 状态，也不新增 I/O 调度；输入理解仍只提出计划。
@@ -2409,6 +2430,10 @@ stateDiagram-v2
 失败记录属于原工作，包含请求身份、路线摘要、网页工具类型、稳定错误分类与原尝试身份。重复回传不增计数，重启和重领保留历史。已保存耗尽的工作只领取结算，不消耗新额度或重新调用模型。检查工作也不预留技术补试。同一网页读取路线最多反馈两次，第三次确定失败保存后触发结算。其他已授权路线使用原有工作额度。模型、网页和 CLI 的实际请求仍由既有 CONSUME 或领取入口计费，保存本次失败不依赖下一次请求额度。分片重选继续保留后继和归并额度。见[网页续读与失败结算](requirements/web-read-recovery.md)。
 
 模型和工具I/O仍由已持久化且领取成功的工作发起。Web工具已知、效果确定的失败返回后，运行器先保存 RECORD_TOOL_FAILURE，适配器再将结构化失败反馈交回模型；只有模型选择并通过原权限与预算守卫后才调用替代工具。无合法替代时允许如实结束。停止、过期、旧版本、旧尝试、权限撤销、审批拒绝、预算拒绝及效果不明不能赋予后续恢复许可；没有宿主记录回调时保持失败关闭。CLI现有已结算失败回执路径不改变。
+
+#### 网页配额和网关的分片等待
+
+BT_L210 使用任务 XState 的[并行分片生命周期](#并行分片生命周期)。实际传输的 HTTP 429 或已绑定网关故障随宿主工具结算写入读取路径诊断。相同搜索配额由实际账号、网关和服务绑定，查询文字不参与。直接网页的一般故障只用于本来请求。被等待拦下的同路径调用由任务释放执行槽，到期时沿原授权和期限领取一个只读请求。有效回执证实恢复后继续未完成分片，现有结果保留。
 
 ### 已移除的分片补救协议
 

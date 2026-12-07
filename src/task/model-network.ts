@@ -4,6 +4,7 @@ import { canRetryDeliveryCheck, requestBudgetProblem, reserveDeliveryRetry } fro
 import { deliveryInterruptionPending, hasDeliveryRetryPermit, isBoundedCheck } from './delivery.js';
 import { workLaneAvailable } from './facts.js';
 import { processingWindow, taskHumanGate } from './resilience.js';
+import { readPrerequisiteDeferred } from './read-prerequisite.js';
 
 const retryDelays = [2_000, 5_000, 15_000] as const;
 const recoveryWindowMs = 120_000;
@@ -62,8 +63,10 @@ function mustPause(c: TaskContext, work: Intent, retry: ModelNetworkRetry, at: n
 }
 
 export function mapNetworkSlots(c: TaskContext, parts: readonly MapPartitionRun[]): number {
-  return parts.filter(part => ['running', 'uncertain'].includes(part.status)
-    && !modelNetworkDeferred(c.intents.find(work => work.id === part.workId))).length;
+  return parts.filter(part => {
+    const work = c.intents.find(item => item.id === part.workId);
+    return ['running', 'uncertain'].includes(part.status) && !modelNetworkDeferred(work) && !readPrerequisiteDeferred(work);
+  }).length;
 }
 
 /** A due continuation keeps its member and has first use of a freed map slot. */

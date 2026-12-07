@@ -1,7 +1,9 @@
 import type { Intent } from './types.js';
 import type { LocalAction, LocalOperation } from './local-operation.js';
+import { yuqueDeviceAuthorizationPending, yuqueDocumentCommand } from './yuque-cli.js';
 
-export type CliFailureCategory = 'command_missing' | 'arguments' | 'sandbox_unavailable' | 'execution_boundary' | 'authentication' | 'unknown';
+export type CliFailureCategory = 'command_missing' | 'arguments' | 'sandbox_unavailable' | 'execution_boundary' | 'authentication'
+  | 'device_authorization_pending' | 'unknown';
 type CliAction = Extract<LocalAction, { type: 'runCli' }>;
 
 /** A settled observation is not proof that a failed command had no side effects. */
@@ -10,6 +12,8 @@ export function classifyCliFailure(operation: LocalOperation): CliFailureCategor
   if (operation.action.type !== 'runCli' || operation.status !== 'failed' || !result || result.ok) return undefined;
   if (result.code === 'CLI_NOT_FOUND') return 'command_missing';
   if (result.code === 'CLI_SANDBOX_UNAVAILABLE') return 'sandbox_unavailable';
+  if (result.code === 'CLI_YUQUE_TARGET_FORMAT') return 'arguments';
+  if (yuqueDocumentCommand(operation.action) && yuqueDeviceAuthorizationPending(result)) return 'device_authorization_pending';
   if (result.code !== 'failed' || typeof result.data.exitCode !== 'number' || result.data.exitCode === 0 || result.data.signal) return undefined;
   const stderr = typeof result.data.stderr === 'string' ? result.data.stderr : '';
   if (/\b(?:unknown (?:option|flag)|unrecognized (?:option|arguments?)|unrecognised (?:option|arguments?)|bad option|invalid option)\b/i.test(stderr)) return 'arguments';
@@ -38,6 +42,7 @@ export function repeatedCliFailures(work: Intent, action: CliAction, input?: Mea
         || invocation.stdin.sha256 !== input.sha256 || invocation.stdin.bytes !== input.bytes) return false;
     }
     const category = classifyCliFailure(operation);
-    return category !== undefined && category !== 'unknown';
+    // Device authorization uses the path-scoped retry decision.
+    return category !== undefined && category !== 'unknown' && category !== 'device_authorization_pending';
   }).length;
 }

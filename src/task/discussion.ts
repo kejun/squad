@@ -1,6 +1,7 @@
 import { codePointLength, savedPageCodePoints } from '../saved-page.js';
 import { localPhysicalPending } from '../local-operation.js';
 import { compactMessage } from '../presentation.js';
+import { savedAcquisitions, verifiedResourceAcquisition } from '../resource-acquisition.js';
 import { type Decision, type Intent, type TaskContext, type TaskEvent } from '../types.js';
 import { capabilities, discussionActive, fence } from './facts.js';
 import { hierarchicalContext, settleHierarchicalLayer, summaryTop, validShortArtifact } from './hierarchical-summary.js';
@@ -107,10 +108,14 @@ export function discussionFailed(c: TaskContext, e: TaskEvent, work: Intent, rea
       work.status = 'uncertain'; c.reason = `分片结果待核对：${reason}`; return;
     }
     const deadline = mapClaimDeadline(c, work);
-    const receipts = deadline !== undefined && e.at < deadline ? partitionWebRecoveryReceipts(c, e, work) : [];
+    const readPrerequisiteExhausted = e.type === 'WORK_FAILED' && e.code === 'READ_PREREQUISITE_EXHAUSTED';
+    const receipts = deadline === undefined || e.at >= deadline ? [] : readPrerequisiteExhausted
+      ? savedAcquisitions(c, work.id).filter(receipt => receipt.epoch === c.epoch && receipt.goalVersion === c.goalVersion
+        && receipt.at <= e.at && verifiedResourceAcquisition(receipt))
+      : partitionWebRecoveryReceipts(c, e, work);
     release(c, work.id);
     if (receipts.length) {
-      const gap = `网页工具重选已用尽，其余资料尚未核实。原因：${compactMessage(reason)}`;
+      const gap = `${readPrerequisiteExhausted ? '读取前提未恢复' : '网页工具重选已用尽'}，其余资料尚未核实。原因：${compactMessage(reason)}`;
       const sources = receipts.slice(-3).map(({ resource, content, id }) => {
         const source = resource.kind === 'url' ? resource.url
           : resource.kind === 'document' ? `${resource.service}/${resource.namespace}/${resource.id}` : resource.path;

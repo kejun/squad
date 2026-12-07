@@ -21,6 +21,7 @@ export interface ToolInventorySnapshot {
   executionAuthority: false;
   catalogProjection?: 'progressive';
   reading?: ReadingEnvironment;
+  readPrerequisitePaths?: import('./task/read-prerequisite.js').ReadPrerequisitePath[];
   environment: {
     platform: string; arch: string;
     sandbox: { available: boolean; reason?: string };

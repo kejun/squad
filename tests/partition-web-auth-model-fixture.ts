@@ -52,7 +52,10 @@ export function newWebAuthenticationInvalidatesMethodGate() {
   return scenario;
 }
 export function commonWebAuthenticationGate() {
-  const model = new ResilientPartitionModel(input => { input.config.webTools = { enabled: true }; });
+  const model = new ResilientPartitionModel(input => {
+    input.config.webTools = { enabled: true };
+    input.readingPaths = [{ key: `web_fetch:${'b'.repeat(64)}`, kind: 'web', urlPrefix: 'https://docs.example.com/' }];
+  });
   const initial = model.pending('assistance').map(work => model.start(work)), first = initial.find(work => work.target === 'B')!;
   recordPartitionWebObservation(model, first, 1, model.url(first), login); model.fail(first, false);
   const second = model.start(model.pending('assistance').find(work => work.target === 'B')!);
