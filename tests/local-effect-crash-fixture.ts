@@ -155,13 +155,14 @@ export async function localEffectCrashAcceptance(mode: Mode = 'beforeReceipt') {
       if (mode === 'stopped') service!.stop(barrier.roomId, barrier.taskId, 'stop-before-ack');
       const review = await runtime.reviewOperation(second.work, second.op); assert.equal(review.processState, 'exited');
       const receipt = await runtime.acknowledgeOperation(second.work, second.op, review.reviewDigest); proof.operatorReview = review;
-      const response = service!.engine.send(barrier.roomId, barrier.taskId, { type: 'LOCAL_RECONCILE', id: 'trusted-ack', at: Date.now(),
+      const response = service!.engine.recordLocalReadResult(barrier.roomId, barrier.taskId, { type: 'LOCAL_RECONCILE', id: 'trusted-ack', at: Date.now(),
         intentId: barrier.workId, operationId: barrier.operationId, sessionId: barrier.sessionId, ...receipt });
       assert(response.ok, response.code);
       if (mode === 'stopped') {
-        const late = service!.engine.send(barrier.roomId, barrier.taskId, { type: 'LOCAL_RESULT', id: 'late-success', at: Date.now(),
+        const late = service!.engine.recordLocalReadResult(barrier.roomId, barrier.taskId, { type: 'LOCAL_RESULT', id: 'late-success', at: Date.now(),
           intentId: barrier.workId, operationId: barrier.operationId, sessionId: barrier.sessionId, ...barrier.completion });
         proof.lateReceipt = late;
+        assert.equal(late.code, 'LOCAL_SESSION_MISMATCH', 'The stale receipt must reach the actual session guard');
         assert.equal(active(service!, barrier).context.candidate, null, 'Stopped task must never publish a late CLI result');
       }
       await service!.close(); service = undefined; await reopen();

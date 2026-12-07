@@ -9,6 +9,7 @@ const root = resolve(rootArg);
 const sourceRoot = resolve(dirname(fileURLToPath(import.meta.url)), '../../../..');
 const { createCompositionDriver } = await import(pathToFileURL(join(sourceRoot, 'tests/coordination-composition-fixture.ts')).href);
 const { createToolRecoveryDriver } = await import('./tool-recovery-driver.mjs');
+const { createReadPrerequisiteDriver } = await import('./read-prerequisite-driver.mjs');
 const { createForwardDeliveryDriver, forwardDeliveryProbes } = await import('./forward-delivery-driver.mjs');
 const nodes = new Map(), edges = []; let initial;
 for (const line of readFileSync(graphFile, 'utf8').split('\n')) {
@@ -48,6 +49,7 @@ try {
     for (const edge of edges) {
       const directory = join(scratch, `${backend}-${count}`); mkdirSync(directory);
       const driver = model === 'ToolRecovery' ? await createToolRecoveryDriver(root, variant, backend, directory)
+        : model === 'ReadPrerequisite' ? await createReadPrerequisiteDriver(root, variant, backend, directory)
         : model === 'ForwardDelivery' ? await createForwardDeliveryDriver(root, variant, backend, directory)
         : await createCompositionDriver(root, model, variant, backend, directory);
       const path = [...paths.get(edge.from), edge];

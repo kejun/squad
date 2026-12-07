@@ -59,7 +59,7 @@ export class TaskProtocolFixture {
     });
     assert(this.completion.settled && this.completion.effectsKnown);
     if (!terminal) { this.saveLegacySnapshot(false); return; }
-    assert(this.engine.send(this.room, this.task, { type: 'LOCAL_RESULT', id: 'legacy:process-result', at: 2,
+    assert(this.engine.recordLocalReadResult(this.room, this.task, { type: 'LOCAL_RESULT', id: 'legacy:process-result', at: 2,
       intentId: work.id, operationId: operation.id, sessionId: this.op.sessionId!, ...this.completion }).ok);
     assert(this.engine.send(this.room, this.task, { type: 'STOP', id: 'legacy:stop', at: 3 }).ok);
     assert(this.engine.send(this.room, this.task, { type: 'SETTLE', id: 'legacy:settled', at: 4, intentId: work.id }).ok);
@@ -86,9 +86,9 @@ export class TaskProtocolFixture {
     const result = await this.runtime.reconcile(this.persistedOp);
     assert(result?.resolution === 'receipt');
     const work = this.view().context.intents.find(intent => intent.localOperations?.some(op => op.id === this.op.id))!;
-    const reply = this.engine.send(this.room, this.task, { type: 'LOCAL_RECONCILE', id: 'upgraded:receipt', at: 51,
+    const reply = this.engine.recordLocalReadResult(this.room, this.task, { type: 'LOCAL_RECONCILE', id: 'upgraded:receipt', at: 51,
       intentId: work.id, operationId: this.op.id, sessionId: this.op.sessionId!, ...result });
-    assert(reply.ok);
+    assert(reply.ok, reply.code);
   }
   async tryRun() {
     const runner = new WorkRunner(this.engine, { execute: async () => { this.modelCalls++; return { type: 'settled' }; } }, () => 51);

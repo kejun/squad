@@ -28,6 +28,7 @@ SPECS = {
     'ReviewQueue': ('ReviewQueue', '', ['NeverSynthesis', 'NeverRecoveredSaved', 'NeverRepairedReview', 'NeverNewRound']),
     'DeferredCoordination': ('DeferredCoordination', '', ['NeverDeferred', 'NeverCoordinated', 'NeverReset', 'NeverRecoveredDeferred', 'NeverRetainedClaimable']),
     'ToolRecovery': ('ToolRecovery', '', ['NeverFeedback', 'NeverSecondFeedback', 'NeverRecoveredFeedback', 'NeverBudgetFrontier', 'NeverRouteExhausted', 'NeverIndependentRoute', 'NeverExpiredFeedback']),
+    'ReadPrerequisite': ('ReadPrerequisite', '', ['NeverDeferred', 'NeverRecoveredProbe', 'NeverReady', 'NeverExhausted']),
     'ForwardDelivery': ('ForwardDelivery', '', ['NeverGapDelivery', 'NeverDirectRepair', 'NeverPublication', 'NeverRollback', 'NeverReopened', 'NeverStoppedCheck', 'NeverStaleGoal']),
 }
 for origin in ['map', 'discussion']:
@@ -37,6 +38,12 @@ for origin in ['map', 'discussion']:
             SPECS[key] = ('CancelledDiscussion', f'{origin}-{mode}-{effects}', ['NeverRetired', 'NeverReinvited'] + (['NeverRecoveredUnknown'] if effects == 'physical' else []) + (['NeverContentResumedWithCustody'] if effects == 'physical' and mode != 'goal' else []))
 
 CONTROLS = {
+    'read-probe-before-due': ('ReadPrerequisite', 'ReadRetryNotBeforeDue', 'src/task/read-prerequisite.ts',
+        '&& state.retryAt! <= at\n    && (state.key.startsWith', '/* faulty omitted retry clock */\n    && (state.key.startsWith'),
+    'dispatch-peer-before-ready': ('ReadPrerequisite', 'ReadPathIsolation', 'src/task/read-prerequisite.ts',
+        "if (state?.status === 'waiting') return 'READ_PREREQUISITE_WAIT';", "if (state?.status === 'waiting') return null;"),
+    'charge-recovered-read-probe': ('ReadPrerequisite', 'ReadRetryAccounting', 'src/task/read-prerequisite.ts',
+        'return work.readPrerequisiteRetry?.charged === true && work.requestCount === 0;', 'return false; /* faulty lost reservation on recovery */'),
     'tool-recovery-no-bound': ('ToolRecovery', 'BoundedToolRecovery', 'src/task/policy.ts', "      if (webRecoveryExhausted(i)) return 'TOOL_RECOVERY_EXHAUSTED';", '      /* faulty missing route exhaustion fence */'),
     'tool-recovery-no-duplicate': ('ToolRecovery', 'ToolFailureIdentity', 'src/task/tool-recovery.ts', "  if (failures.some(item => item.requestId === e.requestId)) return 'DUPLICATE_TOOL_FAILURE';", '  /* faulty missing duplicate guard */'),
     'tool-recovery-no-request': ('ToolRecovery', 'ToolFailureIdentity', 'src/task/tool-recovery.ts', '|| !webRequest(c, e.requestId)', ''),
@@ -189,7 +196,8 @@ def main():
     coverage = json.loads(coverage_path.read_text())
     before = {name: sha(ROOT / name) for name in coverage['files']}
     inputs = {str(path.relative_to(ROOT)): sha(path) for path in [*sorted((SKILL / 'scripts').glob('*')), ROOT / 'tests/coordination-composition-fixture.ts',
-        SKILL / 'SKILL.md', SKILL / 'references/correspondence.md', SKILL / 'references/drift-review-kej-113-114.json', SKILL / 'references/drift-review-shared-agent-behavior.json'] if path.is_file()}
+        SKILL / 'SKILL.md', SKILL / 'references/correspondence.md', SKILL / 'references/drift-review-kej-113-114.json',
+        SKILL / 'references/drift-review-shared-agent-behavior.json', SKILL / 'references/drift-review-kej-117-118.json'] if path.is_file()}
     report = {'status': 'running', 'source': subprocess.check_output(['git', 'rev-parse', 'HEAD'], cwd=ROOT, text=True).strip(),
         'syncCommit': coverage['syncCommit'], 'coveredFileHashes': before, 'checkerInputHashes': inputs,
         'baseline': {}, 'restored': {}, 'witnesses': {}, 'negativeControls': {}}

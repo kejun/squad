@@ -10,6 +10,7 @@ import tempfile
 
 REQUIRED = {
     'ToolRecovery': (['TypeOK', 'BoundedToolRecovery', 'ToolRecoveryAccounting', 'ToolFailureIdentity', 'StoppedToolRecovery'], []),
+    'ReadPrerequisite': (['TypeOK', 'ReadRetryAccounting', 'ReadPathIsolation', 'ReadRetryNotBeforeDue'], []),
     'ForwardDelivery': (['TypeOK', 'NoReviewBackflow', 'DeclaredGaps', 'CurrentVerdict', 'HistoryImmutable'], ['Progress']),
     'DiscussionBudget': (['TypeOK', 'ProtectedDiscussionBudget', 'AllSettledBudget', 'OwnerBudgetHandoff'], ['Progress']),
     'ReservedRequests': (['TypeOK', 'ProtectedContinuation', 'SharedRequestAccounting'], []),
@@ -23,6 +24,7 @@ READER_REASONS = {
     'remove-negative-diff': 'real-code.diff', 'remove-required-property': 'required liveness properties differ',
     'remove-fixture-body': 'coordination-composition-fixture.ts',
     'remove-forward-driver': 'forward-delivery-driver.mjs',
+    'remove-read-prerequisite-driver': 'read-prerequisite-driver.mjs',
     'remove-custody-probes': 'Missing cleanup resource-conflict probes',
 }
 COUNTS = r'([\d,]+) states generated, ([\d,]+) distinct states found, ([\d,]+) states left on queue'
@@ -211,6 +213,7 @@ def reader_controls(area, specs, controls):
         'remove-required-property': Path('baseline') / key / f'{model}.cfg',
         'remove-fixture-body': Path('checker-inputs/tests/coordination-composition-fixture.ts'),
         'remove-forward-driver': Path('checker-inputs/.agents/skills/verify-squad-coordination/scripts/forward-delivery-driver.mjs'),
+        'remove-read-prerequisite-driver': Path('checker-inputs/.agents/skills/verify-squad-coordination/scripts/read-prerequisite-driver.mjs'),
         'remove-custody-probes': Path('baseline-CancelledDiscussion-map-stop-physical.json'),
     }
     scratch = Path(tempfile.mkdtemp(prefix='squad-coordination-reader-'))

@@ -11,19 +11,22 @@ def sha(p): return hashlib.sha256(p.read_bytes()).hexdigest()
 def write(p,v): p.write_text(json.dumps(v,ensure_ascii=False,indent=2)+'\n')
 def verify(path):
  manifest=json.loads((path/'artifacts.json').read_text())
- required=['run.json','checker-inputs/scripts/check.py','checker-inputs/scripts/replay.mjs','checker-inputs/scripts/scenarios.mjs','checker-inputs/scripts/runtime-binding.mjs','checker-inputs/references/coverage.json','runtime-binding.json','runtime-binding-restored.json']
- for name in ['one-use','approval-identity','lease-exclusion','approval-expiry','session-namespace']:
+ required=['run.json','checker-inputs/scripts/check.py','checker-inputs/scripts/replay.mjs','checker-inputs/scripts/scenarios.mjs','checker-inputs/scripts/runtime-binding.mjs','checker-inputs/scripts/stamped-result.mjs','checker-inputs/references/coverage.json','runtime-binding.json','runtime-binding-restored.json','stamped-result.json','stamped-result-restored.json']
+ for name in ['one-use','approval-identity','lease-exclusion','approval-expiry','session-namespace','stamped-result']:
   for backend in ['memory','sqlite']:required += [f'negative-controls/{name}/{backend}.log']
- required += ['negative-controls/command-digest/runtime.log']
+ required += ['negative-controls/command-digest/runtime.log','negative-controls/stamped-result/mutation.diff']
  for d in ['host','execution','session']: required += [f'{d}/tlc.log',f'{d}/graph.dot',f'{d}/replay.json',f'{d}/restored.json']
  assert all(p in manifest for p in required),'Incomplete evidence manifest'
  assert manifest and all((path/k).is_file() and sha(path/k)==v for k,v in manifest.items()), 'Evidence modified or missing'
  report=json.loads((path/'run.json').read_text())
- assert len(report['steps'])==34, 'Incomplete verification steps'
+ assert len(report['steps'])==38, 'Incomplete verification steps'
  for step in report['steps']:
   log=(path/step['log']).read_text();assert log and 'timeout' not in step
   if step['log'].startswith('negative-controls/'):
    assert step['exitCode']!=0 and 'Authority:' in log and 'AssertionError' in log, 'Negative control did not fail on behavior'
+   if step['log'].startswith('negative-controls/stamped-result/'):
+    backend=pathlib.Path(step['log']).stem
+    assert step['exitCode']==1 and f'Authority:stamped-result:{backend}:' in log, 'Stamped result control missed the selected backend'
   elif step['log'].startswith('model-negative/'):
    assert step['exitCode']!=0 and 'Invariant NoUnauthorizedStart is violated' in log
   elif step['log'].startswith('reachability/'):
@@ -45,6 +48,15 @@ def verify(path):
    unchanged=record['variant'] in {'unchanged','stdin-unchanged'}
    assert record['reachedLaunch']==(1 if unchanged else 0),'Changed command reached the launch boundary'
    assert record['result']==('CLI_EXECUTION_FAILED' if unchanged else 'HOST_APPROVAL_EXPIRED' if record['variant']=='expiry' else 'HOST_APPROVAL_STALE'),'Wrong input binding rejection'
+ expected_stamps={(backend,event,stamp) for backend in ['memory','sqlite'] for event in ['LOCAL_RESULT','LOCAL_RECONCILE']
+                  for stamp in ['readPrerequisite','cliExecutionScope']}
+ for binding in ['stamped-result.json','stamped-result-restored.json']:
+  proof=json.loads((path/binding).read_text())
+  assert proof['status']=='verified' and len(proof['records'])==len(expected_stamps)
+  assert {(item['backend'],item['type'],item['stamp']) for item in proof['records']}==expected_stamps,'Incomplete stamped result cases'
+  for item in proof['records']:
+   assert item['before']==('running' if item['type']=='LOCAL_RESULT' else 'uncertain')
+   assert item['publicCode']=='HOST_ONLY_EVENT' and item['trustedReceiptSaved'] and item['debitUnchanged'] and item['leaseReleasedByTrustedReceipt']
  print('Evidence verified:',path)
 def main():
  ap=argparse.ArgumentParser();ap.add_argument('--jar',default=os.environ.get('TLA2TOOLS_JAR',str(pathlib.Path(os.environ.get('XDG_CACHE_HOME',pathlib.Path.home()/'.cache'))/'squad-formal/tla2tools-1.7.4.jar')));ap.add_argument('--evidence');ap.add_argument('--verify-evidence');a=ap.parse_args()
@@ -100,7 +112,10 @@ def main():
    (dest/'check.cfg').write_text((HERE/'session.cfg').read_text()+f'INVARIANT {witness}\n')
    run(session_cmd,dest/'tlc.log',dest,f'Invariant {witness} is violated')
   run(['node','--import','tsx',HERE/'runtime-binding.mjs',ROOT,out/'runtime-binding.json'],out/'runtime-binding.log')
+  run(['node','--import','tsx',HERE/'stamped-result.mjs',ROOT,out/'stamped-result.json'],out/'stamped-result.log')
   mutations=[('command-digest','digest','src/local-runtime.ts',"if (op.approval.digest !== commandDigest) throw new LocalToolError('HOST_APPROVAL_STALE');",''),('session-namespace','session','src/host-session.ts','g.namespace === op.namespace && ',''),('one-use','execution','src/task.machine.ts',"if (executionState(snapshot, intentId, attempt) !== 'authorized') return { snapshot, allowed: false };",''),('approval-identity','host','src/local-operation.ts',"if (op.approval.id !== event.approvalId) return 'HOST_APPROVAL_MISMATCH';",''),('lease-exclusion','host','src/local-operation.ts',"if (['runCli', 'verifyWorkspace', 'readWorkspaceText'].includes(op.action.type) && !event.leaseAvailable) return 'WORKSPACE_BUSY';",''),('approval-expiry','host','src/local-operation.ts',"if (op.approval && e.at >= op.approval.expiresAt) return 'HOST_APPROVAL_EXPIRED';",'')]
+  mutations.append(('stamped-result','stamped-result','src/engine.ts',
+    "\n      || (event.type === 'LOCAL_RESULT' || event.type === 'LOCAL_RECONCILE')\n        && (event.result?.data?.readPrerequisite !== undefined || event.result?.data?.cliExecutionScope !== undefined)",''))
   for name,domain,file,old,new in mutations:
    with tempfile.TemporaryDirectory(prefix='squad-authority-') as tmp:
     target=pathlib.Path(tmp);shutil.copytree(ROOT/'src',target/'src');(target/'tests').mkdir();shutil.copy(ROOT/'tests/local-model-fixture.ts',target/'tests/local-model-fixture.ts');shutil.copy(ROOT/'package.json',target/'package.json');(target/'node_modules').symlink_to(ROOT/'node_modules',target_is_directory=True)
@@ -108,12 +123,16 @@ def main():
     dest=out/'negative-controls'/name;dest.mkdir(parents=True)
     (dest/'mutation.diff').write_text(''.join(difflib.unified_diff(original.splitlines(True),modified.splitlines(True),fromfile=file,tofile=file)))
     for backend in (['runtime'] if domain=='digest' else ['memory','sqlite']):
-     command=['node','--import','tsx',HERE/'runtime-binding.mjs',target,dest/f'{backend}.json'] if domain=='digest' else ['node','--import','tsx',HERE/'scenarios.mjs',target,out/'session/graph.dot',dest/f'{backend}.json',backend] if domain=='session' else ['node','--import','tsx',HERE/'replay.mjs',target,out/domain/'graph.dot',domain,dest/f'{backend}.json',backend]
+     if domain=='stamped-result':
+      command=['node','--import','tsx',HERE/'stamped-result.mjs',target,dest/f'{backend}.json',backend]
+     else:
+      command=['node','--import','tsx',HERE/'runtime-binding.mjs',target,dest/f'{backend}.json'] if domain=='digest' else ['node','--import','tsx',HERE/'scenarios.mjs',target,out/'session/graph.dot',dest/f'{backend}.json',backend] if domain=='session' else ['node','--import','tsx',HERE/'replay.mjs',target,out/domain/'graph.dot',domain,dest/f'{backend}.json',backend]
      run(command,dest/f'{backend}.log',negative=f'Authority:{domain}:')
   for domain in ['execution','host']:
    run(['node','--import','tsx',HERE/'replay.mjs',ROOT,out/domain/'graph.dot',domain,out/domain/'restored.json'],out/domain/'restored.log')
   run(['node','--import','tsx',HERE/'scenarios.mjs',ROOT,out/'session/graph.dot',out/'session/restored.json'],out/'session/restored.log')
   run(['node','--import','tsx',HERE/'runtime-binding.mjs',ROOT,out/'runtime-binding-restored.json'],out/'runtime-binding-restored.log')
+  run(['node','--import','tsx',HERE/'stamped-result.mjs',ROOT,out/'stamped-result-restored.json'],out/'stamped-result-restored.log')
   report['coveredFilesUnchanged']=before=={p:sha(ROOT/p) for p in before};assert report['coveredFilesUnchanged'];report['cleanup']=True;report['status']='verified'
  except Exception as e:
   report['status']='blocked';report['error']=str(e);raise

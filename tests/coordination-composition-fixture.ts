@@ -3,6 +3,7 @@ import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import type { Store, Transaction } from '../src/store.js';
 import type { Intent, TaskContext, TaskEvent, TeamConfig } from '../src/types.js';
+import type { ToolInventorySnapshot } from '../src/tool-inventory.js';
 
 export interface CompositionDriver {
   observe(): Record<string, number | boolean>;
@@ -13,7 +14,8 @@ export interface CompositionDriver {
 }
 type Session = Awaited<ReturnType<typeof session>>;
 const identity = (work: Intent) => ({ workId: work.id, attempt: work.attempt, fence: { epoch: work.epoch, goalVersion: work.goalVersion } });
-export async function session(root: string, backend: string, directory: string, change: (config: TeamConfig) => void = () => {}) {
+export async function session(root: string, backend: string, directory: string, change: (config: TeamConfig) => void = () => {},
+  executionInventory?: () => ToolInventorySnapshot) {
   const { TeamEngine, MemoryStore, SqliteStore } = await import(pathToFileURL(join(root, 'src/index.ts')).href);
   const { createTeamConfig } = await import(pathToFileURL(join(root, 'team.config.ts')).href);
   const config: TeamConfig = createTeamConfig({});
@@ -35,7 +37,7 @@ export async function session(root: string, backend: string, directory: string, 
       workspaceLeases = committedLeases;
       return value;
     } };
-  let engine = new TeamEngine(tracked, config, () => now);
+  let engine = new TeamEngine(tracked, config, () => now, undefined, executionInventory);
   const room = 'composition', task = 'task:start';
   const send = (body: Record<string, unknown>) => engine.send(room, task, { id: `composition:${++seq}`, at: now, ...body } as TaskEvent);
   let cachedContext: TaskContext | undefined, cachedAt = -1;
@@ -55,7 +57,7 @@ export async function session(root: string, backend: string, directory: string, 
     goal: { text: '形成方案', constraints: [], criteria: ['完整'], requiredArtifacts: 0 }, ...extra }).ok, 'PublicPrefix: submission');
   const reopen = () => {
     if (backend === 'sqlite') { store.close(); store = new SqliteStore(path); }
-    engine = new TeamEngine(tracked, config, () => now); cachedAt = -1;
+    engine = new TeamEngine(tracked, config, () => now, undefined, executionInventory); cachedAt = -1;
   };
   return { config, room, task, context, current, claim, find, send, submit, reopen,
     recover: () => { reopen(); assert(send({ type: 'RECOVER', config }).ok, 'PublicRecovery: compatible RECOVER must commit'); },

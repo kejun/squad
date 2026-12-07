@@ -14,11 +14,16 @@ import { OpenAICompatibleAdapter } from '../src/model-adapter.js';
 import { minimalCliEnvironment, sandboxPolicy } from '../src/local-cli.js';
 import { LocalModel, localModelInput } from './local-model-fixture.js';
 import { LocalFixture, assertFlow, localConfig, localFixtureCommandEnv, removeFixture, writeSkill, unavailableNativeSandbox } from './local-tools-fixture.js';
-import { configuration, Harness } from './helpers.js';
+import { configuration, Harness, type EventBody } from './helpers.js';
 import { modelResponse } from './model-regeneration-fixture.js';
 import type { LocalAction, LocalOperation } from '../src/local-operation.js';
 import type { Intent } from '../src/types.js';
 import { localEffectCrashAcceptance } from './local-effect-crash-fixture.js';
+
+function recordLocalReceipt(h: Harness, event: Extract<EventBody, { type: 'LOCAL_RESULT' | 'LOCAL_RECONCILE' }>) {
+  const reply = h.engine.recordLocalReadResult(h.room, h.task, { ...event, id: `test:${++h.seq}`, at: h.now });
+  assert(reply.ok, reply.code);
+}
 
 export async function registryAcceptance() {
   const root = await mkdtemp(join(tmpdir(), 'squad-skill-bdd-'));
@@ -199,7 +204,7 @@ export async function crashAcceptance(window: string) {
     if (['启动后回执前', '回执后模型前'].includes(window)) {
       const completion = await f.runtime.execute(work, op!, new AbortController().signal, metadata => { assert(f.h.event({ type: 'LOCAL_STARTED', intentId: work.id, operationId: op!.id, sessionId: op!.sessionId!, ...metadata }).ok); });
       assert(completion.result.ok);
-      if (window === '回执后模型前') assert(f.h.event({ type: 'LOCAL_RESULT', intentId: work.id, operationId: op!.id, sessionId: op!.sessionId!, ...completion }).ok);
+      if (window === '回执后模型前') recordLocalReceipt(f.h, { type: 'LOCAL_RESULT', intentId: work.id, operationId: op!.id, sessionId: op!.sessionId!, ...completion });
     }
     currentStore.close(); currentStore = new SqliteStore(join(f.root, 'team.sqlite')); f.h.engine = new TeamEngine(currentStore, f.h.config, () => f.h.now); f.h.engine.recover(f.h.room);
     const recovered = f.h.context().intents.find(w => w.id === work.id)!;
@@ -211,7 +216,7 @@ export async function crashAcceptance(window: string) {
       : !recovered.localOperations?.length ? '重新请求' : '无法识别的恢复状态';
     if (uncertain) {
       const receipt = await f.runtime.reconcile(uncertain); assert(receipt);
-      assert(f.h.event({ type: 'LOCAL_RECONCILE', intentId: work.id, operationId: uncertain.id, sessionId: uncertain.sessionId!, ...receipt }).ok);
+      recordLocalReceipt(f.h, { type: 'LOCAL_RECONCILE', intentId: work.id, operationId: uncertain.id, sessionId: uncertain.sessionId!, ...receipt });
     }
     if (window === '保存前') f.replies.push(action);
     f.replies.push({ type: 'answer', text: '根据真实回执续办' });
@@ -282,13 +287,13 @@ export async function acknowledgementAcceptance() {
     const op = f.h.engine.claimLocal(f.h.room, f.h.task, work.id, requested.id, work.attempt).operation!;
     const result = await f.runtime.execute(work, op, new AbortController().signal, metadata => { f.h.event({ type: 'LOCAL_STARTED', intentId: work.id, operationId: op.id, sessionId: op.sessionId!, ...metadata }); });
     await f.runtime.journal.write({ operationId: op.id, sessionId: op.sessionId!, phase: 'settled', completion: { ...result, effectsKnown: false } });
-    f.h.event({ type: 'LOCAL_RESULT', intentId: work.id, operationId: op.id, sessionId: op.sessionId!, ...result, effectsKnown: false });
+    recordLocalReceipt(f.h, { type: 'LOCAL_RESULT', intentId: work.id, operationId: op.id, sessionId: op.sessionId!, ...result, effectsKnown: false });
     const review = await f.runtime.reviewOperation(work, op); assert.equal(review.processState, 'exited');
     await writeFile(join(f.source, 'effect.txt'), 'operator saw a newer change');
     await assert.rejects(f.runtime.acknowledgeOperation(work, op, review.reviewDigest), /LOCAL_REVIEW_STALE/);
     const current = await f.runtime.reviewOperation(work, op);
     const receipt = await f.runtime.acknowledgeOperation(work, op, current.reviewDigest);
-    assert(f.h.event({ type: 'LOCAL_RECONCILE', intentId: work.id, operationId: op.id, sessionId: op.sessionId!, ...receipt }).ok);
+    recordLocalReceipt(f.h, { type: 'LOCAL_RECONCILE', intentId: work.id, operationId: op.id, sessionId: op.sessionId!, ...receipt });
     assert.equal(f.h.context().intents[0]!.localOperations![0]!.status, 'succeeded'); assert.equal(f.backend.calls.length, 1);
     const pending = { ...op, id: `${op.id}:still-running`, sessionId: 'unconfirmed-session' };
     await f.runtime.journal.write({ operationId: pending.id, sessionId: pending.sessionId, phase: 'prepared' });

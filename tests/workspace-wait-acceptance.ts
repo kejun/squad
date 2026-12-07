@@ -74,7 +74,9 @@ export class WorkspaceWaitAcceptance {
         type: 'LOCAL_PREPARED', intentId: work.id, operationId: op.id, sessionId: claimed.operation!.sessionId, fence: work, ...metadata,
       }));
     assert(execution.settled); assert.equal(execution.effectsKnown, false); assert(execution.result.ok);
-    this.event(room.id, taskId, { type: 'LOCAL_RESULT', intentId: work.id, operationId: op.id, sessionId: claimed.operation!.sessionId, ...execution });
+    const receipt = engine.recordLocalReadResult(room.id, taskId, { id: `workspace-service:${++this.sequence}`, at: Date.now(),
+      type: 'LOCAL_RESULT', intentId: work.id, operationId: op.id, sessionId: claimed.operation!.sessionId!, ...execution });
+    assert(receipt.ok, receipt.code);
     this.event(room.id, taskId, { type: 'STOP' });
     const saved = engine.view(room.id, taskId)!.context.intents.find(item => item.id === work.id)!.localOperations!.find(item => item.id === op.id)!;
     assert.equal(saved.status, 'uncertain');

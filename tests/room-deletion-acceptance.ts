@@ -83,6 +83,9 @@ export class DeletionServiceFixture {
   event(body: Omit<TaskEvent, 'id' | 'at'> | Record<string, unknown>, task = this.task, room = this.room) {
     return this.service.engine.send(room, task, { id: `delete-fixture:${++this.sequence}`, at: Date.now(), ...body } as TaskEvent);
   }
+  runtimeResult(body: Omit<Extract<TaskEvent, { type: 'LOCAL_RESULT' }>, 'id' | 'at' | 'type'>, task = this.task, room = this.room) {
+    return this.service.engine.recordLocalReadResult(room, task, { type: 'LOCAL_RESULT', id: `delete-fixture:${++this.sequence}`, at: Date.now(), ...body });
+  }
   context() { return this.service.engine.view(this.room, this.task)!.context; }
   async seedPhase(phase: Phase = 'running', outcome: Outcome | null = null, id = 'same-message') {
     if (phase === 'interpreting') this.config.inputAnalysis = { enabled: true };
@@ -149,7 +152,7 @@ export class DeletionServiceFixture {
       assert(this.event({ type: 'LOCAL_APPROVAL_REQUIRED', intentId: work.id, operationId: op.id, sessionId: op.sessionId!, approval: execution.approval }).ok); return;
     }
     if (status === 'uncertain') await this.runtime.journal.write({ operationId: op.id, sessionId: op.sessionId!, phase: 'settled', completion: { ...execution, effectsKnown: false } });
-    assert(this.event({ type: 'LOCAL_RESULT', intentId: work.id, operationId: op.id, sessionId: op.sessionId!, ...execution,
+    assert(this.runtimeResult({ intentId: work.id, operationId: op.id, sessionId: op.sessionId!, ...execution,
       ...(status === 'uncertain' ? { effectsKnown: false } : {}) }).ok);
     assert.equal(this.context().intents.flatMap(value => value.localOperations ?? []).find(value => value.id === op.id)!.status, status);
   }
@@ -158,9 +161,18 @@ export class DeletionServiceFixture {
     const room = this.service.rooms().find(room => room.id === this.room);
     if (!room) return this.request(this.route() + '/delete', { id: randomUUID() });
     // Explicit compatibility fixture for pre-force persisted jobs, never the current user delete entry.
-    const saved = this.service.engine.requestRoomDeletion(this.room, 'legacy:' + randomUUID(), room.archiveVersion!);
-    return this.request(this.route() + '/delete-retry', { id: randomUUID(), deletionId: saved.context.deletionId,
-      expectedDeletionVersion: saved.context.revision });
+    let saved = this.service.engine.requestRoomDeletion(room.id, 'legacy:' + randomUUID(), room.archiveVersion!);
+    const deletionId = saved.context.deletionId, id = randomUUID();
+    return (await deletionUntil(async () => {
+      const version = saved.context.revision;
+      const response = await this.request(this.route(room.id) + '/delete-retry', { id, deletionId, expectedDeletionVersion: version });
+      if (response.status !== 409 || response.data.error !== '删除请求已失效，请查看最新状态。') return response;
+      // The live coordinator can advance a persisted job before its retry arrives over HTTP.
+      const latest = this.service.engine.roomDeletion(room.id);
+      if (!latest || latest.context.deletionId !== deletionId || latest.context.revision <= version) return response;
+      saved = latest;
+      return null;
+    }, response => response !== null, 'a current legacy deletion retry'))!;
   }
   async state() { return this.service.engine.roomDeletion(this.room); }
   async complete() { return deletionUntil(() => this.service.engine.roomDeletion(this.room), saved => saved?.value === 'deleted', 'deleted'); }
@@ -387,7 +399,7 @@ export async function deletionHistoricalRuntimeAcceptance() {
       assert(fixture.event({ type: 'LOCAL_STARTED', intentId: work.id, operationId: second.id, sessionId: second.sessionId!, ...metadata }).ok);
     }, undefined, { roomId: fixture.room, taskId: fixture.task });
     assert(completion.result.ok, completion.result.code);
-    assert(fixture.event({ type: 'LOCAL_RESULT', intentId: work.id, operationId: second.id, sessionId: second.sessionId!, ...completion }).ok);
+    assert(fixture.runtimeResult({ intentId: work.id, operationId: second.id, sessionId: second.sessionId!, ...completion }).ok);
     assert(fixture.event({ type: 'WAIT_USER', workId: work.id, fence: work, question: '保留部分成果等待处理' }).ok);
     const otherTask = engine.submit(fixture.otherRoom, { id: 'same-message', text: '保留另一会话', goal: { text: '保留另一会话', constraints: [], criteria: [], requiredArtifacts: 0 } }).taskId!;
     const other = engine.claim(fixture.otherRoom, otherTask, engine.pending(fixture.otherRoom, otherTask)[0]!.id)!;
@@ -400,7 +412,7 @@ export async function deletionHistoricalRuntimeAcceptance() {
       assert(fixture.event({ type: 'LOCAL_STARTED', intentId: other.id, operationId: otherOp.id, sessionId: otherOp.sessionId!, ...metadata }, otherTask, fixture.otherRoom).ok);
     }, undefined, { roomId: fixture.otherRoom, taskId: otherTask });
     assert(otherResult.result.ok);
-    assert(fixture.event({ type: 'LOCAL_RESULT', intentId: other.id, operationId: otherOp.id, sessionId: otherOp.sessionId!, ...otherResult }, otherTask, fixture.otherRoom).ok);
+    assert(fixture.runtimeResult({ intentId: other.id, operationId: otherOp.id, sessionId: otherOp.sessionId!, ...otherResult }, otherTask, fixture.otherRoom).ok);
     assert(fixture.event({ type: 'WAIT_USER', workId: other.id, fence: other, question: '保留另一会话' }, otherTask, fixture.otherRoom).ok);
     const dataRoot = join(fixture.root, 'runtime'), sessionHash = createHash('sha256').update(second.sessionId!).digest('hex');
     await writeFile(join(dataRoot, 'sessions', sessionHash + '.json.pending'), await readFile(join(dataRoot, 'sessions', sessionHash + '.json')));
@@ -414,13 +426,7 @@ export async function deletionHistoricalRuntimeAcceptance() {
     const source = await directorySnapshot(fixture.source);
     await fixture.archive();
     const retry = await fixture.resumeLegacyDeletion();
-    // Background cleanup may advance the durable revision before this legacy retry reaches HTTP.
-    // A stale retry must be rejected; only independent deletion readback proves completion.
-    if (retry.status === 409) {
-      assert.equal(retry.data.error, '删除请求已失效，请查看最新状态。');
-      const current = fixture.service.engine.roomDeletion(fixture.room);
-      assert(current && current.value !== 'idle', 'The rejected legacy retry must belong to a durable deletion');
-    } else assert.equal(retry.status, 202, JSON.stringify(retry.data));
+    assert.equal(retry.status, 202, JSON.stringify(retry.data));
     await fixture.assertGone();
     assert.deepEqual(await directorySnapshot(otherWorkspace), otherFiles);
     assert.equal(await readFile(join(dataRoot, 'sessions', otherHash + '.json'), 'utf8'), protectedJournal);
@@ -490,7 +496,7 @@ export async function seedDeletionCopy(fixture: DeletionServiceFixture, halfPrep
   const result = await fixture.runtime.execute(member, op, new AbortController().signal, metadata => {
     assert(fixture.event({ type: 'LOCAL_STARTED', intentId: member.id, operationId: op.id, sessionId: op.sessionId!, ...metadata }).ok);
   }, undefined, { roomId: fixture.room, taskId: fixture.task }); assert(result.result.ok);
-  assert(fixture.event({ type: 'LOCAL_RESULT', intentId: member.id, operationId: op.id, sessionId: op.sessionId!, ...result }).ok);
+  assert(fixture.runtimeResult({ intentId: member.id, operationId: op.id, sessionId: op.sessionId!, ...result }).ok);
   assert(fixture.event({ type: 'STOP' }).ok);
   for (const work of fixture.context().intents.filter(work => ['inflight', 'uncertain', 'pending'].includes(work.status)
     && !work.localOperations?.some(op => ['claimed', 'running', 'cancelling', 'uncertain'].includes(op.status))))
