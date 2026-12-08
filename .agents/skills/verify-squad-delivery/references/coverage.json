@@ -40,7 +40,7 @@
     "src/delivery-acceptance.ts": "05ac8a747584300d823d9d307525ac19c83a40c69b77dfc57b15ddfeed79e1fb",
     "src/delivery-check-delta.ts": "b2f6775cebb951651e4565abda0787012989bda39828d053583ac31e5aecc2f8",
     "src/execution-memory.ts": "4e831595d33ffe33bd98795e6625b59b1922a9af04d60c80faae6ca8a00660e7",
-    "src/engine.ts": "6ff59f3209f29ae51ad74e40c06bfb23c06a516c7f4d34766a2b6d5ee132e5ca",
+    "src/engine.ts": "1d24478671be7f40491e90d0f0e3da2664c6d8f5360a2cc788e5af9f59d34bfd",
     "src/evidence-reader.ts": "be3d9e5a13193c5800709268987ebeb3d92e36df5e51b12001ce90d0af5df0f3",
     "src/saved-page.ts": "9f7ba39b6ead105206eb4f3649262598762039ba57d262037dad3eb1b1e9f009",
     "src/host-capabilities.ts": "74765cba6c3b625da940cac756052ba9b09abd5951b1c0d8ee743874bf78b097",

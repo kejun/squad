@@ -98,7 +98,8 @@ jobs:
     name: Complete verification
     if: github.event_name != 'workflow_dispatch' || (!inputs.formal_only && inputs.vitest_files == '' && inputs.bdd_tags == '')
     runs-on: ubuntu-22.04
-    timeout-minutes: 20
+    # A full verification includes the browser suite and two isolated production builds.
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
         with:
@@ -193,7 +194,7 @@ jobs:
     name: Browser fault detection
     if: github.event_name != 'workflow_dispatch' || (!inputs.formal_only && inputs.vitest_files == '' && inputs.bdd_tags == '')
     runs-on: ubuntu-22.04
-    timeout-minutes: 15
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
         with:
@@ -234,10 +235,18 @@ jobs:
           node --import tsx scripts/verify-local-crash.ts
           node --import tsx scripts/verify-sqlite-crash.ts
           node tests/model-response-limit-negative.mjs
+      - name: Verify authorization, crash recovery and receipt fault detection
+        id: authorized_effect_controls
+        env:
+          MODEL_BASE_URL: http://127.0.0.1:1/v1
+          MODEL_NAME: crash-fixture
+          MODEL_NO_AUTH: 'true'
+        run: node --import tsx scripts/verify-local-crash.ts --authorized-negative-controls
       - name: Verify resilience fault detection and bounded resource stability
         id: resilience_mutants
         run: |
           node tests/resilience-negative-controls.mjs
+          node tests/shard-retry-negative-controls.mjs
           node --expose-gc --import tsx tests/resilience-soak.ts
           node --import tsx tests/tool-bootstrap-acceptance.ts
       - name: Verify complete tool inventory and selection fault detection
@@ -251,6 +260,9 @@ jobs:
         run: |
           node tests/web-composition-negative.mjs
           node tests/service-composition-negative.mjs
+      - name: Verify evidence delivery and publication fault detection
+        id: evidence_publication_controls
+        run: node tests/evidence-publication-negative-controls.mjs
       - name: Retain browser fault detection reports
         if: always()
         uses: actions/upload-artifact@v4

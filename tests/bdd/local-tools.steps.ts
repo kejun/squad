@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { After, Given, When, Then } from '@cucumber/cucumber';
 import type { SpecWorld } from './steps.js';
 import { LocalFixture, assertFlow } from '../local-tools-fixture.js';
+import { localEffectCrashAcceptance } from '../local-effect-crash-fixture.js';
 import type { Intent } from '../../src/types.js';
 import { versionHandoffAcceptance, npmBuildAcceptance, revisionAcceptance, concurrentAcceptance, sandboxAcceptance, acknowledgementAcceptance, cliFailureAcceptance, crashAcceptance, formatAcceptance, guardAcceptance, isolationAcceptance, leaseAcceptance, namespaceAcceptance, permissionAcceptance, policyAcceptance, registryAcceptance, serviceAcceptance, skillErrorAcceptance, stopAcceptance } from '../local-tools-acceptance.js';
 interface State { fixture?: LocalFixture; work?: Intent; constraint?: string; expected?: string; stage?: string; window?: string; recoveryPolicy?: string; problem?: string; fault?: string; verified?: boolean }
@@ -32,6 +33,20 @@ Given('CLI 工作在{string}保存后崩溃', function (this: SpecWorld, window:
 When('服务恢复任务与本地操作', { timeout: 30_000 }, async function (this: SpecWorld) { const s = state(this); s.recoveryPolicy = (await crashAcceptance(s.window!)).policy; s.verified = true; });
 Then('应按{string}续办且不盲目重跑写入', function (this: SpecWorld, policy: string) { assert.equal(state(this).recoveryPolicy, policy); });
 Then('可信回执核对完成后应恢复原父工作阶段', function (this: SpecWorld) { assert(state(this).verified); });
+const authorizedRecovery = new WeakMap<SpecWorld, Awaited<ReturnType<typeof localEffectCrashAcceptance>>>();
+When('用户撤销已领取命令的授权，随后另一条获准命令产生外部效果但宿主在写入回执前崩溃并重启', { timeout: 60_000 },
+  async function (this: SpecWorld) { authorizedRecovery.set(this, await localEffectCrashAcceptance('authorized')); });
+Then('独立账本应只记录获准命令的一次外部效果与一次费用', function (this: SpecWorld) {
+  assert.deepEqual(authorizedRecovery.get(this)?.authorization?.ledger,
+    { effects: ['authorized'], charges: [{ operation: 'authorized', units: 1 }] });
+});
+Then('核对效果后应拒绝迟到的原回执并继续完成任务', function (this: SpecWorld) {
+  const result = authorizedRecovery.get(this);
+  assert(result?.authorization);
+  assert.equal(result.policy, '核对不确定操作');
+  assert.equal(result.authorization.lateCode, 'LOCAL_SESSION_MISMATCH');
+  assert.equal(result.authorization.outcome, 'complete');
+});
 Given('模型请求本地命令后返回一次不合规最终结果', function (this: SpecWorld) { state(this); });
 When('适配器根据持久化回执继续并修复格式', async function (this: SpecWorld) { await formatAcceptance(); state(this).verified = true; });
 Then('CLI 应只执行一次且模型应看到真实回执', function (this: SpecWorld) { assert(state(this).verified); });

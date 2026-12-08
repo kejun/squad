@@ -29,6 +29,7 @@ SPECS = {
     'DeferredCoordination': ('DeferredCoordination', '', ['NeverDeferred', 'NeverCoordinated', 'NeverReset', 'NeverRecoveredDeferred', 'NeverRetainedClaimable']),
     'ToolRecovery': ('ToolRecovery', '', ['NeverFeedback', 'NeverSecondFeedback', 'NeverRecoveredFeedback', 'NeverBudgetFrontier', 'NeverRouteExhausted', 'NeverIndependentRoute', 'NeverExpiredFeedback']),
     'ReadPrerequisite': ('ReadPrerequisite', '', ['NeverDeferred', 'NeverRecoveredProbe', 'NeverReady', 'NeverExhausted']),
+    'RetryContention': ('RetryContention', '', ['NeverContended', 'NeverDeniedStart', 'NeverReplayedAfterRestart', 'NeverSamePathPeer']),
     'ForwardDelivery': ('ForwardDelivery', '', ['NeverGapDelivery', 'NeverDirectRepair', 'NeverPublication', 'NeverRollback', 'NeverReopened', 'NeverStoppedCheck', 'NeverStaleGoal']),
 }
 for origin in ['map', 'discussion']:
@@ -147,7 +148,7 @@ def tlc(jar, key, area, witness=None):
     evidence.verify_properties(cfg, model)
     if witness:
         cfg = re.sub(r'^INVARIANTS .*$', 'INVARIANT ' + witness, cfg, flags=re.M)
-        cfg = re.sub(r'^PROPERTY .*\n?', '', cfg, flags=re.M)
+        cfg = re.sub(evidence.TEMPORAL, '', cfg, flags=re.M)
     (area / f'{model}.cfg').write_text(cfg)
     result = execute(['java', '-XX:+UseParallelGC', '-Xmx512m', '-Djava.io.tmpdir=' + str(area / 'java-tmp'), '-jar', str(jar), '-workers', '1', '-seed', '1',
         '-metadir', str(area / 'states'), '-dump', 'dot,actionlabels', str(area / 'graph.dot'), '-config', f'{model}.cfg', f'{model}.tla'], area, area / 'tlc.log', 45)
@@ -159,7 +160,7 @@ def tlc(jar, key, area, witness=None):
     else:
         assert result['exitCode'] == 0 and 'Model checking completed. No error has been found.' in raw, f'{key}: TLC incomplete/failed: {area}/tlc.log'
         assert counts and result['counts'][2] == 0, f'{key}: graph exploration incomplete'
-        if re.search(r'^PROPERTY ', cfg, re.M): assert 'Finished checking temporal properties' in raw, f'{key}: temporal check incomplete'
+        if re.search(evidence.TEMPORAL, cfg, re.M): assert 'Finished checking temporal properties' in raw, f'{key}: temporal check incomplete'
     write(area / 'result.json', result)
     return result
 
@@ -174,6 +175,13 @@ def replay(target, key, graph, output, backend='both'):
     result['processExitCode'] = actual_exit
     result['exitCode'] = actual_exit
     return result
+
+
+def replay_retry_contention(area, checked):
+    plan_path = area / 'trace-plan.json'
+    write(plan_path, evidence.retry_trace_plan(area / 'graph.dot', checked['counts']))
+    return execute(['node', '--import', 'tsx', str(SKILL / 'scripts/retry-contention-replay.mjs'),
+        str(ROOT), str(plan_path), str(area / 'replay.json')], ROOT, area / 'replay.log')
 
 
 def verify_evidence(area):
@@ -196,6 +204,7 @@ def main():
     coverage = json.loads(coverage_path.read_text())
     before = {name: sha(ROOT / name) for name in coverage['files']}
     inputs = {str(path.relative_to(ROOT)): sha(path) for path in [*sorted((SKILL / 'scripts').glob('*')), ROOT / 'tests/coordination-composition-fixture.ts',
+        ROOT / 'tests/shard-retry-composition-fixture.ts',
         SKILL / 'SKILL.md', SKILL / 'references/correspondence.md', SKILL / 'references/drift-review-kej-113-114.json',
         SKILL / 'references/drift-review-shared-agent-behavior.json', SKILL / 'references/drift-review-kej-117-118.json'] if path.is_file()}
     report = {'status': 'running', 'source': subprocess.check_output(['git', 'rev-parse', 'HEAD'], cwd=ROOT, text=True).strip(),
@@ -213,12 +222,17 @@ def main():
         for name in before:
             path = area / 'implementation' / name; path.parent.mkdir(parents=True, exist_ok=True); shutil.copyfile(ROOT / name, path)
         for key in SPECS:
-            print(f'Extension {key}: TLC, every edge on MemoryStore and SQLite', flush=True)
+            replay_scope = 'representative traces' if key == evidence.RETRY_CONTENTION else 'every edge'
+            print(f'Extension {key}: TLC, {replay_scope} on MemoryStore and SQLite', flush=True)
             checked = tlc(jar, key, area / 'baseline' / key)
-            compared = replay(ROOT, key, area / 'baseline' / key / 'graph.dot', area / f'baseline-{key}.json')
+            if key == evidence.RETRY_CONTENTION:
+                compared = replay_retry_contention(area / 'baseline' / key, checked)
+                assert compared['exitCode'] == 0, f'{key}: representative trace replay failed; see {area}/baseline/{key}/replay.log'
+            else:
+                compared = replay(ROOT, key, area / 'baseline' / key / 'graph.dot', area / f'baseline-{key}.json')
+                assert compared['exitCode'] == 0 and compared['status'] == 'verified', f'{key}: concrete counterexample in {area}/baseline-{key}.json'
+                assert compared['graphStates'] == checked['counts'][1] and compared['graphEdges'] + 1 == checked['counts'][0]
             report['baseline'][key] = {'model': checked, 'replay': compared}
-            assert compared['exitCode'] == 0 and compared['status'] == 'verified', f'{key}: concrete counterexample in {area}/baseline-{key}.json'
-            assert compared['graphStates'] == checked['counts'][1] and compared['graphEdges'] + 1 == checked['counts'][0]
             report['witnesses'][key] = {name: tlc(jar, key, area / 'reachability' / key / name, name) for name in SPECS[key][2]}
         for name, (key, property_name, source, old, new) in CONTROLS.items():
             print(f'Real fault: {name}', flush=True)
@@ -237,9 +251,13 @@ def main():
         for key in SPECS:
             print(f'Restored extension {key}', flush=True)
             checked = tlc(jar, key, area / 'restored' / key)
-            compared = replay(ROOT, key, area / 'restored' / key / 'graph.dot', area / f'restored-{key}.json')
+            if key == evidence.RETRY_CONTENTION:
+                compared = replay_retry_contention(area / 'restored' / key, checked)
+                assert compared['exitCode'] == 0, f'{key}: restored trace replay failed; see {area}/restored/{key}/replay.log'
+            else:
+                compared = replay(ROOT, key, area / 'restored' / key / 'graph.dot', area / f'restored-{key}.json')
+                assert compared['exitCode'] == 0 and compared['status'] == 'verified', f'{key}: restored original did not pass'
             report['restored'][key] = {'model': checked, 'replay': compared}
-            assert compared['exitCode'] == 0 and compared['status'] == 'verified', f'{key}: restored original did not pass'
         report['status'] = 'verified'
     except Exception as error:
         report['status'] = 'blocked' if str(error).startswith('BLOCKED:') else 'failed'; report['error'] = str(error)

@@ -9,6 +9,21 @@
 
 实现连接仍是 TLC 全图与真实 TeamEngine 公开事务的一边一代表前缀对照；冻结原文、版本、授权、停止和未决效果保护分别保留。CHECK_RESULT 中直接修正、结论保存及 finish 是同一事务；工具请求/领取/启动/结果各自是独立事务。验证输出为信息，不能让 failed/unverified 自动变为 verified。
 
+## KEJ-122 宿主授权撤销和独立账本
+
+`BT_L213` 复用真实 SIGKILL 和 SQLite 恢复夹具。场景在已持久领取的命令开始前撤销会话授权，随后批准另一条命令。后一命令的真实宿主子进程在独立 SQLite 中追加效果和费用，原宿主在写入回执前终止。重启后继续保留不确定操作与资源租约，直到可信核对。两种旧回执均无法改变恢复结果，回执核对只结算已扣费的执行。
+
+模型响应由夹具提供。在仓库根目录使用本地占位配置运行。
+
+```sh
+env -u MODEL_API_KEY MODEL_BASE_URL=http://127.0.0.1:1/v1 MODEL_NAME=crash-fixture MODEL_NO_AUTH=true \
+  node --import tsx scripts/verify-local-crash.ts --authorized
+env -u MODEL_API_KEY MODEL_BASE_URL=http://127.0.0.1:1/v1 MODEL_NAME=crash-fixture MODEL_NO_AUTH=true \
+  node --import tsx scripts/verify-local-crash.ts --authorized-negative-controls
+```
+
+三个负向对照分别检验绕过启动授权、核对时重复扣费及接纳已结算会话的迟到回执。LocalEffects 的真实进程桥接运行 `beforeReceipt`、`afterJournal` 和 `stopped` 三个样本。[桥接入口](../../../../tests/local-effects-formal-bridges.mjs)
+
 ## 历史对应与原始证据
 
 ### KEJ-117 与 KEJ-118

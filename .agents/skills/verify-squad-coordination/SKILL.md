@@ -24,11 +24,12 @@ python3 .agents/skills/verify-squad-coordination/scripts/check-extensions.py
 - ForwardDelivery：两分片已结算（成功/失败）的公共前缀；一 owner/check、三种结论、一次直接修正、旧候选、停止、换目标、一次重开及回滚。NoReviewBackflow、DeclaredGaps、CurrentVerdict、HistoryImmutable 和 Progress。新历史结论的两种快照输入独立列为探针，不混作 TLC 可达历史。
 - 其余组合：DiscussionBudget、review/retry/host 三种 ReservedRequests、help/check 两种 InputBoundary、ReviewQueue、DeferredCoordination、ToolRecovery、12 种 CancelledDiscussion，保持各自有限域及真实效果保护。
 - ReadPrerequisite：绑定到同一语雀路径的两个分片和另一账号的一片。使用可信宿主回执、受控时钟、一次恢复，以及原分片的一个付费验证。检查同路径隔离、到期前拒绝领取、恢复不重复扣费、已验证放行和持续失败缺口。实际 CLI 与 Web 传输使用独立 Gherkin 验收。
+- RetryContention：读取验证补试与模型网络补试同刻到期、共用一槽，另有一个待派发的同路径分片。TLC 遍历有限图并检查两项有条件的活性。两条图路径分别在 MemoryStore 和可重开的 SQLite 回放，逐个检查点比较槽位、授权撤销、尝试号、扣额、迟到回执及同路径放行。公平性及实际事件分组见[对应说明](references/correspondence.md#kej-122-补试竞争)。
 - MapRecovery 逐片补救验收、自动作者修订计数和 verification 作者预留切片已因用户明确删除该机制而退休；其原保护由上述新性质按新承诺替代，旧证据仍是历史。
 
 ## 完成条件
 
-源码漂移先按[维护流程](references/maintenance.md)审查；不能只更新指纹。完整流程应包括 TLC 全有限图及适用的独立活性、MemoryStore/SQLite 每条标记边的代表前缀回放、独立可达见证、隔离真实源码负对照、移除变体后的原版复验和独立读回。源码变异必须由对应行为断言检出，导入/依赖/超时/哈希错误不算检出。
+源码漂移先按[维护流程](references/maintenance.md)审查。完成检查须执行 TLC 全有限图及适用的独立活性、独立可达见证、隔离真实源码负对照、恢复原版后的复验和独立读回。MemoryStore 和 SQLite 对 RetryContention 回放两条图路径，对其余协调切片回放每条标记边的代表前缀。源码变异须由对应行为断言检出。
 
 仅完整退出0、run.json.status=verified、清理全真且读回成功算通过。原始 TLC 日志须有完整探索、零剩余队列和适用的 temporal checking 完成；不得把缩小范围、模拟、部分输出或过期证据当成通过。记录实际命令、性质、边界、源码与 checker 输入哈希和反例，不照抄历史统计。
 

@@ -27,6 +27,18 @@ ReadPrerequisite 检查同一绑定两片、同域不同账号一片及一次恢
 
 KEJ-121 将读取状态转换与领取调度拆开。`read-prerequisite.ts` 保留共享路径状态、恢复和一次性补试扣额，`read-prerequisite-scheduling.ts` 计算到期、权限、额度与空槽。`partition-resources.ts`、`map-scheduling-state.ts` 与 `local-operation-state.ts` 分别提供资源投影、原调度存储形状与本地效果状态查询。ReadPrerequisite 各边仍使用原事件和回执，提前补试与过早派发两项故障控制迁到新调度模块。旧 SQLite 测试以 `44b31cf` 生成的等待及就绪快照核对重开、计费和过期重新验证。 [KEJ-121 验证记录](../../../../docs/testing/kej-120-122/README.md#kej-121)
 
+## KEJ-122 补试竞争
+
+`RetryContention` 从两个补试已经等待的公共前缀开始。受控时间只区分到期前和同时到期，读取验证和模型网络补试共用一槽。另有一个共用读取路径、尚未派发的分片。模型网络最多领取一次，读取最多领取两次，允许一次可信确认未开始后的重开，以及一次已有读取授权的撤销。初始编号 0 代表进入组合之前的尝试。新尝试保留原先读取补试的扣额。模型将实际外部内容和时间截止固定在可信成功回执可到达的范围内。
+
+- 两类 `Claim` 使用真实 `TeamEngine.claim`。单槽拥有者、当期 attempt、启动及成功结算分别记录。读取补试重开的 SQLite 轨迹以同一任务的前后快照核对补领和扣额。迟到结果使用独立事件 ID，通过领域尝试号校验拒绝。
+- `RevokeRead` 和 `CheckRevokedStart` 对应撤销已领取宿主操作的授权、尝试 `LOCAL_STARTED` 并保存可信的未开始结果。`ApproveRead`、`StartRead`、`FinishRead` 在实际回放中分别产生新的显式许可、真实 XState 的启动转换及当前结果。读取前置条件的 `ready` 投影和同路径分片派发顺序分别核对。
+- `RetryAccounting` 记录两条补试的逻辑领取成本。回放在固定公共前缀后核对普通额度增量，包括已计入的撤销宿主领取、新的已授权读取和同路径分片领取。`UniqueExecution`、`NoStaleSettlement` 与 `AuthorizedStart` 检查启动、结算和授权约束。
+
+时钟推进、持续可执行的领取、启动、可信结算和同路径分片执行采用弱公平。`AuthorizedProgress` 以最终持续拥有读取许可为条件。`NetworkProgress` 以最终不持续存在占据唯一槽位的被拒读取领取为条件。环境可选择撤销、重新授权或重开。无限崩溃、超出本域的超时、真实第三方可用性和任务外资源竞争由其他验收覆盖。
+
+`check-extensions.py` 保留完整 TLC 图、两项活性检查和四个可达见证。独立读回从图抽取两条标记路径，和 MemoryStore、重新打开的 SQLite 在相同检查点的真实 XState 投影比较。网络先领路径包含读取撤销，读取先领路径还包含未开始重开、补领及旧尝试回放。检查点之间的真实事务由 `tests/shard-retry-composition-fixture.ts` 驱动，图中各阶段的对应信息保存在 `trace-plan.json` 与 `replay.json`。fast-check 另生成两类时序并核对同一接口。
+
 ## PR #97 工具回执与有限调整
 
 以 `bd4699e` 为基线审查 `b93160a`。两个覆盖清单的原有指纹均与基线文件逐一核对；15 个已覆盖文件发生变化，另加入 `src/tool-call-purpose.ts` 作为回执及模型协议的传递依赖。[需求、场景和逐文件审查](../../../../docs/requirements/tool-decisions.md#形式化对应审查)

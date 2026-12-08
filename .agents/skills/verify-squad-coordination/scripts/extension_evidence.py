@@ -11,6 +11,7 @@ import tempfile
 REQUIRED = {
     'ToolRecovery': (['TypeOK', 'BoundedToolRecovery', 'ToolRecoveryAccounting', 'ToolFailureIdentity', 'StoppedToolRecovery'], []),
     'ReadPrerequisite': (['TypeOK', 'ReadRetryAccounting', 'ReadPathIsolation', 'ReadRetryNotBeforeDue'], []),
+    'RetryContention': (['TypeOK', 'SingleSlot', 'AuthorizedStart', 'RetryAccounting', 'UniqueExecution', 'NoStaleSettlement', 'SharedReadiness'], ['AuthorizedProgress', 'NetworkProgress']),
     'ForwardDelivery': (['TypeOK', 'NoReviewBackflow', 'DeclaredGaps', 'CurrentVerdict', 'HistoryImmutable'], ['Progress']),
     'DiscussionBudget': (['TypeOK', 'ProtectedDiscussionBudget', 'AllSettledBudget', 'OwnerBudgetHandoff'], ['Progress']),
     'ReservedRequests': (['TypeOK', 'ProtectedContinuation', 'SharedRequestAccounting'], []),
@@ -26,8 +27,27 @@ READER_REASONS = {
     'remove-forward-driver': 'forward-delivery-driver.mjs',
     'remove-read-prerequisite-driver': 'read-prerequisite-driver.mjs',
     'remove-custody-probes': 'Missing cleanup resource-conflict probes',
+    'remove-retry-contention-replay': 'RetryContention/replay.json',
 }
 COUNTS = r'([\d,]+) states generated, ([\d,]+) distinct states found, ([\d,]+) states left on queue'
+TEMPORAL = r'^PROPERT(?:Y|IES) .*\n?'
+RETRY_CONTENTION = 'RetryContention'
+RETRY_TRACES = {
+    'network-first-withdrawal': (
+        ('ReachDeadline', ('ReachDeadline',)), ('ClaimNetwork', ('ClaimNetwork',)), ('CheckReadBlocked', ()),
+        ('ReplayOldNetwork', ('ReplayOldNetwork',)), ('FinishNetwork', ('StartNetwork', 'FinishNetwork')),
+        ('ClaimRead', ('ClaimRead',)), ('RevokeRead', ('RevokeRead', 'CheckRevokedStart')),
+        ('FinishRead', ('ApproveRead', 'StartRead', 'FinishRead')), ('FinishPeer', ('FinishPeer',)),
+    ),
+    'read-first-withdrawal-restart': (
+        ('ReachDeadline', ('ReachDeadline',)), ('ClaimRead', ('ClaimRead',)), ('CheckNetworkBlocked', ()),
+        ('RevokeRead', ('RevokeRead', 'CheckRevokedStart')), ('Recover', ('RecoverRead',)),
+        ('ClaimRead', ('ClaimRead',)), ('ReplayOldRead', ('ReplayInterruptedRead',)),
+        ('FinishRead', ('ApproveRead', 'StartRead', 'FinishRead')), ('ClaimNetwork', ('ClaimNetwork',)),
+        ('ReplayOldNetwork', ('ReplayOldNetwork',)), ('FinishNetwork', ('StartNetwork', 'FinishNetwork')),
+        ('FinishPeer', ('FinishPeer',)),
+    ),
+}
 
 
 def sha(path):
@@ -50,18 +70,78 @@ def verify_properties(cfg, model):
     assert re.search(r'^SPECIFICATION Spec$', cfg, re.M), 'Unexpected specification entry point'
 
 
-def graph_data(path):
+def graph_data(path, project=None):
     text = path.read_text()
     nodes, initial = {}, None
     for key, label, tail in re.findall(r'^(-?\d+) \[label="((?:\\.|[^"\\])*)"(.*)$', text, re.M):
-        nodes[key] = {name: True if value == 'TRUE' else False if value == 'FALSE' else int(value)
-                      for name, value in re.findall(r'(\w+) = (TRUE|FALSE|\d+)', label)}
+        nodes[key] = project(label) if project else {name: True if value == 'TRUE' else False if value == 'FALSE' else int(value)
+                     for name, value in re.findall(r'(\w+) = (TRUE|FALSE|\d+)', label)}
         if 'filled' in tail:
             assert initial is None, 'Multiple initial states'
             initial = key
     edges = Counter(re.findall(r'^(-?\d+) -> (-?\d+) \[label="(\w+)"', text, re.M))
     assert initial and nodes and edges, 'Empty captured graph'
     return nodes, edges, initial
+
+
+def retry_projection(label):
+    label = label.replace(r'\"', '"')
+    def record(field):
+        record_text = re.search(rf'\b{field} = \[([^\]]+)\]', label)[1]
+        return dict(re.findall(r'(read|network) \|-> "?(\w+)', record_text))
+
+    flags = {name: value == 'TRUE' for name, value in re.findall(r'(\w+) = (TRUE|FALSE)', label)}
+    phase, attempt, fees = record('phase'), record('attempt'), record('fees')
+    raw_replays = re.search(r'\bstale = \{([^}]*?)\}', label)[1]
+    replays = Counter(re.findall(r'<<"(read|network)", \d+>>', raw_replays))
+    status = {'waiting': 0, 'claimed': 1, 'running': 1, 'done': 2}
+    free = all(status[value] != 1 for value in phase.values())
+    peer = 2 if flags['peerDone'] else int(flags['ready'] and phase['network'] == 'done')
+    retries = sum(map(int, fees.values()))
+    return {
+        'due': flags['due'], 'read': status[phase['read']], 'network': status[phase['network']], 'peer': peer,
+        'readReady': flags['ready'], 'readEligible': flags['due'] and free and phase['read'] == 'waiting',
+        'networkEligible': flags['due'] and free and phase['network'] == 'waiting', 'peerEligible': peer == 1,
+        'ordinary': retries + int(flags['deniedStart']) + int(flags['ready']) + int(flags['peerDone']),
+        'retries': retries, 'readAttempt': int(attempt['read']), 'networkAttempt': int(attempt['network']),
+        'settled': list(phase.values()).count('done') + int(flags['peerDone']), 'recoveryCount': int(flags['restarted']),
+        'revoked': flags['revoked'], 'staleReadRejected': replays['read'], 'staleNetworkRejected': replays['network'],
+    }
+
+
+def retry_trace_plan(graph, counts):
+    nodes, edges, initial = graph_data(graph, retry_projection)
+    assert len(nodes) == counts[1] and sum(edges.values()) + 1 == counts[0], 'Omitted retry contention graph structure'
+    outgoing = {}
+    for start, end, action in edges:
+        destinations = outgoing.setdefault((start, action), set())
+        destinations.add(end)
+
+    plan = {}
+    for name, steps in RETRY_TRACES.items():
+        state = initial
+        rows = [{'action': 'Init', 'states': [state], 'expected': nodes[state]}]
+        for concrete, actions in steps:
+            states = []
+            for action in actions:
+                destinations = outgoing.get((state, action), set())
+                assert len(destinations) == 1, f'{name}: missing or ambiguous {action} after {state}'
+                state = next(iter(destinations))
+                states.append(state)
+            rows.append({'action': concrete, 'states': states, 'expected': nodes[state]})
+        plan[name] = rows
+    return plan
+
+
+def retry_trace_readback(area, manifest, prefix, value, plan):
+    saved_plan = json.loads(required(area, manifest, prefix / 'trace-plan.json').read_text())
+    assert saved_plan == plan, 'Retry contention replay plan differs from the TLC graph'
+    assert value['replay']['exitCode'] == 0, 'Retry contention replay failed'
+    required(area, manifest, prefix / 'replay.log')
+    replay = json.loads(required(area, manifest, prefix / 'replay.json').read_text())
+    expected = {name: {backend: [{'action': row['action'], 'actual': row['expected']} for row in rows]
+                       for backend in ['memory', 'sqlite']} for name, rows in plan.items()}
+    assert replay == expected, 'Missing or mismatched retry contention projections on MemoryStore and SQLite'
 
 
 def raw_replay(area, manifest, relative, summary, *, negative=None, backend=None):
@@ -115,13 +195,14 @@ def readback(area, specs, controls, check_reader_controls=True):
     assert report['tool']['sha256'] == '936a262061c914694dfd669a543be24573c45d5aa0ff20a8b96b23d01e050e88', 'Unpinned checker archive'
     for name, expected in report['checkerInputHashes'].items():
         assert sha(required(area, manifest, Path('checker-inputs') / name)) == expected, f'Captured checker input differs: {name}'
-    fixture = Path('checker-inputs/tests/coordination-composition-fixture.ts')
-    assert sha(required(area, manifest, fixture)) == report['checkerInputHashes']['tests/coordination-composition-fixture.ts'], 'Missing or changed uncommitted fixture body'
+    for name in ['tests/coordination-composition-fixture.ts', 'tests/shard-retry-composition-fixture.ts']:
+        fixture = Path('checker-inputs') / name
+        assert sha(required(area, manifest, fixture)) == report['checkerInputHashes'][name], 'Missing or changed fixture body'
     coverage = json.loads(required(area, manifest, 'extensions-coverage.json').read_text())
     assert coverage['files'] == report['coveredFileHashes'], 'Captured source fingerprint map differs'
     for name, expected in coverage['files'].items():
         assert sha(required(area, manifest, Path('implementation') / name)) == expected, f'Captured implementation differs: {name}'
-    for name in ['forward-delivery-driver.mjs', 'tool-recovery-driver.mjs']:
+    for name in ['forward-delivery-driver.mjs', 'tool-recovery-driver.mjs', 'retry-contention-replay.mjs']:
         key = '.agents/skills/verify-squad-coordination/scripts/' + name
         assert key in report['checkerInputHashes'], 'Missing required recovery driver fingerprint: ' + name
         assert sha(required(area, manifest, Path('checker-inputs') / key)) == report['checkerInputHashes'][key], 'Missing or changed recovery driver: ' + name
@@ -143,10 +224,13 @@ def readback(area, specs, controls, check_reader_controls=True):
             assert counts and [int(number.replace(',', '')) for number in counts[-1]] == result['counts'], 'Raw TLC statistics differ'
             assert result['counts'][2] == 0 and 'Model checking completed. No error has been found.' in log, 'Incomplete TLC check'
             if REQUIRED[model][1]: assert 'Finished checking temporal properties' in log, 'Unchecked liveness'
+            graph = required(area, manifest, prefix / 'graph.dot')
+            if model == RETRY_CONTENTION:
+                retry_trace_readback(area, manifest, prefix, value, retry_trace_plan(graph, result['counts']))
+                continue
             replay_path = Path(f'{stage}-{key}.json')
             raw = raw_replay(area, manifest, replay_path, value['replay'])
             assert raw['model'] == model and raw['variant'] == variant, 'Replay belongs to another model domain'
-            graph = required(area, manifest, prefix / 'graph.dot')
             assert raw['graphStates'] == result['counts'][1] and raw['graphEdges'] + 1 == result['counts'][0], 'Omitted graph structure'
             replay_rows(area, manifest, replay_path, raw, graph)
             if model == 'CancelledDiscussion' and variant.endswith('-physical') and '-goal-' not in variant:
@@ -173,12 +257,12 @@ def readback(area, specs, controls, check_reader_controls=True):
             log = required(area, manifest, prefix / 'tlc.log').read_text()
             assert f'Invariant {name} is violated' in log, 'Reachability did not fail its named invariant'
             cfg = required(area, manifest, prefix / f'{model}.cfg').read_text()
-            assert re.findall(r'^INVARIANTS? (.*)$', cfg, re.M) == [name] and not re.search(r'^PROPERTY ', cfg, re.M), 'Reachability configuration differs'
+            assert re.findall(r'^INVARIANTS? (.*)$', cfg, re.M) == [name] and not re.search(TEMPORAL, cfg, re.M), 'Reachability configuration differs'
             archived = Path('checker-inputs/.agents/skills/verify-squad-coordination/scripts')
             assert required(area, manifest, prefix / f'{model}.tla').read_bytes() == required(area, manifest, archived / f'{model}.tla').read_bytes(), 'Reachability model differs from captured model'
             original_cfg = required(area, manifest, archived / f'{key}.cfg').read_text()
             expected_cfg = re.sub(r'^INVARIANTS .*$', 'INVARIANT ' + name, original_cfg, flags=re.M)
-            expected_cfg = re.sub(r'^PROPERTY .*\n?', '', expected_cfg, flags=re.M)
+            expected_cfg = re.sub(TEMPORAL, '', expected_cfg, flags=re.M)
             assert cfg == expected_cfg, 'Reachability constants/properties differ from declared domain'
     assert set(report['negativeControls']) == set(controls), 'Omitted real-code control'
     for name, (key, expected, source, old, new) in controls.items():
@@ -215,6 +299,7 @@ def reader_controls(area, specs, controls):
         'remove-forward-driver': Path('checker-inputs/.agents/skills/verify-squad-coordination/scripts/forward-delivery-driver.mjs'),
         'remove-read-prerequisite-driver': Path('checker-inputs/.agents/skills/verify-squad-coordination/scripts/read-prerequisite-driver.mjs'),
         'remove-custody-probes': Path('baseline-CancelledDiscussion-map-stop-physical.json'),
+        'remove-retry-contention-replay': Path('baseline/RetryContention/replay.json'),
     }
     scratch = Path(tempfile.mkdtemp(prefix='squad-coordination-reader-'))
     results = {}

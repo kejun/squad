@@ -12,8 +12,8 @@ const requiredSteps = {
     'complete_check', 'gate_controls', 'composition_controls', 'production_build', 'offline_rebuild',
   ],
   'browser-controls': [
-    'sandbox', 'browser_mutants', 'shared_agent_mutants', 'crash_mutants', 'resilience_mutants',
-    'inventory_mutants', 'composition_mutants',
+    'sandbox', 'browser_mutants', 'shared_agent_mutants', 'crash_mutants', 'authorized_effect_controls',
+    'resilience_mutants', 'inventory_mutants', 'composition_mutants', 'evidence_publication_controls',
   ],
   'formal-handoff': formalSteps,
   'formal-delivery': [...formalSteps, 'delivery_controls'],
