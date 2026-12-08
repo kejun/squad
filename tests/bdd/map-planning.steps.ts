@@ -106,11 +106,24 @@ Then('宿主应保留全部要求并按计划派发「两个逐份保留出处�
   assert.deepEqual((pending[0]!.payload.inputIntents as { spec: unknown }[]).at(-1)?.spec, shortMaterials);
 });
 
-Then('宿主应保留全部要求并按计划派发「两名成员的不同攻略分片」', function (this: SpecWorld) {
+Then('宿主应保留全部要求并按计划派发「两名成员按共同口径提供不同攻略材料」', async function (this: SpecWorld) {
   const run = fixture(this);
   const pending = run.engine.pending(run.room, run.task);
   assert.deepEqual(pending.map(work => work.kind), ['assistance', 'assistance']);
   assert.equal(new Set(pending.map(work => work.target)).size, 2);
   assert.deepEqual(pending.map(work => work.payload.partition), collaborativeTrip.decomposition!.partitions);
   assert.deepEqual(pending.map(work => (work.payload.inputIntents as { spec: unknown }[]).at(-1)?.spec), [collaborativeTrip, collaborativeTrip]);
+  assert.match(run.requests[0]!.messages[0]!.content, /first-pass advisory plan.*two distinct contributions/i);
+  run.response = request => modelResponse({ type: 'answer', status: 'success', text: `按共同假设整理${(request.context.partition as { id: string }).id}` });
+  assert(await run.run());
+  assert(await run.run());
+  const workers = run.requests.slice(1);
+  assert.deepEqual(workers.map(request => request.kind), ['assistance', 'assistance']);
+  for (const request of workers) {
+    assert.deepEqual((request.context.discussion as { mapReduce: { sharedInputs: string[] } }).mapReduce.sharedInputs, collaborativeTrip.decomposition!.sharedInputs);
+    const prompt = request.messages[0]!.content;
+    assert.match(prompt, /use the shared assumptions.*labeled estimates/i);
+    assert.match(prompt, /skip optional lookups/i);
+    assert.match(prompt, /explicitly required sources.*material feasibility/i);
+  }
 });
