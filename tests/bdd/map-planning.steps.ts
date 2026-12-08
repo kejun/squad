@@ -55,7 +55,7 @@ When('宿主在一次理解请求中取得「{word}」', async function (this: S
   assert.deepEqual(run.context().inputAnalyses?.at(-1)?.spec, spec);
 });
 
-Then('模型应收到比较工作量可用并发和分工开销的指引', function (this: SpecWorld) {
+Then('模型应收到比较工作量可用并发和分工开销并识别可直接起草的计划的指引', function (this: SpecWorld) {
   const [request] = fixture(this).requests;
   assert.equal(request!.context.maxPartitions, 8);
   assert.equal(request!.context.maxConcurrentPartitions, 4);
@@ -64,6 +64,8 @@ Then('模型应收到比较工作量可用并发和分工开销的指引', funct
   assert(/choose singleOwner for a short/i.test(prompt), '简单任务应交给负责人');
   assert(/omit decomposition in clarify and singleOwner/i.test(prompt), '负责人直做不应提供分片');
   assert.match(prompt, /group.+same short check.+each source separately traceable/i);
+  assert.match(prompt, /use singleOwner when stated assumptions and a few focused checks can produce a useful first draft/i);
+  assert.match(prompt, /explicit verification.*fixed sources.*still apply/i);
 });
 
 Then('宿主应保留全部要求并按计划派发「一次主笔工作」', function (this: SpecWorld) {
