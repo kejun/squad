@@ -7,7 +7,7 @@ import { TeamEngine } from '../../src/engine.js';
 import { SqliteStore } from '../../src/store.js';
 import { saveEvidence } from '../helpers.js';
 import { LocalFixture } from '../local-tools-fixture.js';
-import { userMessages, type SchemaRequest } from '../model-request-schema-fixture.js';
+import { outputSchemas, userMessages, type JsonSchema, type SchemaRequest } from '../model-request-schema-fixture.js';
 import { assertWorkspaceEvidenceRequest, type SavedWorkspacePage } from '../workspace-evidence-request-assertion.js';
 import type { SpecWorld } from './steps.js';
 
@@ -103,23 +103,24 @@ class WorkspaceEvidenceRun {
     return fixture.runner(finalAnswer).runOne(fixture.h.room, fixture.h.task, this.workId);
   }
 
-  async run(mode: 'closeout' | 'resume' | 'budget') {
+  async run(mode: 'closeout' | 'resume' | 'budget' | 'repair') {
     const { fixture } = this;
-    fixture.beforeModelResponse = async (request, turn) => {
+    const interruptAt = mode === 'repair' ? 2 : mode === 'resume' ? 4 : undefined;
+    fixture.beforeModelResponse = async (_request, turn) => {
       if (turn === 2) await Promise.all([unlink(join(fixture.source, longPath)), unlink(join(fixture.source, shortPath))]);
       if (mode === 'budget' && turn === 4) {
         this.budgetRequest = turn;
         fixture.replies.push({ type: 'answer', status: 'partial', text: '保存正文超出本轮上下文。' });
         return;
       }
-      if (mode === 'resume' && turn === 4) throw new TypeError('Controlled transport interruption');
+      if (turn === interruptAt) throw new TypeError('Controlled transport interruption');
       if (turn === 0) fixture.replies.push(readWorkspace(longPath));
       if (turn === 1) fixture.replies.push(readWorkspace(shortPath));
       if (turn === 2 || turn === 3) fixture.replies.push(continueEvidence(this.longId));
       if (mode === 'closeout' && (turn === 4 || turn === 5)) fixture.replies.push(continueEvidence(this.shortId));
     };
     assert(await this.runAttempt());
-    if (mode !== 'resume') return;
+    if (interruptAt === undefined) return;
 
     const { h } = fixture;
     const retryAt = this.work.modelRetry?.retryAt;
@@ -140,10 +141,14 @@ class WorkspaceEvidenceRun {
     assert.deepEqual(this.work.readProgress, progress);
     assert.equal(this.work.deadline, deadline);
     this.resumedRequest = fixture.requests.length;
-    fixture.beforeModelResponse = async (_request, turn) => {
-      if (turn === this.resumedRequest) fixture.replies.push(continueEvidence(this.privateId));
-      if (turn === this.resumedRequest + 1) fixture.replies.push(continueEvidence(this.shortId));
-    };
+    fixture.beforeModelResponse = undefined;
+    if (mode === 'repair') {
+      const next = continueEvidence(this.longId);
+      const invalid = { type: 'readEvidence', sourceOperationId: this.longId, stream: 'stdout', cursor: '8000' };
+      fixture.replies.push(next, next, invalid, invalid);
+    } else {
+      fixture.replies.push(continueEvidence(this.privateId), continueEvidence(this.shortId));
+    }
     assert(await this.runAttempt());
   }
 
@@ -200,21 +205,47 @@ class WorkspaceEvidenceRun {
   }
 
   assertNoNewReads() {
-    assert.deepEqual(this.reads.slice(0, 4).map(operation => operation.result?.code),
-      ['WORKSPACE_TEXT_PAGE', 'WORKSPACE_TEXT_PAGE', 'EVIDENCE_PAGE', 'EVIDENCE_PAGE']);
-    assert.deepEqual(this.reads.slice(0, 2).map(operation => operation.result?.data.stdout), [longBody, shortBody]);
-    assert.equal(this.reads.length, 6);
-    assert.equal(this.fixture.backend.calls.length, 0);
+    this.assertOriginalReads(6, this.resumedRequest >= 0 ? 1 : 0);
     const completed = this.reads.at(-1)?.result;
     assert.partialDeepStrictEqual(completed, { ok: false, code: 'EVIDENCE_READ_COMPLETE', data: {
       sourceOperationId: this.shortId, nextUnreadCursor: null,
     } });
+  }
+
+  assertShortDuringContinuation() {
+    const nextPage = this.fixture.requests[this.resumedRequest + 1]!;
+    const { gaps } = assertWorkspaceEvidenceRequest(nextPage, this.expectedPages(3), [privateBody]);
+    assert.deepEqual(gaps, []);
+  }
+
+  assertRepairCloseout() {
+    const { requests } = this.fixture;
+    const rewrites = requests.filter(request => request.messages[0]?.content.includes('Tool rewrite JSON Schema:'));
+    assert.deepEqual(rewrites, [requests.at(-2)], '最终作答前应发生一次失败的工具纠错');
+    assert.partialDeepStrictEqual(userMessages(rewrites[0]!)[0], { type: 'readEvidence', invalidFields: ['readEvidence.cursor'] });
+    const final = requests.at(-1)!;
+    const closeout = userMessages(final).find(message => message.type === 'evidence_read_limit');
+    assert(closeout);
+    assert.deepEqual(Object.keys(outputSchemas(closeout.schema as JsonSchema)), ['answer']);
+    assert(!Object.hasOwn(final, 'tools'));
+    assert.partialDeepStrictEqual(this.work.readProgress?.finalization, { reason: 'evidenceProtocol', requestUsed: true });
+    const { gaps } = assertWorkspaceEvidenceRequest(final, this.expectedPages(4), [privateBody]);
+    assert.deepEqual(gaps, []);
+    assert.equal(this.work.toolLoop?.sequence, 4);
+    assert(this.fixture.h.context().results.some(result => result.workId === this.workId && result.answer === finalAnswer.text));
+    this.assertOriginalReads(4, 2);
+  }
+
+  private assertOriginalReads(operations: number, retries: number) {
+    assert.deepEqual(this.reads.slice(0, 4).map(operation => operation.result?.code),
+      ['WORKSPACE_TEXT_PAGE', 'WORKSPACE_TEXT_PAGE', 'EVIDENCE_PAGE', 'EVIDENCE_PAGE']);
+    assert.deepEqual(this.reads.slice(0, 2).map(operation => operation.result?.data.stdout), [longBody, shortBody]);
+    assert.equal(this.reads.length, operations);
+    assert.equal(this.fixture.backend.calls.length, 0);
     assert.equal(this.work.readProgress?.advances, 4);
     const { usage } = this.fixture.h.context();
-    const modelRequests = this.fixture.requests.length;
-    const modelRetries = this.resumedRequest >= 0 ? 1 : 0;
-    assert.equal(usage.ordinary - this.usageBefore, modelRequests + 4);
-    assert.equal(usage.retries - this.retryUsageBefore, modelRetries);
+    assert.equal(usage.ordinary - this.usageBefore, this.fixture.requests.length + 4);
+    assert.equal(usage.retries - this.retryUsageBefore, retries);
   }
 
   assertGap() {
@@ -226,6 +257,10 @@ class WorkspaceEvidenceRun {
     assert(pages.length, '预算场景应仍可发送部分正文');
     const continuationGap = gaps.find(gap => gap.sourceOperationId === this.longId && gap.offset > 0);
     assert(continuationGap, '预算场景应报告已保存的长文件续页缺口');
+    for (const gap of gaps) {
+      const path = gap.sourceOperationId === this.longId ? longPath : shortPath;
+      assert.partialDeepStrictEqual(gap, { path }, '缺口应直接指明原工作区文件路径');
+    }
 
     const twoSources = this.fixture.requests[2]!;
     const firstPages = this.expectedPages(2);
@@ -271,6 +306,7 @@ class WorkspaceEvidenceRun {
 
 const runs = new WeakMap<SpecWorld, WorkspaceEvidenceRun>();
 const limitedContexts = new WeakSet<SpecWorld>();
+const repairCloseouts = new WeakSet<SpecWorld>();
 function run(world: SpecWorld) {
   const prepared = runs.get(world);
   assert(prepared);
@@ -279,10 +315,12 @@ function run(world: SpecWorld) {
 
 After(async function (this: SpecWorld) { await runs.get(this)?.close(); });
 Before({ tags: '@BT_L205' }, function (this: SpecWorld) { limitedContexts.add(this); });
+Before({ tags: '@BT_L216' }, function (this: SpecWorld) { repairCloseouts.add(this); });
 
 Given('协助者获准读取一份10312码点和一份2624码点的工作区文件', async function (this: SpecWorld) {
   const fixture = await LocalFixture.create('方案师', true, false, { ordinaryLimit: 40,
-    ...(limitedContexts.has(this) ? { contextWindowTokens: 63_000 } : {}) });
+    ...(limitedContexts.has(this) ? { contextWindowTokens: 63_000 } : {}),
+    ...(repairCloseouts.has(this) ? { retriesLimit: 2 } : {}) });
   const { h } = fixture;
   const owner = h.claim('owner');
   const privateId = saveEvidence(h, owner, privateBody);
@@ -301,7 +339,10 @@ Given('协助者获准读取一份10312码点和一份2624码点的工作区文�
 When('协助者首读两份文件、读完长文件并进入收尾', async function (this: SpecWorld) { await run(this).run('closeout'); });
 When('两份文件的读取检查点恢复并查读未分配的证据', async function (this: SpecWorld) { await run(this).run('resume'); });
 When('模型上下文无法同时容纳两份文件的全部已保存页面', async function (this: SpecWorld) { await run(this).run('budget'); });
+When('协助者首读两份文件、从检查点继续翻阅长文件且查读纠错失败', async function (this: SpecWorld) { await run(this).run('repair'); });
 Then('模型请求应包含正确的首屏、续页和来源范围，综合时应收到两份正文', function (this: SpecWorld) { run(this).assertCloseout(); });
 Then('恢复后的请求应取得已读完的短文件正文且不泄漏未分配来源', function (this: SpecWorld) { run(this).assertResumed(); });
 Then('恢复正文应沿用已保存的快照和读取进度且不另行采集或扣费', function (this: SpecWorld) { run(this).assertNoNewReads(); });
-Then('模型请求应无重复地带入获准版本的正文并逐一指出未带入的范围', function (this: SpecWorld) { run(this).assertGap(); });
+Then('模型请求应无重复地带入获准版本的正文并逐一指出未带入的文件和码点范围', function (this: SpecWorld) { run(this).assertGap(); });
+Then('续读长文件时模型应收到短文件完整的2624码点', function (this: SpecWorld) { run(this).assertShortDuringContinuation(); });
+Then('最终作答请求应包含两份完整正文且不产生额外工具调用', function (this: SpecWorld) { run(this).assertRepairCloseout(); });
