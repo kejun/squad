@@ -5,7 +5,7 @@ import type { SpecWorld } from './steps.js';
 const runs = new WeakMap<SpecWorld, RegenerationFixture>();
 Given('负责人只创建新产物但漏写交付引用数组', function (this: SpecWorld) {
   const f = new RegenerationFixture('owner'); runs.set(this, f);
-  f.replies = [{ type: 'deliver', text: 'private-invalid-body-marker', artifacts: [{ name: 'report.md', content: 'report' }] },
+  f.replies = [{ type: 'deliver', status: 'success', text: 'private-invalid-body-marker', artifacts: [{ name: 'report.md', content: 'report' }] },
     { type: 'deliver', text: 'complete', artifactIds: [], artifacts: [{ name: 'report.md', content: 'report' }] }];
 });
 When('执行字段诊断交付', async function (this: SpecWorld) { await runs.get(this)!.run(); });
@@ -13,6 +13,15 @@ Then('修复反馈应说明必须提供引用数组且新产物可使用空数�
   const f = runs.get(this)!;
   const feedback = JSON.parse(f.requests[1]!.messages.at(-1)!.content);
   assert.equal(feedback.fieldRequirements.artifactIds, 'Required array of existing artifact IDs. Use [] when all deliverables are new drafts.');
+});
+Then('主笔应收到新报告的完整交付示例且重写仅用于纠正输出', function (this: SpecWorld) {
+  const f = runs.get(this)!;
+  const prompt = f.requests[0]!.messages[0]!.content;
+  const feedback = JSON.parse(f.requests[1]!.messages.at(-1)!.content);
+  assert.match(prompt, /New report example: \{"type":"deliver","text":".+","artifactIds":\[\],"artifacts":\[\{"name":"report\.md","content":".+"\}\]\}/);
+  assert.match(prompt, /status is only for answer/i);
+  assert.deepEqual(feedback.invalidFields, ['additionalProperties', 'artifactIds']);
+  assert.match(feedback.instruction, /return the corrected result directly without starting or repeating tool calls/i);
 });
 Then('修复不得回显无效正文或自动补齐缺失字段', function (this: SpecWorld) {
   const f = runs.get(this)!;

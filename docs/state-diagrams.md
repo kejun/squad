@@ -1553,6 +1553,8 @@ BT_I23 沿用上述 interpreting → running 及 DELIVER → checking 路径，�
 BT_I24 反向验证明确“必须离线、不得联网、禁止发送及外部写入、必须提供审计证据”保持在原文与冻结要求中；CHECK_RESULT 对缺少审计证据的要求保留 unverified，沿用下游正常交付路径 ended(complete)，在最终正文明确声明审计证据缺口。complete 表示交付结算，不把该验收项改写为通过；“无需工具”的说明和其余业务结果正确均不能覆盖用户明确要求的审计证据。
 
 ### 协议字段诊断与输出容量失败（BT_M31、BT_M32）
+
+BT_M31 的首发主笔请求附上新报告的 `deliver` 示例，展示新稿使用 `artifacts`、直接复用已保存文件使用 `artifactIds`。有明确失败或部分结果时可采用原有 `answer.status`。触发既有 `REGENERATE_MODEL_OUTPUT` 时，字段反馈要求直接重写本次结果。沿用原有脱敏、预算、版本和结果提交守卫。
 类型：现有真实 XState 转移与适配器边界；源码所有者 `src/task.machine.ts`、`src/model-adapter.ts`。
 - `running --REGENERATE_MODEL_OUTPUT [合法在途工作且有重试额度] / 增加既有修复计数--> running`：仅追加白名单字段名和固定规则，不保存或回显无效正文，不补字段、不改变校验与额度。
 - `checking --WORK_FAILED [transient=false] / 保存 CHECK_OUTPUT_LIMIT，不发布候选--> ended(partial)`：供应商明确 finish_reason=length 属确定容量失败，不用同样的固定输入与容量自动重试。其他瞬时网络失败仍沿用原重试路径。

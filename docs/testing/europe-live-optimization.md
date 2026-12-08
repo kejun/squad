@@ -50,13 +50,48 @@
 
 `b49f744` 一次完成意图解析，采用主笔直做。宿主在网页查读无进展后请求一次收尾，随后发布了 13 晚、14 天的 Markdown 攻略。用量降到 13 个普通额度、8 次真实模型传输。此路径按项目默认摘要报告方式直接发布，宿主独立检查为零次。逐日覆盖和主线预算复算通过，交付结论还需核对下面两项。
 
-- **EL-P06（国家汇总误用）**。第三轮文件把巴黎 4 晚作为法国申请依据。主线卢塞恩 3 晚，意大利三站各 2 晚。按国家计为法国 4、瑞士 3、意大利 6，文件的具体递交建议与路线不符。备用路线也有夜数未分配的样例。原因是模型在最终收尾时未落实原有的汇总规则。
+- **EL-P06（国家汇总误用）**。第三轮文件把巴黎 4 晚作为法国申请依据。主线卢塞恩 3 晚，意大利三站各 2 晚。按国家计为法国 4、瑞士 3、意大利 6，文件的具体递交建议与路线不符。备用路线也有夜数未分配的样例。日志显示模型是在既有的网页查读收尾请求中生成交付，该请求只重申依据材料作答，没有重申聚合口径。[欧盟委员会签证申请说明，第二轮宿主已保存全文](https://home-affairs.ec.europa.eu/policies/schengen/schengen-visas/applying-schengen-visa_en)
 - **EL-P07（适用条件与时效）**。同一文件把折扣卡写成了已覆盖的车票，引用 2026-04 的页面给出 2026-12 的未实施状态，并在旅客条件未知时直接陈述规则。已有的证据状态和报告格式可以表达条件性结论与复核入口。
 
 下一轮将国家夜数的可见汇总、备选天数、票务覆盖与时效检查同时提供给常规主笔和已有的最终收尾请求。用户尚未给出的日期、证件与其他适用条件使用官方核对步骤；普通草案不为此逐个追查当前状态。沿用原交付协议、发布路径及收尾请求次数。
+
+## 第四轮与格式重写
+
+`e28e6e7` 一次解析通过。主笔第一份模型答复已经把主线夜数列为法国 4、意大利 9，但 `deliver` 同时出现该动作不支持的 `status` 字段，并缺少必填的 `artifactIds`。宿主按原协议拒绝并发送字段诊断，首次草稿只作为测试证据保留。
+
+**EL-P08（重写路径的额外工作）**。模型修正时新查了瑞士票务，选了不同的主线，随后沿已有阶段保存和协助流程交给 B 查算城市夜数、预算与签证材料顺序。这次重写偏离了只修正 JSON 格式的指令。核查员交回转场、返程缓冲和保险顺序方面的具体更正，主笔正在回写时触及 13 分钟测评上限。第四轮以 `ended/stopped` 结算，正式发布为零。
+
+第五轮在首次主笔请求给出可填入实际内容的 `deliver` 示例，同时明确 `status` 仅属于 `answer`。将现有诊断中的重写动作收敛为直接返回修正后的结果。协议校验、诊断和发布机制承接此修改。
 
 ## 确定性回归
 
 - 先补现有 BT_I32、BT_Q71、BT_M62 对实际模型请求的断言，原提示在四例均报红，第一版通过四例、442 步。BT_Q62 在引入草案分工规则前两例报红，接入后和相邻场景一同通过 13 例、1,432 步。
 - 复用真实 `taskMachine` 的纯模型驱动，复验合法分片派工到主笔交接、直做、资源不足回退、非法嵌套拒绝派发、查读收尾及一次最终请求。模型 SHA-256 在下文证据目录。同批试跑的两个历史聚合入口 `tests/core-model-gate.ts` 和 `docs/testing/kej-100/map-model-gate.mjs` 在基线已有断言失败，分别期待旧的检查读取拒绝码和并发容量 4，实际为 OK 和 8。针对本轮变更使用范围匹配的独立门槛。
-- 在 `b49f744`，七份受影响 Gherkin 直接验收 286 例、31,334 步全部通过，前端、后端及测试三份 TypeScript 配置通过。验证记录包括成功直做、长期独立取证、未确认条件、证据续页及失败、工具修正和既有主笔协调。
+- 在 `b49f744`，七份受影响 Gherkin 直接验收 286 例、31,334 步全部通过，前端、后端及测试三份 TypeScript 配置通过。验证覆盖成功直做、多来源独立取证、未确认条件、证据续页与失败、工具修正和既有主笔协调。
+- 一次从 `04b7d6b` 启动的 `npm run check` 通过 590 个 Vitest，用完整 Gherkin 得到 2,559 例通过、17 例失败。其中 9 例浏览器驱动找不到其默认 Playwright 浏览器，6 例发生在我推进源码版本后，旧构建验收拒绝新源码。重新构建 `b49f744` 并指定云环境已有的 Chromium 后，这 15 例全部通过。其余 2 例为云环境缺少原生沙箱命名空间，独立入口 `npm run verify:local-sandbox` 也以 78 退出。
+- 最终代码候选 `e28e6e7`，三份 TypeScript 配置通过，590 个 Vitest 全部通过，受影响的 9 份 Gherkin 共 462 例、50,600 步通过。BT_L127 的新增断言在旧版检出缺少最终交付核对指令；新版同时保持收尾只调用一次、保留已读材料的模型及接线检查。
+- 在 `e28e6e7` 上重新构建，并再次直接运行上述 15 个网页场景，全部通过。
+- 对九份受影响形式化覆盖清单更新适配器源码指纹，复核 1,107 个登记项。本轮未复跑 TLC。本次配置下的真实模型交付效果由上述实测及独立产物复核给出。
+
+## 原始证据与复算
+
+以下路径位于此云工作区，原始日志留在 Git 忽略的 `reports/europe-live-optimization/`。每轮保留 `run.json`、`phase.jsonl`、`model.jsonl`、`room.json`、`measurements.json` 和 `task.sqlite`。前两轮还保留实时调试流，第二轮保存观察器续跑说明。
+
+| 轮次 | 本地证据 |
+| --- | --- |
+| 1 基线 | [执行摘要](../../reports/europe-live-optimization/01-baseline/analysis.log) · [模型记录](../../reports/europe-live-optimization/01-baseline/model.jsonl) · [计量](../../reports/europe-live-optimization/01-baseline/measurements.json) |
+| 2 分片与工具边界 | [执行摘要](../../reports/europe-live-optimization/02-bounded-research/analysis.log) · [模型记录](../../reports/europe-live-optimization/02-bounded-research/model.jsonl) · [续跑记录](../../reports/europe-live-optimization/02-bounded-research/observer-recovery.md) · [计量](../../reports/europe-live-optimization/02-bounded-research/measurements.json) |
+| 3 主笔草案 | [执行摘要](../../reports/europe-live-optimization/03-owner-draft/analysis.log) · [模型记录](../../reports/europe-live-optimization/03-owner-draft/model.jsonl) · [计量](../../reports/europe-live-optimization/03-owner-draft/measurements.json) · [存在偏差的交付样本](../../reports/europe-live-optimization/03-owner-draft/published-0.md) |
+| 验收 | [真实状态机指纹](../../reports/europe-live-optimization/offline/task-machine.sha256) · [实测前定向 Gherkin](../../reports/europe-live-optimization/offline/final-targeted-bdd.log) · [浏览器补验](../../reports/europe-live-optimization/offline/browser-recheck.log) · [原生沙箱检查](../../reports/europe-live-optimization/offline/native-sandbox.log) |
+
+在仓库根目录运行以下命令。复算命令仅读取已保存的数据。
+
+```sh
+python3 reports/europe-live-optimization/metrics.py \
+  01-baseline 02-bounded-research 03-owner-draft
+node --import tsx scripts/execution-measurement.ts \
+  task:4123684a-c133-42f0-9012-9390feedcdc1 \
+  reports/europe-live-optimization/03-owner-draft/task.sqlite
+```
+
+同一云环境复跑时，以相关源码提交为起点，使用 [测评驱动](../../reports/europe-live-optimization/run.py)。驱动每次创建新群聊和 SQLite，仅提交一次固定原句。复跑会产生真实模型调用。
