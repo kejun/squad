@@ -38,9 +38,9 @@ for origin in ['map', 'discussion']:
             SPECS[key] = ('CancelledDiscussion', f'{origin}-{mode}-{effects}', ['NeverRetired', 'NeverReinvited'] + (['NeverRecoveredUnknown'] if effects == 'physical' else []) + (['NeverContentResumedWithCustody'] if effects == 'physical' and mode != 'goal' else []))
 
 CONTROLS = {
-    'read-probe-before-due': ('ReadPrerequisite', 'ReadRetryNotBeforeDue', 'src/task/read-prerequisite.ts',
-        '&& state.retryAt! <= at\n    && (state.key.startsWith', '/* faulty omitted retry clock */\n    && (state.key.startsWith'),
-    'dispatch-peer-before-ready': ('ReadPrerequisite', 'ReadPathIsolation', 'src/task/read-prerequisite.ts',
+    'read-probe-before-due': ('ReadPrerequisite', 'ReadRetryNotBeforeDue', 'src/task/read-prerequisite-scheduling.ts',
+        '&& state.retryAt <= at\n    && (state.key.startsWith', '/* faulty omitted retry clock */\n    && (state.key.startsWith'),
+    'dispatch-peer-before-ready': ('ReadPrerequisite', 'ReadPathIsolation', 'src/task/read-prerequisite-scheduling.ts',
         "if (state?.status === 'waiting') return 'READ_PREREQUISITE_WAIT';", "if (state?.status === 'waiting') return null;"),
     'charge-recovered-read-probe': ('ReadPrerequisite', 'ReadRetryAccounting', 'src/task/read-prerequisite.ts',
         'return work.readPrerequisiteRetry?.charged === true && work.requestCount === 0;', 'return false; /* faulty lost reservation on recovery */'),

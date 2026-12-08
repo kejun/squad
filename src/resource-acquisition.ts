@@ -279,10 +279,6 @@ export function readableWebAcquisition(receipt: HostAcquisition): boolean {
     && !!receipt.content.trim() && observedResourceMatches(receipt) && !webAcquisitionError(receipt);
 }
 
-export function verifiedAcquisitionForOperation(c: TaskContext, work: Intent, op: LocalOperation): HostAcquisition | undefined {
-  return acquisitionsForOperation(c, work, op).find(verifiedResourceAcquisition);
-}
-
 function matchesSavedWebAcquisition(c: TaskContext, work: Intent, receipt: HostAcquisition): boolean {
   return receipt.goalVersion === c.goalVersion && receipt.taskId === c.taskId && receipt.workId === work.id
     && receipt.epoch === work.epoch && receipt.attempt <= work.attempt && receiptValid(receipt);

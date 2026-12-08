@@ -3,18 +3,10 @@ import { localEnabled, localPhysicalPending } from '../local-operation.js';
 import { classifyCliFailure, type CliFailureCategory } from '../cli-failure.js';
 import type { LocalOperation } from '../local-operation.js';
 import { acquisitionForOperation, resourceIdentity, sameResourceIdentity, savedAcquisitions, savedResourceAcquisitions, type HostAcquisition, type ResourceIdentity } from '../resource-acquisition.js';
-import { partitionReadPaths, readPrerequisiteFailure, validReadPrerequisiteObservation } from './read-prerequisite.js';
+import { readPrerequisiteFailure, validReadPrerequisiteObservation } from './read-prerequisite.js';
+import { partitionReadPaths, partitionResources } from './partition-resources.js';
+import { schedulingState, type MapPrerequisiteFailure, type PrerequisiteScope } from './map-scheduling-state.js';
 
-export interface MapPrerequisiteFailure {
-  key: string; kind: string; origin: string; configuration: string; observedAt: number;
-  scope?: PrerequisiteScope;
-  partitionIds: string[]; sourceIds: string[];
-}
-export interface MapSchedulingState {
-  blockedPrerequisites: MapPrerequisiteFailure[];
-  methodEvaluations: { partitionId: string; methodId: string }[];
-  readPrerequisites?: import('./read-prerequisite.js').ReadPrerequisiteState[];
-}
 export interface VerifiedReadMethod {
   id: string; sourceWorkId: string; sourceOperationId: string; sourceMember: string;
   configuration: string; resource: ResourceIdentity; acquisition: HostAcquisition;
@@ -24,20 +16,6 @@ export interface VerifiedReadMethod {
 }
 
 export const mapConfigurationKey = (c: TaskContext) => JSON.stringify([c.config.version, c.config.toolVersion]);
-
-/** Only explicit resource identities are used; prose does not invent document or file identities. */
-export function partitionResources(c: TaskContext, partitionId: string): ResourceIdentity[] {
-  if (c.goal.partitionResources) {
-    const mapped = c.goal.partitionResources[partitionId] ?? [];
-    return mapped.flatMap(resource => resourceIdentity(resource) ?? []);
-  }
-  const part = c.discussion?.mapReduce?.partitions.find(item => item.id === partitionId);
-  if (part?.sourceIndices) return (c.discussion?.mapReduce?.sourceRequirements?.[partitionId] ?? []).map(item => item.resource);
-  const urls = `${part?.objective ?? ''}\n${part?.expectedOutput ?? ''}`.match(/https?:\/\/[^\s<>"'`，。；、）)]+/g) ?? [];
-  return [...new Set(urls)].flatMap(url => {
-    try { return [{ kind: 'url' as const, url: new URL(url).href }]; } catch { return []; }
-  });
-}
 
 function resourceDomain(resource: ResourceIdentity): string {
   if (resource.kind === 'url') return new URL(resource.url).origin;
@@ -79,8 +57,6 @@ function methodIdentity(c: TaskContext, acquisition: HostAcquisition, action: Ve
 type CliAction = Extract<LocalOperation['action'], { type: 'runCli' }>;
 type FailureRoute = { kind: 'cli'; action: CliAction; operation: LocalOperation }
   | { kind: 'web'; tool: 'web_fetch' | 'web_search' };
-type PrerequisiteScope = { kind: 'path'; key: string } | { kind: 'environment'; hash: string; executable: string }
-  | { kind: 'sandbox'; hash: string };
 type FailureFact = Pick<MapPrerequisiteFailure, 'key' | 'origin' | 'configuration' | 'scope'> & {
   kind: CliFailureCategory | 'web_configuration' | 'web_authentication';
   resource: ResourceIdentity; sourceId: string; at: number; route: FailureRoute;
@@ -282,11 +258,6 @@ export function newPartitionMethod(c: TaskContext, part: MapPartitionRun, target
 export function partitionMayDispatch(c: TaskContext, part: MapPartitionRun, target?: string): boolean {
   const requiresMethod = partitionPrerequisiteBlocked(c, part) || part.reason === 'VERIFIED_METHOD_AVAILABLE';
   return !requiresMethod || !!newPartitionMethod(c, part, target);
-}
-
-export function schedulingState(c: TaskContext): MapSchedulingState {
-  const plan = c.discussion!.mapReduce!;
-  return plan.scheduling ??= { blockedPrerequisites: [], methodEvaluations: [] };
 }
 
 export function consumePartitionMethod(c: TaskContext, part: MapPartitionRun, target?: string): VerifiedReadMethod | undefined {

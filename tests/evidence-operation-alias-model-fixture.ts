@@ -1,7 +1,6 @@
 import assert from 'node:assert/strict';
 import { pathToFileURL } from 'node:url';
 import { readSavedEvidence, savedPage } from '../src/evidence-reader.js';
-import type { LocalAction } from '../src/local-operation.js';
 import { observeResourceAcquisition } from '../src/resource-acquisition.js';
 import { requestPageOperation, settlePageOperation } from './evidence-pagination-model-fixture.js';
 import { receiptModel, recordWebObservation } from './execution-receipts-model-fixture.js';
@@ -10,7 +9,7 @@ import { LocalModel } from './local-model-fixture.js';
 export const aliasText = '已保存的出行资料 🧭。'.repeat(405);
 export const aliasBoundaries = ['其他任务的回执', '旧目标的回执', '旧执行轮次的回执', '未分配的其他成员回执', '访问已被拒绝的回执', '对应多条回执'] as const;
 export type AliasBoundary = typeof aliasBoundaries[number];
-const read = (id: string): Extract<LocalAction, { type: 'readEvidence' }> => ({ type: 'readEvidence', sourceOperationId: id, stream: 'stdout' });
+const read = (id: string) => ({ type: 'readEvidence', sourceOperationId: id, stream: 'stdout' } as const);
 const claim = (m: LocalModel) => {
   const pending = m.c.intents.find(item => item.kind !== 'cancel' && item.status === 'pending')!;
   assert(m.send({ type: 'CLAIM', intentId: pending.id }).ok);

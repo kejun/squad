@@ -2346,7 +2346,7 @@ stateDiagram-v2
 
 ### 分片读取前提与延迟补试（KEJ-118）
 
-类型为 taskMachine 分片队列中的持久化上下文生命周期。状态由 `src/task/read-prerequisite.ts` 管理，覆盖 BT_L206–BT_L212。同域路径、执行环境和后端的适用范围由 BT_Y269–BT_Y270 核对。
+类型为 taskMachine 分片队列中的持久化上下文生命周期。`src/task/read-prerequisite.ts` 管理状态转换，`src/task/read-prerequisite-scheduling.ts` 结合任务授权、预算和可用槽位判断补试及分片派发，覆盖 BT_L206–BT_L212。同域路径、执行环境和后端的适用范围由 BT_Y269–BT_Y270 核对。
 
 ```mermaid
 stateDiagram-v2

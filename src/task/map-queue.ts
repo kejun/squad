@@ -4,15 +4,17 @@ import { availableMapReduceMembers, mapQueueWindowDeadline } from './map-reduce-
 import { discussionFailed, discussionIntent, summarizeDiscussion } from './discussion.js';
 import { assignSummaryBatch } from './hierarchical-summary.js';
 import { hostRetryReservation } from '../host-retry.js';
-import { consumePartitionMethod, newPartitionMethod, partitionMayDispatch, schedulingState, sharedPrerequisiteFailures } from './map-scheduling.js';
+import { consumePartitionMethod, newPartitionMethod, partitionMayDispatch, sharedPrerequisiteFailures } from './map-scheduling.js';
+import { schedulingState } from './map-scheduling-state.js';
 import { release } from './operations.js';
 import { taskHumanGate, windowExpired } from './resilience.js';
 import { requiredResources } from '../resource-acquisition.js';
 import { historicalRouteDispatch } from './execution-memory.js';
 import { aggregationGroupPayload } from './result-aggregation.js';
 import { mapNetworkResumeTargets, mapNetworkSlots } from './model-network.js';
-import { exhaustedReadPrerequisite, partitionReadDispatchProblem, readPrerequisiteDeferred, readPrerequisiteNeedsSweep,
-  readPrerequisiteResumeTargets, sweepReadPrerequisites } from './read-prerequisite.js';
+import { readPrerequisiteDeferred } from './read-prerequisite.js';
+import { exhaustedReadPrerequisite, partitionReadDispatchProblem, readPrerequisiteNeedsSweep,
+  readPrerequisiteResumeTargets, sweepReadPrerequisites } from './read-prerequisite-scheduling.js';
 import { stagePartitionPayload } from './stages.js';
 
 const active = (part: MapPartitionRun) => ['running', 'uncertain'].includes(part.status);

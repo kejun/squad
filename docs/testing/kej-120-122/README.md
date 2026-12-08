@@ -23,6 +23,14 @@ GitHub 的 `Squad merge gate` 由 `CI` 对 PR 合并提交、合并队列提交�
 
 核查确认静态类型、运行时输入和历史快照是不同的可验证边界。前置条件及调度的决策归属可以通过依赖方向核对。当前 API 的删除须结合实际符号引用、可执行示例与快照格式决定，候选清单本身不构成删除依据。
 
+`read-prerequisite.ts` 持有前置条件的状态转换，`read-prerequisite-scheduling.ts` 负责结合授权、预算、时间窗和并发槽决定何时推进。`map-scheduling.ts` 读取前置条件和分片资源，并继续选择可用方法。SQLite 字段、耗用额度、状态机事件和提交边界沿用基线。原有模型针对抢跑与过早放行的故障锚点随调度函数迁移。
+
+`npm run check` 会检查领域模块的直接和传递运行时依赖，并执行检查器的对照测试。`tests/read-prerequisite-types.ts` 随测试类型检查执行。来源覆盖的现有 Gherkin 用例向模型输入边界提交冲突的 `readEvidence` 参数，并断言返回 `readEvidence.position` 诊断。
+
+`node scripts/migrate-partition-resources.mjs --dry-run` 报告 `partitionResources` 迁移的修改位置、冲突、无法解析的绑定及依赖旧导出的路径。`--apply` 迁移已解析的直接导入和具名导出，并保留本地别名。命名空间、星号导出及动态加载会报告为需要兼容的路径。实际迁移了两个执行记忆模块，复跑无变更，确认可以删除临时兼容导出。`node --test scripts/migrate-partition-resources.test.mjs` 覆盖 TS、TSX、可执行脚本、路径别名、类型引用、冲突与未解析引用。
+
+`596d63a` 已将旧工具推荐入口替换为完整工具清单。核对源码符号、示例、夹具、技能及恢复快照后，删除 `withCliReadiness`、它独用的推荐链以及 `verifiedAcquisitionForOperation`。当前目录查询、已保存证据验证和旧游标恢复继续使用现行入口。`tests/read-prerequisite-persistence.test.ts` 使用 `44b31cf` 实际写入 SQLite 的两份历史快照，验证重启后按原时间补试、确切的一次扣费和到期重新验证。
+
 ## KEJ-122
 
 - **122.1** 在已领取操作、真实外部进程和 SQLite 恢复组成的链路中，领取后撤销授权时不得执行。外部副作用发生而回执尚未写入时发生崩溃，系统应按恢复契约处理不确定结果。重启后迟到结果不得引发同一操作的重复副作用或计费，验证应使用独立记录。

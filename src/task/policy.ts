@@ -1,4 +1,4 @@
-import { approvalGateSuperseded, directTaskGate, humanGateProblem, taskHumanGates, windowExpired, workInCleanup, taskHumanGate } from './resilience.js';
+import { approvalGateSuperseded, directTaskGate, humanGateProblem, processingWindow, taskHumanGates, windowExpired, workInCleanup, taskHumanGate } from './resilience.js';
 import { acquisitionEventProblem } from '../resource-acquisition.js';
 import { modelOutputIssues, type InputReference, type TaskContext, type TaskEvent } from '../types.js';
 import { localAwaitingApproval, localEventProblem, localPhysicalPending, localUnsettled } from '../local-operation.js';
@@ -13,7 +13,8 @@ import { legacyTerminalConfig, taskProtocolChanged } from './protocol.js';
 import { toolFailureProblem, webRecoveryExhausted } from './tool-recovery.js';
 import { mapClaimDeadline } from './map-queue.js';
 import { modelNetworkClaimProblem, modelNetworkEventProblem } from './model-network.js';
-import { canReuseReadPrerequisiteClaim, readPrerequisiteClaimProblem, readPrerequisiteEventProblem } from './read-prerequisite.js';
+import { canReuseReadPrerequisiteClaim, readPrerequisiteEventProblem } from './read-prerequisite.js';
+import { readPrerequisiteClaimProblem } from './read-prerequisite-scheduling.js';
 import { readFinalizationReason } from './read-progress.js';
 import { toolLoopEventProblem } from './tool-loop.js';
 import { stageEventProblem } from './stages.js';
@@ -24,7 +25,8 @@ export function permissionProblem(c: TaskContext, e: TaskEvent): string | null {
     return fresh(c, e) ? modelNetworkEventProblem(c, e) : 'STALE_FENCE';
   if (e.type === 'HUMAN_GATE_DECISION') return humanGateProblem(c, e);
   if (e.type === 'RECORD_ACQUISITION') return acquisitionEventProblem(c, e);
-  if (e.type === 'READ_PREREQUISITE_CLAIM' || e.type === 'READ_PREREQUISITE_DEFER') return readPrerequisiteEventProblem(c, e);
+  if (e.type === 'READ_PREREQUISITE_CLAIM' || e.type === 'READ_PREREQUISITE_DEFER')
+    return readPrerequisiteEventProblem(c, e, processingWindow(c).hardDeadline);
   if (e.type === 'EXECUTION_NOT_STARTED') {
     const work = c.intents.find(w => w.id === e.intentId);
     if (!work || work.status !== 'inflight') return 'WORK_NOT_INFLIGHT';

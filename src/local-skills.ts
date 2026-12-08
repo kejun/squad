@@ -5,7 +5,6 @@ import { homedir } from 'node:os';
 import { basename, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { parseDocument } from 'yaml';
 import { catalogWindow, matchesCatalogQuery, normalizeCatalogQuery } from './catalog-search.js';
-import { recommendMetadata } from './tool-recommendation.js';
 import type { SkillBinding } from './local-operation.js';
 
 export class LocalToolError extends Error { constructor(readonly code: string) { super(code); } }
@@ -110,11 +109,6 @@ export class SkillRegistry {
       if (!versions.has(key)) { this.archived.push(entry); versions.add(key); }
     }
     return this;
-  }
-  recommend(objective: string) {
-    const metadata = this.entries.map(({ root: _root, files: _files, ...entry }) => entry);
-    return { catalogVersion: this.catalogVersion, sourceComplete: this.complete,
-      ...recommendMetadata(metadata, objective, entry => `${entry.name} ${entry.description} ${entry.compatibility ?? ''}`, entry => entry.skillId) };
   }
   private entry(id: string, version?: string): SkillEntry {
     const matches = this.entries.filter(e => e.skillId === id || e.name === id);

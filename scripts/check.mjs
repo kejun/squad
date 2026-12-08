@@ -3,6 +3,8 @@ import { runNode } from './check-runner.mjs';
 import { runTests } from './test.mjs';
 
 for (const args of [
+  ['scripts/check-domain-dependencies.mjs'],
+  ['--test', 'scripts/check-domain-dependencies.test.mjs', 'scripts/migrate-partition-resources.test.mjs'],
   ['node_modules/typescript/bin/tsc', '-p', 'tsconfig.json'],
   ['node_modules/typescript/bin/tsc', '-p', 'web/tsconfig.json'],
   ['node_modules/typescript/bin/tsc', '-p', 'tests/tsconfig.json'],

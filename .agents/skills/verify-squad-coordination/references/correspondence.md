@@ -25,6 +25,8 @@ ReadPrerequisite 检查同一绑定两片、同域不同账号一片及一次恢
 
 这张图覆盖已启动的第一个只读合成操作到验证回执，探索一次有界时间推进和一次恢复。进程实际审批、设备授权分类、Web 网关/配额分类及 Retry-After 由 BT_L206–BT_L212 的定向场景和独立测试覆盖。KEJ-117 的模型正文投影由 BT_L203–BT_L205 在真实消息接线处验证。旧 ToolRecovery 继续检查单个负责人按请求路线分离的重选计数。
 
+KEJ-121 将读取状态转换与领取调度拆开。`read-prerequisite.ts` 保留共享路径状态、恢复和一次性补试扣额，`read-prerequisite-scheduling.ts` 计算到期、权限、额度与空槽。`partition-resources.ts`、`map-scheduling-state.ts` 与 `local-operation-state.ts` 分别提供资源投影、原调度存储形状与本地效果状态查询。ReadPrerequisite 各边仍使用原事件和回执，提前补试与过早派发两项故障控制迁到新调度模块。旧 SQLite 测试以 `44b31cf` 生成的等待及就绪快照核对重开、计费和过期重新验证。 [KEJ-121 验证记录](../../../../docs/testing/kej-120-122/README.md#kej-121)
+
 ## PR #97 工具回执与有限调整
 
 以 `bd4699e` 为基线审查 `b93160a`。两个覆盖清单的原有指纹均与基线文件逐一核对；15 个已覆盖文件发生变化，另加入 `src/tool-call-purpose.ts` 作为回执及模型协议的传递依赖。[需求、场景和逐文件审查](../../../../docs/requirements/tool-decisions.md#形式化对应审查)

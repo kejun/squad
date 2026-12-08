@@ -27,7 +27,7 @@ import type { DeletionIntent, SavedRoomDeletion } from './room-deletion.machine.
 import { runtimeCleanupPlan } from './runtime-ownership.js';
 import { unconfinedEffectsKey, type LocalResourcePolicy } from './local-resource-policy.js';
 import { modelNetworkDeferred, modelNetworkNeedsSweep } from './task/model-network.js';
-import { readPrerequisiteNeedsSweep } from './task/read-prerequisite.js';
+import { readPrerequisiteNeedsSweep } from './task/read-prerequisite-scheduling.js';
 
 interface StoredTask { version: 1 | 2 | 3; snapshot: unknown }
 const protocolBoundEvents = new Set<TaskEvent['type']>([

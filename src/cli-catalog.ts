@@ -3,7 +3,6 @@ import { catalogWindow, matchesCatalogQuery, normalizeCatalogQuery } from './cat
 import { recallCatalogEntries, type CatalogBm25Index, type CatalogRecallMatch } from './catalog-bm25.js';
 import { validClidexUsage, type CliClidexUsage } from './clidex-metadata.js';
 import { validPrivateCliUsage, type PrivateCliUsage } from './private-cli-usage.js';
-import { recommendMetadata } from './tool-recommendation.js';
 
 export interface CliUsageMetadata {
   description: string;
@@ -124,12 +123,6 @@ export class CliCatalog {
   all(): CliCatalogPage {
     return { catalogVersion: this.catalogVersion, configuration: structuredClone(this.configuration),
       entries: structuredClone(this.entries), nextCursor: null };
-  }
-  recommend(objective: string) {
-    const matches = recommendMetadata(this.entries, objective,
-      entry => [entry.command, entry.description, ...(entry.scenarios ?? []), ...(entry.domains ?? []), ...(entry.requirements ?? [])].join(' '), entry => entry.command);
-    return { catalogVersion: this.catalogVersion, configuration: structuredClone(this.configuration),
-      matchState: matches.candidates.length ? 'matched' as const : 'no_match' as const, ...matches };
   }
   list({ query, cursor }: { query?: string; cursor?: string } = {}): CliCatalogPage {
     const q = normalizeCatalogQuery(query);
