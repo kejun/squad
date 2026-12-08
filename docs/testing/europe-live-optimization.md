@@ -1,6 +1,6 @@
 # Squad 真实模型迭代测试与效果评估
 
-五轮云端实测后，第五轮在 8 分 13 秒内正式发布了三人 14 天欧洲自由行攻略。独立复核确认主线日程、住宿夜数、签证目的国和总额计算可以作为规划依据，罗马景点门票仍有漏项。从基线到第五轮，普通额度由 121 降至 5，模型请求由 65 降至 4，已计量 token 下降 92.6%。生产改动集中在模型适配器提示。代码保存在本地 `codex/squad-live-optimization` 分支，未推送或创建 PR。 [实测发布稿](../../reports/europe-live-optimization/05-explicit-delivery/published-0.md)
+六轮云端实测中，最终生产版本连续两次正式发布三人 14 天欧洲自由行攻略。第六轮按用户要求用同一版本复测，在 6 分 24 秒内发布。从基线到第六轮，普通额度由 121 降至 4，模型请求由 65 降至 3，已计量 token 下降 95.1%。第六轮的主线路线和签证目的国通过复核，城际车票小计有误并传入总预算。生产改动集中在模型适配器提示，代码保存在本地 `codex/squad-live-optimization` 分支，未推送或创建 PR。 [第五轮发布稿](../../reports/europe-live-optimization/05-explicit-delivery/published-0.md) · [第六轮发布稿](../../reports/europe-live-optimization/06-replication/published-0.md)
 
 ## 原始要求与核查
 
@@ -33,6 +33,7 @@
 | 3 主笔草案 `b49f744` | 发布攻略，复核发现签证目的国判断错误 | 5 分 31 秒 | 13 | 8 / 8 | 0 | 148,230 |
 | 4 交付口径 `e28e6e7` | 首稿格式被拒，核查后主笔回写期间到时 | 13 分 01 秒 | 12 | 9 / 8 | 1 | 157,526 |
 | 5 明确交付格式 `d53434c` | 正常发布一份攻略，主线通过规划稿复核 | 8 分 13 秒 | 5 | 4 / 4 | 0 | 86,724 |
+| 6 同版本复测 `7d6e5b4` | 正常发布一份攻略，城际费用小计需重算 | 6 分 24 秒 | 4 | 3 / 3 | 0 | 57,168 |
 
 普通额度同时涵盖模型、工具和资料续读。已计量 token 为供应商在成功读取的响应中报告的总量。第二轮墙钟时间含恢复间隔，停止轮次的时间只表示测评边界内的观察。
 
@@ -91,11 +92,24 @@
 
 **EL-P09（预算覆盖）**。合计计算正确，但票务明细漏掉罗马付费景点。**EL-P10（适用条件与细节一致性）**。签证时间线仍需按护照明确适用对象，备选路线应重新核对天数和住宿，罗马总站名有拼写偏差。回读记录保留了这些遗漏，模型原稿按实际交付存档。
 
+## 第六轮同版本复测
+
+用户要求再执行一轮。`7d6e5b4` 相对第五轮只提交了报告。复测使用相同模型、请求配置和原句，通过新群聊与新 SQLite 单独运行。一次意图解析后继续由主笔直做。主笔向欧盟官网查询 ETIAS，网页返回 HTTP 200，证据回执标记 `empty`，可读正文为零。续写请求返回合规的 `deliver`，无分片、重写或额外取证，提交和发布各一次。SQLite 的发布产物与导出的 Markdown 一致，任务状态为 `ended/complete`。宿主独立检查仍为零次，内容由发布后回读复核。
+
+| 核查项 | 结果 |
+| --- | --- |
+| 天数、住宿与目的国 | D1 至 D14 齐全，巴黎 4 晚，阿姆斯特丹、柏林和布拉格各 3 晚。按国家合计法国 4 晚，荷兰、德国和捷克各 3 晚，法国为主线路线的主要停留国。意大利及西班牙备选均列齐 13 晚。行程明确按抵达至离开欧洲的日期计天。 |
+| 签证、取证与三人安排 | 将中国普通护照明确列为方案假设，说明免签或持有效签证的旅客可跳过递交。四城列有三人房型与住宿区域，保留先备齐住宿凭证和保险再递交的顺序。ETIAS 正文为空，成稿明确交代并给出官方查询入口，未断言实施时间。其他预约、交通与证件细则仍须按条件核对。 |
+| 费用复算 | 三段城际车票三人分别为 €150–450、€120–360、€90–240，合计应为 €360–1,050，成稿写作 €390–810。总预算引用了该小计，其余分项不动时，未加预备金的小计应由 €6,990–12,440 修正为 €6,960–12,680。按精确 10% 计预备金，三人含机票重算为 €7,656–13,948。重算只校正稿内数字。活动门票仍仅有整项估算，无法逐项核对。 |
+| 日期与转场 | D2 固定安排卢浮宫，缺少遇周二闭馆的换日规则。D8 六小时以上列车后安排需预约的国会大厦穹顶，D14 固定写为午后赴机场，分别需根据延误风险与实际起飞时间调整。 [卢浮宫官方开放时间与门票](https://www.louvre.fr/en/visit/hours-admission) |
+
+**EL-P11（费用跨表不一致）**。城际合计错误传入分档参考。后续小改可沿用现有主笔和收尾核对指令，要求先按逐段上下限计算小计，再同步到预算、预备金及人均总额，并对主要付费活动说明是否已包含。**EL-P12（条件式排程遗漏）**。把开放日、长途到站后的预约和返程出门时间纳入同一交付核对。ETIAS 空正文出现后已有明确降级，保留现有的证据状态。第六轮只复测，所列方案没有改入生产代码。
+
 ## 效果与停止依据
 
-基线到第五轮，普通额度下降 95.9%，模型传输下降 93.8%，可计量 token 下降 92.6%。第三轮第一次交付后，后两轮解决了主线按国家汇总及交付结构被拒这两个问题。第五轮无格式重写，最后一个模型请求用时约 201 秒，整轮仍比第三轮多 2 分 42 秒。提前终止的耗时仅记录判定停止前的观察窗口，单次同题对比也不足以估计平均时延、实际账单或成功率。
+基线到第五轮，普通额度下降 95.9%，模型传输下降 93.8%，可计量 token 下降 92.6%。第三轮第一次交付后，后两轮解决了主线按国家汇总及交付结构被拒这两个问题。第五轮无格式重写，最后一个模型请求用时约 201 秒，整轮仍比第三轮多 2 分 42 秒。第六轮比第五轮少一次模型请求，快 1 分 49 秒，token 再降 34.1%。少一次请求来自该次模型直接提交，生产代码相同。提前终止的耗时仅记录判定停止前的观察窗口，现有样本不足以估计平均时延、实际账单或成功率。
 
-按提前停止条件结束在第五轮。固定任务已在测评边界内形成可用规划稿。剩余问题集中在票务覆盖、护照适用条件和替代路线；补订票级细节还依赖具体日期与旅客资料，再跑同一条开放式输入的边际收益有限。本轮只采样一个模型和一个提示词，每个代码版本一次。多来源查证、强制检查等路径已有针对性回归，尚无本轮的跨任务或跨模型实测结论。
+首次循环在第五轮达到可用规划稿后提前结束。用户追加的第六轮复现了低调用量和正常发布，同时发现跨表预算及日期安排仍有波动。实测只采样一个模型和一个提示词，最终生产版本有两个独立样本。多来源查证、强制检查等路径已有针对性回归，尚无跨任务或跨模型实测结论。
 
 ## 确定性回归
 
@@ -107,6 +121,7 @@
 - 在 `e28e6e7` 上重新构建，并再次直接运行上述 15 个网页场景，全部通过。
 - 最终代码候选 `d53434c` 的三份 TypeScript 配置、590 个 Vitest、同范围 462 个 Gherkin 场景与 50,601 步通过。扩充的 BT_M31 先报红，随后通过 112 步，并核对格式反馈的脱敏和单候选发布。
 - 对九份受影响形式化覆盖清单更新适配器源码指纹，复核 1,107 个登记项。本轮未复跑 TLC。本次配置下的真实模型交付效果由上述实测及独立产物复核给出。
+- 第六轮沿用 `d53434c` 的生产代码及上述回归记录，补验范围为云端真实模型路径与发布产物。
 
 ## 原始证据与复算
 
@@ -119,7 +134,8 @@
 | 3 主笔草案 | [执行摘要](../../reports/europe-live-optimization/03-owner-draft/analysis.log) · [模型记录](../../reports/europe-live-optimization/03-owner-draft/model.jsonl) · [计量](../../reports/europe-live-optimization/03-owner-draft/measurements.json) · [存在偏差的交付样本](../../reports/europe-live-optimization/03-owner-draft/published-0.md) |
 | 4 交付口径 | [执行摘要](../../reports/europe-live-optimization/04-delivery-review/analysis.log) · [模型记录](../../reports/europe-live-optimization/04-delivery-review/model.jsonl) · [阶段草稿](../../reports/europe-live-optimization/04-delivery-review/stage-6.md) · [计量](../../reports/europe-live-optimization/04-delivery-review/measurements.json) |
 | 5 明确交付格式 | [执行摘要](../../reports/europe-live-optimization/05-explicit-delivery/analysis.log) · [模型记录](../../reports/europe-live-optimization/05-explicit-delivery/model.jsonl) · [计量](../../reports/europe-live-optimization/05-explicit-delivery/measurements.json) · [发布样本](../../reports/europe-live-optimization/05-explicit-delivery/published-0.md) · [复核结果](../../reports/europe-live-optimization/05-explicit-delivery/quality-readback.json) |
-| 计量汇总 | [五轮数据](../../reports/europe-live-optimization/rounds.json) |
+| 6 同版本复测 | [执行摘要](../../reports/europe-live-optimization/06-replication/analysis.log) · [模型记录](../../reports/europe-live-optimization/06-replication/model.jsonl) · [计量](../../reports/europe-live-optimization/06-replication/measurements.json) · [发布样本](../../reports/europe-live-optimization/06-replication/published-0.md) · [复核结果](../../reports/europe-live-optimization/06-replication/quality-readback.json) |
+| 计量汇总 | [六轮数据](../../reports/europe-live-optimization/rounds.json) |
 | 验收 | [真实状态机指纹](../../reports/europe-live-optimization/offline/task-machine.sha256) · [最终 Gherkin](../../reports/europe-live-optimization/offline/round05-affected-bdd.log) · [最终 Vitest](../../reports/europe-live-optimization/offline/round05-vitest.log) · [浏览器补验](../../reports/europe-live-optimization/offline/round04-browser.log) · [原生沙箱检查](../../reports/europe-live-optimization/offline/native-sandbox.log) |
 
 在仓库根目录运行以下命令。复算命令仅读取已保存的数据。
@@ -127,10 +143,10 @@
 ```sh
 python3 reports/europe-live-optimization/metrics.py \
   01-baseline 02-bounded-research 03-owner-draft 04-delivery-review \
-  05-explicit-delivery
+  05-explicit-delivery 06-replication
 node --import tsx scripts/execution-measurement.ts \
-  task:f98de1ae-0ef9-487f-851a-670fd7905648 \
-  reports/europe-live-optimization/05-explicit-delivery/task.sqlite
+  task:f5567b43-3c9d-4ae9-b680-d8768095aff1 \
+  reports/europe-live-optimization/06-replication/task.sqlite
 ```
 
 同一云环境复跑时，以相关源码提交为起点，使用 [测评驱动](../../reports/europe-live-optimization/run.py)。驱动每次创建新群聊和 SQLite，仅提交一次固定原句。复跑会产生真实模型调用。
