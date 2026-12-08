@@ -12,15 +12,45 @@ function namedTypesOnly(bindings, options) {
     && bindings.elements.length > 0 && bindings.elements.every(element => element.isTypeOnly);
 }
 
+function runtimeMemberLoader(receiver, member) {
+  const object = ts.skipOuterExpressions(receiver);
+  if (!ts.isIdentifier(object)) return;
+  if (member === 'require' && ['module', 'globalThis'].includes(object.text)) return 'require()';
+  if (member === 'getBuiltinModule' && object.text === 'process') return 'process.getBuiltinModule()';
+}
+
 function runtimeLoader(node) {
   if (node.kind === ts.SyntaxKind.ImportKeyword) return 'import()';
   if (ts.isIdentifier(node) && node.text === 'require' && ts.isInExpressionContext(node)
     && (!ts.isPropertyAccessExpression(node.parent) || node.parent.name !== node)) return 'require()';
-  if ((!ts.isPropertyAccessExpression(node) && !ts.isElementAccessExpression(node)) || !ts.isIdentifier(node.expression)) return;
-  const member = ts.isPropertyAccessExpression(node) ? node.name.text
-    : ts.isStringLiteralLike(node.argumentExpression) ? node.argumentExpression.text : undefined;
-  if (member === 'require' && ['module', 'globalThis'].includes(node.expression.text)) return 'require()';
-  if (member === 'getBuiltinModule' && node.expression.text === 'process') return 'process.getBuiltinModule()';
+  if (ts.isPropertyAccessExpression(node)) return runtimeMemberLoader(node.expression, node.name.text);
+  if (ts.isElementAccessExpression(node) && ts.isStringLiteralLike(node.argumentExpression)) {
+    return runtimeMemberLoader(node.expression, node.argumentExpression.text);
+  }
+}
+
+function destructuredName(node) {
+  if (ts.isComputedPropertyName(node)) {
+    return ts.isStringLiteralLike(node.expression) ? node.expression.text : undefined;
+  }
+  if (ts.isIdentifier(node) || ts.isStringLiteralLike(node)) return node.text;
+}
+
+function destructuredLoader(node) {
+  if (ts.isBindingElement(node) && ts.isObjectBindingPattern(node.parent)) {
+    const declaration = node.parent.parent;
+    if ((ts.isVariableDeclaration(declaration) || ts.isParameter(declaration)) && declaration.initializer) {
+      return runtimeMemberLoader(declaration.initializer, destructuredName(node.propertyName ?? node.name));
+    }
+  }
+  if (ts.isPropertyAssignment(node) || ts.isShorthandPropertyAssignment(node)) {
+    const pattern = node.parent;
+    const assignment = pattern.parent;
+    if (ts.isObjectLiteralExpression(pattern) && ts.isBinaryExpression(assignment) && assignment.left === pattern
+      && assignment.operatorToken.kind === ts.SyntaxKind.EqualsToken) {
+      return runtimeMemberLoader(assignment.right, destructuredName(node.name));
+    }
+  }
 }
 
 function readDependencies(file, options) {
@@ -48,6 +78,14 @@ function readDependencies(file, options) {
   }
 
   function visit(node) {
+    if (ts.isExpressionWithTypeArguments(node)) {
+      const clause = node.parent;
+      // Class inheritance evaluates the expression, while implements, interface heritage and type arguments are erased.
+      if (!ts.isHeritageClause(clause) || (clause.token === ts.SyntaxKind.ExtendsKeyword && ts.isClassLike(clause.parent))) {
+        visit(node.expression);
+      }
+      return;
+    }
     if (ts.isImportDeclaration(node)) {
       const clause = node.importClause;
       if (!clause?.isTypeOnly && (clause?.name || !namedTypesOnly(clause?.namedBindings, options))) {
@@ -75,7 +113,7 @@ function readDependencies(file, options) {
         return;
       }
     }
-    const loader = runtimeLoader(node);
+    const loader = runtimeLoader(node) ?? destructuredLoader(node);
     if (loader) {
       record(node, undefined, `indirect ${loader}`);
       return;

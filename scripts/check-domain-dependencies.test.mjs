@@ -35,13 +35,17 @@ test('pure runtime dependencies and type-only imports and re-exports pass', t =>
   const result = runChecker(t, {
     [prerequisite]: `
       import type { DatabaseSync } from 'node:sqlite';
-      import { type Queue } from './map-scheduling.js';
+      import { type Queue, type Marker } from './map-scheduling.js';
       export { type DatabaseSync } from 'node:sqlite';
       export type * from 'node:sqlite';
       export type Indirect = import('node:sqlite').DatabaseSync;
+      interface View extends Marker<DatabaseSync> {}
+      class Base<T> {}
+      export class ReadyView extends Base<import('node:sqlite').DatabaseSync> implements View {}
       export function ready(queue: Queue, store: DatabaseSync) { return !!queue && !!store; }
     `,
-    [scheduling]: `import { ready } from './read-prerequisite.js'; export type Queue = number[]; export const rule = ready;`,
+    [scheduling]: `import { ready } from './read-prerequisite.js';
+export type Queue = number[]; export interface Marker<T> { marker?: T } export const rule = ready;`,
   });
 
   assert.equal(result.status, 0, result.stderr);
@@ -76,6 +80,32 @@ test('a literal dynamic import follows local dependencies to the I/O module', t 
 
   assert.equal(result.status, 1);
   assert.match(result.stderr, /map-scheduling\.ts:1 import\(\) "\.\/bridge\.cjs" -> src\/task\/bridge\.cts:1 import = require "node:fs": Node built-in/);
+});
+
+test('class heritage evaluates the base expression in declarations and expressions', t => {
+  const result = runChecker(t, {
+    [prerequisite]: `export class FromSqlite extends (process.getBuiltinModule('node:sqlite').DatabaseSync) {}
+export const FromStream = class extends (await import('node:stream')).Readable {};`,
+  });
+
+  assert.equal(result.status, 1, result.stdout);
+  assert.match(result.stderr, /read-prerequisite\.ts:1 process\.getBuiltinModule\(\) "node:sqlite": Node built-in/);
+  assert.match(result.stderr, /read-prerequisite\.ts:2 import\(\) "node:stream": Node built-in/);
+});
+
+test('destructuring built-in loaders is reported as an indirect dependency', t => {
+  const result = runChecker(t, {
+    [scheduling]: "export const load = () => import('./bridge.cjs');",
+    'src/task/bridge.cts': `const { getBuiltinModule: load } = process;
+const { require: fromModule } = module;
+let fromGlobal;
+({ ['require']: fromGlobal } = globalThis);`,
+  });
+
+  assert.equal(result.status, 1, result.stdout);
+  assert.match(result.stderr, /bridge\.cts:1 indirect process\.getBuiltinModule\(\): Runtime module specifier must be a literal/);
+  assert.match(result.stderr, /bridge\.cts:2 indirect require\(\): Runtime module specifier must be a literal/);
+  assert.match(result.stderr, /bridge\.cts:4 indirect require\(\): Runtime module specifier must be a literal/);
 });
 
 test('opaque, aliased and unresolved runtime module loads are all reported', t => {
