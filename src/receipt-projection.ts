@@ -1,6 +1,7 @@
 import { codePointLength, savedPageCodePoints } from './saved-page.js';
 import { cliOutputTruncated, cliTruncationFlags } from './cli-output.js';
 import type { LocalOperation } from './local-operation.js';
+import { savedCommandOutput } from './task/evidence.js';
 import { hostEvidenceReference, readableWebAcquisition, verifiedResourceAcquisition, webAcquisitionError, type HostAcquisition } from './resource-acquisition.js';
 import { cliUsageSupplement } from './catalog-bm25.js';
 import type { CliUsageMetadata } from './cli-catalog.js';
@@ -90,6 +91,7 @@ function localCard(operation: LocalOperation): Record<string, unknown> {
     ...(data.nextCursor === null || typeof data.nextCursor === 'string' ? { nextCursor: data.nextCursor } : {}),
     ...(data.nextOffset === null || typeof data.nextOffset === 'number' ? { nextOffset: data.nextOffset } : {}),
     ...(typeof data.atSavedBoundary === 'boolean' ? { atSavedBoundary: data.atSavedBoundary } : {}),
+    ...(savedCommandOutput(data) ?? { atOutputEnd: data.atOutputEnd, outputCompleteness: data.outputCompleteness }),
     ...(typeof data.atSourceEnd === 'boolean' ? { atSourceEnd: data.atSourceEnd } : {}),
     ...(typeof data.sourceComplete === 'boolean' ? { sourceComplete: data.sourceComplete } : {}),
     ...(data.workspaceText ? { workspaceText: data.workspaceText } : {}),
@@ -186,10 +188,14 @@ function currentToolBody(message: Record<string, unknown>, sources: ReceiptSourc
     const { logId, sessionId, processRecorded, capturedEvidence, invocation, ...body } = data;
     return { ...message, data: body };
   }
-  const evidence = record(data.evidence);
-  if (op.action.type === 'readEvidence' && evidence && typeof data.offset === 'number' && data.offset > 0) {
-    const { logId, sessionId, ...provenance } = evidence;
-    return { ...message, data: { ...data, evidence: provenance } };
+  if (op.action.type === 'readEvidence') {
+    const evidence = record(data.evidence);
+    const output = savedCommandOutput(op.result.data);
+    if (evidence && typeof data.offset === 'number' && data.offset > 0) {
+      const { logId, sessionId, ...provenance } = evidence;
+      return { ...message, data: { ...data, evidence: provenance, ...output } };
+    }
+    if (output) return { ...message, data: { ...data, ...output } };
   }
   return undefined;
 }
