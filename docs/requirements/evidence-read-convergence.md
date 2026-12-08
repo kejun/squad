@@ -52,6 +52,12 @@ WT-04 与 WT-05 补充以 `338e1c8` 为模型基线。分别执行 `env -u MODEL
 
 ## 形式化对应审查
 
+本次命令正文补充以 `9a777cb` 为基线，产品提交为 `2c9e210d59235387c403d45b229785775d97b3d3`。九份覆盖清单核对了 152 个文件。其中 `src/evidence-reader.ts`、`src/model-adapter.ts`、`src/receipt-projection.ts`、`src/runner.ts` 和 `src/task/evidence.ts` 的指纹随产品提交更新，历史 `syncCommit` 保留供 CI 同步检查。
+
+候选页取自当前工作已保存且通过现有授权的回执。回放按来源回执、输出流和范围去重，沿用原码点切分、字节上限、输出预留和缺口判定。输出末尾标记只反映已保存的截断信息。现有读许可、游标推进、计费、请求领取和作答转移仍适用，因此候选范围和边界字段由 BT_L217、BT_L218、BT_L138 和 BT_L187 直接验收。覆盖清单中的模型有限域和负对照继续由 CI 检查。
+
+在接入投影前，对基线用 `env -u MODEL_API_KEY node --import tsx` 分别执行 `tests/evidence-read-convergence-model-fixture.ts`、`tests/tool-action-repair-model-fixture.ts` 和 `tests/evidence-continuation-model-fixture.ts`。产品提交复验这三个入口和 `tests/evidence-operation-alias-model-fixture.ts`，均以 0 退出。关键轨迹包括保存后恢复、重复读取反馈、许可范围、纠错失败和单次收尾。HTTP 回放在基线检出 9 项失败，修复后定向回归的 20 个场景通过。用例取自本地复现并使用受控模型回包，原现场检查点未参与回放。[投影路径](../state-diagrams.md#已保存正文的请求投影)
+
 WT-04 与 WT-05 的补充使用产品提交 `b30ee4e5057ae4124a300e6efa13f57d918d3241`。九份覆盖清单共核对 152 个文件，其中仅 `src/model-adapter.ts` 的指纹由 `da9129752ff24ed9a3f2cc369a9cadef46635a7c08194d54079d5d8f64c570f0` 改为 `a819369723f2142818a744d8d3d022b849c4095bb99cd68951312e79521e3480`。该差分从已授权的工作区快照取路径，沿用原界限、选择顺序、计费、权限和操作意图。已有的有限域、负对照和公平假设适用。CI 对候选指纹运行原检查器并独立读回证据，`syncCommit` 保留历史同步点。提示的可读性及这次纠错失败后实际附上的正文由 Gherkin 请求回放验收。
 
 ERC-FV-01 的源码审查基线为 `b7a91577c8af52448e53175b38f9fa1d2dbdc708`。在接入执行器前，使用 `env -u MODEL_API_KEY node --import tsx tests/evidence-read-convergence-model-fixture.ts` 验证真实 XState，退出码为 0。夹具检查分配范围、新覆盖、重复和超时、收尾领取与计费、重启、停止及显式重试。[状态图](../state-diagrams.md#只读取证进度与一次收尾)
