@@ -8,6 +8,7 @@ import { SqliteStore } from '../../src/store.js';
 import { saveEvidence } from '../helpers.js';
 import { LocalFixture } from '../local-tools-fixture.js';
 import { userMessages, type SchemaRequest } from '../model-request-schema-fixture.js';
+import { assertWorkspaceEvidenceRequest, type SavedWorkspacePage } from '../workspace-evidence-request-assertion.js';
 import type { SpecWorld } from './steps.js';
 
 const longPath = 'long-document.txt';
@@ -19,6 +20,7 @@ const longBody = longFirst + longSecond + longThird;
 const shortBody = '😀é' + '短'.repeat(772) + 'D'.repeat(1_850);
 const privateBody = 'UNASSIGNED_WORKSPACE_EVIDENCE_MUST_STAY_PRIVATE';
 const finalAnswer = { type: 'answer', status: 'success', text: '已核对两个文件的原快照。' };
+const sha256 = (body: string) => createHash('sha256').update(body).digest('hex');
 
 function readWorkspace(path: string) {
   return { type: 'invokeSkill', name: 'system.readWorkspaceText', inputs: { path } };
@@ -58,6 +60,44 @@ class WorkspaceEvidenceRun {
   private get longId() { return this.reads[0]!.id; }
   private get shortId() { return this.reads[1]!.id; }
 
+  private expectedPages(count: 1 | 2 | 3 | 4): SavedWorkspacePage[] {
+    const sources = [
+      { path: longPath, body: longBody, length: 10_312 },
+      { path: shortPath, body: shortBody, length: 2_624 },
+    ] as const;
+    const ranges = [
+      { source: 0, offset: 0, end: 4_000, text: longFirst },
+      { source: 1, offset: 0, end: 2_624, text: shortBody },
+      { source: 0, offset: 4_000, end: 8_000, text: longSecond },
+      { source: 0, offset: 8_000, end: 10_312, text: longThird },
+    ] as const;
+    // These sources were acquired by the assistance work itself. The owner's private receipt was never assigned.
+    const work = this.work;
+    const reads = work.localOperations ?? [];
+    assert(!work.evidenceRefs?.includes(this.privateId));
+    return ranges.slice(0, count).map(({ source, offset, end, text }, index) => {
+      const capture = reads[source];
+      const page = reads[index];
+      const { path, body, length } = sources[source];
+      const version = sha256(body);
+      assert(capture?.action.type === 'readWorkspaceText' && page, `缺少已保存的页 ${path} [${offset}, ${end})`);
+      assert.equal(capture.action.path, path);
+      assert.equal(capture.result?.data.stdout, body);
+      const snapshot = capture.result?.data.workspaceText as { sourceId?: string } | undefined;
+      assert(snapshot?.sourceId, `缺少已保存的来源 ${path}`);
+      assert.partialDeepStrictEqual(snapshot, { path, sourceVersion: version, totalCodePoints: length });
+      const coverage = { sourceId: snapshot.sourceId, sourceVersion: version, start: offset, end,
+        totalCodePoints: length, sourceComplete: true, unit: 'codepoint' };
+      const action = offset === 0 ? { type: 'readWorkspaceText', path }
+        : { type: 'readEvidence', sourceOperationId: capture.id, stream: 'stdout' };
+      assert.partialDeepStrictEqual(page, { status: 'succeeded', action, result: {
+        ok: true, code: offset === 0 ? 'WORKSPACE_TEXT_PAGE' : 'EVIDENCE_PAGE',
+        data: { offset, end, coverage, ...(offset > 0 && { text }) },
+      } });
+      return { operationId: page.id, sourceOperationId: capture.id, stream: 'stdout', offset, end, text, coverage };
+    });
+  }
+
   private runAttempt() {
     const { fixture } = this;
     return fixture.runner(finalAnswer).runOne(fixture.h.room, fixture.h.task, this.workId);
@@ -67,7 +107,7 @@ class WorkspaceEvidenceRun {
     const { fixture } = this;
     fixture.beforeModelResponse = async (request, turn) => {
       if (turn === 2) await Promise.all([unlink(join(fixture.source, longPath)), unlink(join(fixture.source, shortPath))]);
-      if (mode === 'budget' && turn >= 3 && userMessages(request).some(message => message.type === 'saved_evidence_gaps')) {
+      if (mode === 'budget' && turn === 4) {
         this.budgetRequest = turn;
         fixture.replies.push({ type: 'answer', status: 'partial', text: '保存正文超出本轮上下文。' });
         return;
@@ -114,9 +154,9 @@ class WorkspaceEvidenceRun {
     const longSnapshot = long.result?.data.workspaceText;
     const shortSnapshot = short.result?.data.workspaceText;
     assert.partialDeepStrictEqual(longSnapshot, { path: longPath, start: 0, end: 10_312, totalCodePoints: 10_312,
-      sourceVersion: createHash('sha256').update(longBody).digest('hex') });
+      sourceVersion: sha256(longBody) });
     assert.partialDeepStrictEqual(shortSnapshot, { path: shortPath, start: 0, end: 2_624, totalCodePoints: 2_624,
-      sourceVersion: createHash('sha256').update(shortBody).digest('hex') });
+      sourceVersion: sha256(shortBody) });
     const longCursor = long.result?.data.nextCursor;
     const secondCursor = second.result?.data.nextCursor;
     assert.equal(typeof longCursor, 'string');
@@ -141,15 +181,15 @@ class WorkspaceEvidenceRun {
     assert(userMessages(final).some(message => message.type === 'evidence_read_limit'));
     assert.deepEqual(requests.filter(request => userMessages(request).some(message => message.type === 'evidence_read_limit')), [final]);
     assert.equal(this.work.readProgress?.finalization?.requestUsed, true);
-    const pages = [long, second, third, short].map(operation => savedPage(final, operation.id));
-    assert.deepEqual(pages.map(page => page?.text), [longFirst, longSecond, longThird, shortBody]);
-    assert.deepEqual(pages.map(page => page?.sourceOperationId), [long.id, long.id, long.id, short.id]);
-    assert.deepEqual(pages.map(page => [page?.offset, page?.end]), [[0, 4_000], [4_000, 8_000], [8_000, 10_312], [0, 2_624]]);
+    const { gaps } = assertWorkspaceEvidenceRequest(final, this.expectedPages(4), [privateBody]);
+    assert.deepEqual(gaps, []);
   }
 
   assertResumed() {
     const { requests } = this.fixture;
     const first = requests[this.resumedRequest]!;
+    const { gaps } = assertWorkspaceEvidenceRequest(first, this.expectedPages(4), [privateBody]);
+    assert.deepEqual(gaps, []);
     assert.partialDeepStrictEqual(savedPage(first, this.shortId), { untrusted: true, sourceOperationId: this.shortId,
       text: shortBody, offset: 0, end: 2_624, nextCursor: null });
     const denied = this.reads[4]!;
@@ -181,20 +221,46 @@ class WorkspaceEvidenceRun {
     const request = this.fixture.requests[this.budgetRequest];
     assert(request, `应发出包括正文缺口的请求，各次输入字节数 ${this.fixture.requests.map(item =>
       item.messages.reduce((size, message) => size + Buffer.byteLength(message.content), 0)).join('、')}`);
-    const gaps = userMessages(request).find(message => message.type === 'saved_evidence_gaps')?.ranges;
-    assert(Array.isArray(gaps) && gaps.length > 0);
-    for (const range of gaps) {
-      assert([this.longId, this.shortId].includes(range.sourceOperationId));
-      assert.equal(range.stream, 'stdout');
-      const page = this.reads.find(operation => {
-        const source = operation.action.type === 'readEvidence' ? operation.action.sourceOperationId : operation.id;
-        return source === range.sourceOperationId && operation.result?.data.offset === range.offset && operation.result?.data.end === range.end;
-      });
-      assert(page, '缺口应对应已保存的具体范围');
-      assert.equal(savedPage(request, page.id), undefined);
-      assert.equal((toolResult(request, page.id)?.data as { text?: string } | undefined)?.text, undefined);
-      assert.deepEqual(range.coverage, page.result?.data.coverage);
-    }
+    const expected = this.expectedPages(4);
+    const { pages, gaps } = assertWorkspaceEvidenceRequest(request, expected, [privateBody]);
+    assert(pages.length, '预算场景应仍可发送部分正文');
+    const continuationGap = gaps.find(gap => gap.sourceOperationId === this.longId && gap.offset > 0);
+    assert(continuationGap, '预算场景应报告已保存的长文件续页缺口');
+
+    const twoSources = this.fixture.requests[2]!;
+    const firstPages = this.expectedPages(2);
+    assertWorkspaceEvidenceRequest(this.fixture.requests[1]!, this.expectedPages(1), [privateBody]);
+    assertWorkspaceEvidenceRequest(twoSources, firstPages, [privateBody]);
+    assertWorkspaceEvidenceRequest(this.fixture.requests[3]!, this.expectedPages(3), [privateBody]);
+    const originalLong = savedPage(twoSources, this.longId);
+    const longPayload = JSON.stringify(originalLong);
+    const shortPayload = JSON.stringify(toolResult(twoSources, this.shortId));
+    const longWire = twoSources.messages.find(message => message.content === longPayload);
+    const shortWire = twoSources.messages.find(message => message.content === shortPayload);
+    assert(longWire && shortWire, '反例必须来自确实发送了两份正文的同一模型请求');
+    const onlyLong = { messages: twoSources.messages.filter(message => message !== shortWire) };
+    assert.throws(() => assertWorkspaceEvidenceRequest(onlyLong, firstPages), /既未发送正文也未报告缺口/);
+    assert.throws(() => assertWorkspaceEvidenceRequest({ messages: [...onlyLong.messages, longWire] }, firstPages), /正文页重复发送/);
+
+    const wrongVersion = { ...longWire, content: JSON.stringify({ ...originalLong,
+      coverage: { ...firstPages[0]!.coverage, sourceVersion: sha256('长文件之前的版本') } }) };
+    assert.throws(() => assertWorkspaceEvidenceRequest({ messages: twoSources.messages.map(message => message === longWire ? wrongVersion : message) },
+      firstPages), /正文页不属于已保存且获授权的来源、版本和范围/);
+
+    const withoutContinuationGap = { messages: request.messages.flatMap(message => {
+      if (!message.content.startsWith('{"type":"saved_evidence_gaps",')) return [message];
+      const notice = JSON.parse(message.content) as { ranges: typeof gaps };
+      const ranges = notice.ranges.filter(range => range.sourceOperationId !== continuationGap.sourceOperationId
+        || range.offset !== continuationGap.offset);
+      return ranges.length ? [{ ...message, content: JSON.stringify({ ...notice, ranges }) }] : [];
+    }) };
+    assert.throws(() => assertWorkspaceEvidenceRequest(withoutContinuationGap, expected), /既未发送正文也未报告缺口/);
+
+    const { sourceOperationId, stream, offset, end, coverage } = firstPages[0]!;
+    const overlap = { role: 'user', content: JSON.stringify({ type: 'saved_evidence_gaps', ranges: [{ sourceOperationId, stream, offset, end, coverage }] }) };
+    assert.throws(() => assertWorkspaceEvidenceRequest({ messages: [...twoSources.messages, overlap] }, firstPages), /同一范围同时发送正文并报告缺口/);
+    const privateWire = { role: 'user', content: JSON.stringify({ ...originalLong, sourceOperationId: this.privateId }) };
+    assert.throws(() => assertWorkspaceEvidenceRequest({ messages: [...twoSources.messages, privateWire] }, firstPages), /正文页不属于已保存且获授权的来源/);
   }
 
   async close() {
@@ -238,4 +304,4 @@ When('模型上下文无法同时容纳两份文件的全部已保存页面', as
 Then('模型请求应包含正确的首屏、续页和来源范围，综合时应收到两份正文', function (this: SpecWorld) { run(this).assertCloseout(); });
 Then('恢复后的请求应取得已读完的短文件正文且不泄漏未分配来源', function (this: SpecWorld) { run(this).assertResumed(); });
 Then('恢复正文应沿用已保存的快照和读取进度且不另行采集或扣费', function (this: SpecWorld) { run(this).assertNoNewReads(); });
-Then('模型请求应指出未能带入的来源和范围', function (this: SpecWorld) { run(this).assertGap(); });
+Then('模型请求应无重复地带入获准版本的正文并逐一指出未带入的范围', function (this: SpecWorld) { run(this).assertGap(); });

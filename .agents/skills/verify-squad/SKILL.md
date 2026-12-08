@@ -74,7 +74,9 @@ node .agents/skills/verify-squad/scripts/doctor.mjs /absolute/evidence/instance.
 TSX_TSCONFIG_PATH=tests/bdd/tsconfig.json node --import tsx node_modules/@cucumber/cucumber/bin/cucumber.js features --import 'tests/bdd/*.ts' --tags '@BT_U01 or @BT_U02 or @BT_U03 or @BT_U09' --format progress
 ```
 
-`run.json` 另存原场景编号、逐步通过记录、验证脚本摘要和 `dist/web/build-proof.json` 的构建输入/资源摘要。构建前后源码及 HEAD 必须相同；浏览器启动时再次核对源码、bundle 和提交。每张截图必须有实际中文字体 glyphCount 证据。断线使用当前拥有的宿主 PID 的 SIGKILL，重连不重载页面；回执丢失只丢弃已经真实提交的 HTTP 响应，不伪造 API 成功。
+`run.json` 另存原场景编号、逐步通过记录、验证脚本摘要和 `dist/web/build-proof.json` 的构建输入与资源清单。`npm run build` 与 `npm run build:web` 均生成证明，记录源码、入口和执行器、锁文件、依赖补丁、工具链、构建环境变量摘要及产物的路径、大小和 SHA-256。构建前后输入及 HEAD 必须一致，浏览器启动时再次核对。可独立运行 `node .agents/skills/verify-squad/scripts/build-proof.mjs` 校验当前产物。每张截图必须有实际中文字体 glyphCount 证据。断线使用当前拥有的宿主 PID 的 SIGKILL，重连不重载页面；回执丢失只丢弃已经真实提交的 HTTP 响应。
+
+Linux 上运行 `node .agents/skills/verify-squad/scripts/reproduce-build.mjs` 检查离线复现。脚本先用 npm 锁文件预取依赖，再在不同工作路径和启动时间、独立 HOME 与临时目录、无外网路由的环境分别离线安装和执行生产构建。它逐文件比对清单及实际字节，包括构建证明，并验证输入、环境和产物变更会触发相应失败。检查日志及两份证明保存在 `test-results/web-build-reproducibility/`。
 
 故障检出运行 `node .agents/skills/verify-squad/scripts/negative.mjs`。它从当前 HEAD 创建独立 detached worktree，再复制本次工作区的产品源码和验证器，分别破坏产品的输入提示、中途输入、同一状态行、时间线、折叠、来源导航、离线投影和重试身份，每项都需成功构建且被原业务断言检出。恢复原文件后四项须重新全绿。报告、trace、截图、故障摘要和清理结果保存在 `reports/verify-squad-negative/`；不修改当前工作树或用户实例。
 

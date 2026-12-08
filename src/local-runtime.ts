@@ -90,7 +90,6 @@ function privateCliDescription(input: CliDescriptionInput, usage: PrivateCliUsag
 export class LocalRuntime {
   private readonly inventory: ToolInventoryStore;
   get registry() { return this.inventory.registry; }
-  private get cliCatalog() { return this.inventory.cliCatalog; }
   toolInventory(): ToolInventorySnapshot { return this.inventory.snapshot(); }
   private onlyOnHostCliPath(executable: string): boolean {
     const profile = this.options.commandEnv?.[executable];
@@ -266,10 +265,6 @@ export class LocalRuntime {
       data.examples.pop();
     }
     return this.clean({ ok: true, code: 'CLIDEX_USAGE', data });
-  }
-  /** Synchronous metadata only; no filesystem, executable probes, credential reads or process launches. */
-  recommendTools(objective: string) {
-    return { metadataOnly: true as const, cli: this.cliCatalog.recommend(objective), skills: this.registry.recommend(objective) };
   }
   readonly backend: CliBackend;
   readonly journal: CliJournal;

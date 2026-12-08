@@ -27,7 +27,7 @@ import type { DeletionIntent, SavedRoomDeletion } from './room-deletion.machine.
 import { runtimeCleanupPlan } from './runtime-ownership.js';
 import { unconfinedEffectsKey, type LocalResourcePolicy } from './local-resource-policy.js';
 import { modelNetworkDeferred, modelNetworkNeedsSweep } from './task/model-network.js';
-import { readPrerequisiteNeedsSweep } from './task/read-prerequisite.js';
+import { readPrerequisiteNeedsSweep } from './task/read-prerequisite-scheduling.js';
 
 interface StoredTask { version: 1 | 2 | 3; snapshot: unknown }
 const protocolBoundEvents = new Set<TaskEvent['type']>([
@@ -567,7 +567,8 @@ export class TeamEngine {
       }, result => {
         if (!result.ok && event.type === 'RECORD_ACQUISITION' && result.code === 'ACQUISITION_WORK_UNAVAILABLE') return false;
         if (!result.ok && ['BEGIN_READ_FINALIZATION', 'ADMIT_TOOL_CALL', 'OBSERVE_TOOL_CALL', 'READ_PREREQUISITE_CLAIM', 'READ_PREREQUISITE_DEFER'].includes(event.type)) return false;
-        return event.type !== 'CLAIM' || result.ok || !['WORK_BUSY', 'WORK_NOT_PENDING', 'HOST_APPROVAL_REQUIRED', 'WAIT_FOR_BOUNDARY', 'READ_PREREQUISITE_WAIT'].includes(result.code);
+        return event.type !== 'CLAIM' || result.ok || !['WORK_BUSY', 'WORK_NOT_PENDING', 'HOST_APPROVAL_REQUIRED', 'WAIT_FOR_BOUNDARY',
+          'READ_PREREQUISITE_WAIT', 'MODEL_NETWORK_NOT_DUE', 'MODEL_NETWORK_PROBE_PENDING'].includes(result.code);
       });
     }, proof);
   }
@@ -654,7 +655,9 @@ export class TeamEngine {
     const view = this.view(roomId, taskId);
     const item = view?.context.intents.find(i => i.id === intentId);
     if (!item || item.status !== 'pending') return null;
-    const result = this.send(roomId, taskId, { id: `claim:${intentId}:${item.attempt + 1}`, type: 'CLAIM', intentId, at: this.clock(),
+    // Older versions could have stored a transient network denial under the ordinary claim ID.
+    const claimScope = item.modelRetry?.status === 'waiting' ? 'model-retry-claim' : 'claim';
+    const result = this.send(roomId, taskId, { id: `${claimScope}:${intentId}:${item.attempt + 1}`, type: 'CLAIM', intentId, at: this.clock(),
       ...(skillCatalogId && !view?.context.skillCatalogId ? { skillCatalogId } : {}) });
     if (!result.ok || result.duplicate) return null;
     return this.view(roomId, taskId)!.context.intents.find(i => i.id === intentId)!;

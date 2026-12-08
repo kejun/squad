@@ -8,7 +8,7 @@ import { taskProtocolChanged } from './protocol.js';
 import { processingWindow, progressCoordinationAllowed, taskHumanGate, windowExpired } from './resilience.js';
 import { readProgressWake } from './read-progress.js';
 import { modelNetworkClaimProblem, modelNetworkDeferred, modelNetworkWakeTimes } from './model-network.js';
-import { readPrerequisiteClaimProblem, readPrerequisiteWakeTimes } from './read-prerequisite.js';
+import { readPrerequisiteClaimProblem, readPrerequisiteWakeTimes } from './read-prerequisite-scheduling.js';
 
 export const windowExpiryUnobserved = (c: TaskContext) => c.outcome === null && !processingWindow(c).failure;
 

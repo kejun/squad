@@ -202,7 +202,7 @@ export interface DiscussionRound extends Fence {
   stage?: StageRound;
   mapReduce?: MapReducePlan & { inputId: string; assignments: { partitionId: string; target: string; workId?: string; attempt?: number }[];
     sourceRequirements?: Record<string, ResourceRequirement[]>;
-    scheduling?: import('./task/map-scheduling.js').MapSchedulingState;
+    scheduling?: import('./task/map-scheduling-state.js').MapSchedulingState;
     concurrency?: number; queue?: MapPartitionRun[]; summaryLayer?: SummaryLayer;
     resultAggregation?: Record<string, ResultAggregationGroup> };
   id: string; request: string; targets: string[];

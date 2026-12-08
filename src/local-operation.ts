@@ -1,4 +1,5 @@
 import { maximumTimeoutMs } from './budget-defaults.js';
+import { localPhysicalPending, localUnsettled } from './local-operation-state.js';
 import { artifactForWork } from './task/delivery.js';
 import { hostSessionMatches } from './host-session.js';
 import { evidencePageFeedback, evidenceSource, selectEvidenceReadPosition, type EvidenceStream } from './task/evidence.js';
@@ -11,12 +12,14 @@ import { savedPageCursor } from './saved-page.js';
 import { cliTruncationFlags } from './cli-output.js';
 /** Persisted child-operation contract. This module has no filesystem, process or network I/O. */
 import { localEnabled, type Intent, type TaskContext, type TaskEvent, type TeamConfig } from './types.js';
+export { localAwaitingApproval, localPhysicalPending, localUnsettled } from './local-operation-state.js';
 export { localEnabled } from './types.js';
 
 export type LocalAction =
   | { type: 'verifyWorkspace'; expectedRevision: string }
   | { type: 'readArtifact'; artifactId: string; cursor?: string }
-  | { type: 'readEvidence'; sourceOperationId: string; stream: EvidenceStream; cursor?: string | null; position?: 'next' }
+  | ({ type: 'readEvidence'; sourceOperationId: string; stream: EvidenceStream }
+    & ({ cursor?: string | null; position?: never } | { position: 'next'; cursor?: never }))
   | { type: 'readWorkspaceText'; path: string; start?: number; end?: number }
   | { type: 'saveEvidenceArtifact'; sourceEvidenceId: string; expectedContentHash: string; name: string }
   | { type: 'discoverHost'; commands?: string[]; query?: string; terms?: string[]; cursor?: string }
@@ -216,9 +219,6 @@ function projectCheckpointMessage(work: Intent, message: LocalMessage): LocalMes
 function checkpointWithinLimit(work: Intent, messages: LocalMessage[]): boolean {
   return JSON.stringify(messages.map(message => projectCheckpointMessage(work, message))).length <= 1_900_000;
 }
-export const localAwaitingApproval = (work: Intent) => work.localOperations?.some(op => op.status === 'awaitingApproval') ?? false;
-export const localUnsettled = (work: Intent) => localAwaitingApproval(work) || (work.localOperations?.some(op => ['queued', 'claimed', 'running', 'cancelling', 'uncertain'].includes(op.status)) ?? false);
-export const localPhysicalPending = (work: Intent) => work.localOperations?.some(op => ['claimed', 'running', 'cancelling', 'uncertain'].includes(op.status)) ?? false;
 export const localWorkspaceWaiting = (work: Intent) => work.localOperations?.some(op => op.status === 'queued' && op.workspaceWait !== undefined) ?? false;
 export const taskResourceWaiting = (c: TaskContext) => !c.stopped && c.outcome === null && c.intents.some(work => work.kind !== 'cancel'
   && work.epoch === c.epoch && work.goalVersion === c.goalVersion && ['pending', 'inflight'].includes(work.status) && localWorkspaceWaiting(work));

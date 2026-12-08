@@ -2,6 +2,8 @@ name: CI
 
 on:
   pull_request:
+  merge_group:
+    types: [checks_requested]
   push:
     branches: [main]
   workflow_dispatch:
@@ -96,11 +98,13 @@ jobs:
     name: Complete verification
     if: github.event_name != 'workflow_dispatch' || (!inputs.formal_only && inputs.vitest_files == '' && inputs.bdd_tags == '')
     runs-on: ubuntu-22.04
-    timeout-minutes: 20
+    # A full verification includes the browser suite and two isolated production builds.
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
+          ref: ${{ github.sha }}
       - uses: actions/setup-node@v4
         with:
           node-version: '24.22.1'
@@ -118,10 +122,13 @@ jobs:
           echo "SQUAD_PLAYWRIGHT_MODULE=$RUNNER_TEMP/squad-browser/node_modules/playwright/index.mjs" >> "$GITHUB_ENV"
           fc-match ":charset=4e2d"
       - name: Verify real sandbox boundaries
+        id: sandbox
         run: npm run verify:local-sandbox
       - name: Verify native sandbox copies can execute concurrently
+        id: sandbox_concurrency
         run: node --import tsx tests/local-resource-sandbox-acceptance.ts
       - name: Verify resilience and deletion state models
+        id: model_resilience
         run: |
           node --import tsx tests/task-resilience-model-fixture.ts
           node --import tsx tests/window-expiry-model-fixture.ts
@@ -136,21 +143,32 @@ jobs:
           node --import tsx tests/room-deletion-model-fixture.ts
           node --import tsx tests/process-supervisor-model-gate.ts
       - name: Verify tool repair and execution summary state models
+        id: model_tool_repair
         run: |
           node --import tsx tests/tool-action-repair-model-fixture.ts
           node --import tsx tests/execution-summary-model-fixture.ts
       - name: Verify input intent state model
+        id: model_input_intent
         run: node --import tsx tests/internal-okr-model-fixture.ts
       - name: Type checks, all tests, Gherkin and coverage
+        id: complete_check
         run: npm run check
+      - name: Verify merge gate controls
+        id: gate_controls
+        run: node --test scripts/verify-merge-gate.test.mjs
       - name: Verify composition fault detection and evidence
+        id: composition_controls
         run: |
           node tests/preparation-composition-controls.mjs
           node tests/preparation-composition-readback.mjs
           node tests/model-session-composition-controls.mjs
           node tests/model-session-composition-readback.mjs reports/kej-108-model-session test-results/cucumber.json
       - name: Production build
+        id: production_build
         run: npm run build
+      - name: Reproduce dist/web in two offline environments
+        id: offline_rebuild
+        run: node .agents/skills/verify-squad/scripts/reproduce-build.mjs
       - name: Retain verification reports
         if: always()
         uses: actions/upload-artifact@v4
@@ -161,16 +179,27 @@ jobs:
             reports/
           if-no-files-found: warn
           retention-days: 14
+      - name: Record complete verification for the checked commit
+        env:
+          GATE_STEPS: ${{ toJSON(steps) }}
+        run: node scripts/verify-merge-gate.mjs --receipt verify
+      - uses: actions/upload-artifact@v4
+        with:
+          name: merge-gate-verify-${{ github.run_attempt }}
+          path: test-results/merge-gate-receipt/receipt.json
+          if-no-files-found: error
+          retention-days: 14
 
   browser-controls:
     name: Browser fault detection
     if: github.event_name != 'workflow_dispatch' || (!inputs.formal_only && inputs.vitest_files == '' && inputs.bdd_tags == '')
     runs-on: ubuntu-22.04
-    timeout-minutes: 15
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
+          ref: ${{ github.sha }}
       - uses: actions/setup-node@v4
         with:
           node-version: '24.22.1'
@@ -188,34 +217,52 @@ jobs:
           echo "SQUAD_PLAYWRIGHT_MODULE=$RUNNER_TEMP/squad-browser/node_modules/playwright/index.mjs" >> "$GITHUB_ENV"
           fc-match ":charset=4e2d"
       - name: Verify real sandbox boundaries
+        id: sandbox
         run: npm run verify:local-sandbox
       - name: Verify original browser contracts detect faults
+        id: browser_mutants
         # The checker builds every mutant and the restored source in its own worktree.
         run: node .agents/skills/verify-squad/scripts/negative.mjs
       - name: Verify shared agent prompt injection fault detection
+        id: shared_agent_mutants
         run: |
           node tests/shared-agent-behavior-negative.mjs
           node --import tsx tests/shared-agent-behavior-live.ts --self-check
       - name: Verify crash and response-limit fault detection
+        id: crash_mutants
         run: |
           node --import tsx scripts/verify-local-crash.ts --negative-controls
           node --import tsx scripts/verify-local-crash.ts
           node --import tsx scripts/verify-sqlite-crash.ts
           node tests/model-response-limit-negative.mjs
+      - name: Verify authorization, crash recovery and receipt fault detection
+        id: authorized_effect_controls
+        env:
+          MODEL_BASE_URL: http://127.0.0.1:1/v1
+          MODEL_NAME: crash-fixture
+          MODEL_NO_AUTH: 'true'
+        run: node --import tsx scripts/verify-local-crash.ts --authorized-negative-controls
       - name: Verify resilience fault detection and bounded resource stability
+        id: resilience_mutants
         run: |
           node tests/resilience-negative-controls.mjs
+          node tests/shard-retry-negative-controls.mjs
           node --expose-gc --import tsx tests/resilience-soak.ts
           node --import tsx tests/tool-bootstrap-acceptance.ts
       - name: Verify complete tool inventory and selection fault detection
+        id: inventory_mutants
         run: |
           node tests/tool-inventory-negative-controls.mjs
           node tests/tool-experience-negative-controls.mjs
           node tests/cli-input-evidence-negative-controls.mjs
       - name: Verify independent web and service composition faults
+        id: composition_mutants
         run: |
           node tests/web-composition-negative.mjs
           node tests/service-composition-negative.mjs
+      - name: Verify evidence delivery and publication fault detection
+        id: evidence_publication_controls
+        run: node tests/evidence-publication-negative-controls.mjs
       - name: Retain browser fault detection reports
         if: always()
         uses: actions/upload-artifact@v4
@@ -234,6 +281,16 @@ jobs:
             reports/
             test-results/
           if-no-files-found: warn
+          retention-days: 14
+      - name: Record browser controls for the checked commit
+        env:
+          GATE_STEPS: ${{ toJSON(steps) }}
+        run: node scripts/verify-merge-gate.mjs --receipt browser-controls
+      - uses: actions/upload-artifact@v4
+        with:
+          name: merge-gate-browser-controls-${{ github.run_attempt }}
+          path: test-results/merge-gate-receipt/receipt.json
+          if-no-files-found: error
           retention-days: 14
 
   formal:
@@ -262,6 +319,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
+          ref: ${{ github.sha }}
       - uses: actions/setup-node@v4
         with:
           node-version: '24.22.1'
@@ -273,13 +331,16 @@ jobs:
       - name: Install locked dependencies
         run: npm ci
       - name: Check complete formal slice
+        id: formal_check
         run: python3 .agents/skills/verify-squad-${{ matrix.slice }}/scripts/check.py
       - name: Independently read back formal evidence
+        id: formal_readback
         run: |
           for evidence in reports/verify-squad-${{ matrix.slice }}/*/; do
             python3 .agents/skills/verify-squad-${{ matrix.slice }}/scripts/check.py --verify-evidence "$evidence"
           done
       - name: Verify delivery evidence rejects self-consistent omissions
+        id: delivery_controls
         if: matrix.slice == 'delivery'
         run: |
           for evidence in reports/verify-squad-delivery/*/; do
@@ -293,6 +354,16 @@ jobs:
           name: formal-verification-${{ matrix.slice }}-${{ github.sha }}
           include-hidden-files: true
           path: reports/verify-squad-*/
+          if-no-files-found: error
+          retention-days: 14
+      - name: Record the formal slice for the checked commit
+        env:
+          GATE_STEPS: ${{ toJSON(steps) }}
+        run: node scripts/verify-merge-gate.mjs --receipt "formal-${{ matrix.slice }}"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: merge-gate-formal-${{ matrix.slice }}-${{ github.run_attempt }}
+          path: test-results/merge-gate-receipt/receipt.json
           if-no-files-found: error
           retention-days: 14
 
@@ -320,6 +391,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
+          ref: ${{ github.sha }}
       - uses: actions/setup-node@v4
         with:
           node-version: '24.22.1'
@@ -337,10 +409,13 @@ jobs:
       - name: Install locked dependencies
         run: npm ci
       - name: Check complete finite domain and implementation correspondence
+        id: composition_check
         run: python3 "${{ matrix.checker }}" --evidence "reports/ci-${{ matrix.slice }}"
       - name: Independently read back retained evidence
+        id: composition_readback
         run: python3 "${{ matrix.checker }}" --verify-evidence "reports/ci-${{ matrix.slice }}"
       - name: Verify evidence readers reject missing and truncated proof
+        id: composition_controls
         if: matrix.slice == 'handoff' || matrix.slice == 'local-effects' || matrix.slice == 'host-retry'
         run: python3 tests/local-effects-formal-readback-controls.py --checker "${{ matrix.checker }}" --proof "reports/ci-${{ matrix.slice }}" --evidence "reports/ci-reader-controls-${{ matrix.slice }}"
       - name: Retain composition verification evidence
@@ -352,3 +427,40 @@ jobs:
           path: reports/
           if-no-files-found: error
           retention-days: 14
+      - name: Record the composition slice for the checked commit
+        env:
+          GATE_STEPS: ${{ toJSON(steps) }}
+        run: node scripts/verify-merge-gate.mjs --receipt "composition-${{ matrix.slice }}"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: merge-gate-composition-${{ matrix.slice }}-${{ github.run_attempt }}
+          path: test-results/merge-gate-receipt/receipt.json
+          if-no-files-found: error
+          retention-days: 14
+
+  merge-gate:
+    name: Squad merge gate
+    needs: [verify, browser-controls, formal-checks, formal-composition]
+    if: always()
+    runs-on: ubuntu-22.04
+    timeout-minutes: 5
+    env:
+      GATE_FULL: ${{ github.event_name != 'workflow_dispatch' || (!inputs.formal_only && inputs.vitest_files == '' && inputs.bdd_tags == '') }}
+      GATE_RESULTS: ${{ toJSON(needs) }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          ref: ${{ github.sha }}
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24.22.1'
+      - name: Collect receipts from this workflow attempt
+        if: env.GATE_FULL == 'true'
+        uses: actions/download-artifact@v4
+        with:
+          pattern: merge-gate-*-${{ github.run_attempt }}
+          path: test-results/merge-gate
+      - name: Require the complete set of successful checks for this commit
+        if: always()
+        run: node scripts/verify-merge-gate.mjs test-results/merge-gate
