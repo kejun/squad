@@ -329,13 +329,13 @@ function restoreEvidencePages(service: ModelService, messages: ModelMessage[], o
     counts.set(source, order + 1);
     if (visible?.operationId === page.operationId && visible.ok === true && visible.data?.text === page.text) return [];
     const body: ModelMessage = { role: 'user', content: JSON.stringify(page) };
-    return [{ body, order, range: { sourceOperationId, stream, offset, end, coverage } }];
+    return [{ body, order, range: { sourceOperationId, stream, offset, end, coverage, path: page.workspaceText?.path } }];
   }).sort((a, b) => a.order - b.order);
   if (!candidates.length) return;
 
   const gaps = (missing: typeof candidates): ModelMessage[] => missing.length ? [{
     role: 'user', content: JSON.stringify({ type: 'saved_evidence_gaps', readOnly: true, ranges: missing.map(item => item.range),
-      instruction: 'These saved ranges could not fit in this request. Continue from the first unread position if allowed. If the omitted ranges are needed for your result, report the specific gap.' }),
+      instruction: 'These saved ranges could not fit in this request. Continue from the first unread position if allowed. If the omitted ranges are needed for your result, report the source and range. For workspace files, use path and the code-point range in coverage.start and coverage.end.' }),
   }] : [];
   const fits = (extra: ModelMessage[]) => extra.reduce((bytes, message) => bytes + Buffer.byteLength(message.content), 0) <= savedContextTextLimit
     && !exceedsFixedContext(service, [...messages, ...extra]);
@@ -351,7 +351,10 @@ function restoreEvidencePages(service: ModelService, messages: ModelMessage[], o
     const notice = gaps([...missing]);
     appended.push(...notice);
     if (!fits(appended)) {
-      const ranges = [...missing].map(({ range }) => `${range.sourceOperationId} ${range.stream} [${range.offset}, ${range.end})`);
+      const ranges = [...missing].map(({ range }) => {
+        const coverage = range.coverage as { start?: number; end?: number } | undefined;
+        return `${range.path ?? range.sourceOperationId} ${range.stream} [${coverage?.start ?? range.offset}, ${coverage?.end ?? range.end})`;
+      });
       throw new WorkFailure(`模型上下文无法容纳以下已保存正文范围：${ranges.join('、')}。`, false, false, undefined, 'SAVED_EVIDENCE_CONTEXT_LIMIT');
     }
   }
