@@ -1,42 +1,136 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { execFileSync } from 'node:child_process';
-import { existsSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
-import { join, relative, resolve } from 'node:path';
+import { cpSync, lstatSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { join, relative, resolve, sep } from 'node:path';
 import { pathToFileURL } from 'node:url';
 
+const proofPath = 'dist/web/build-proof.json';
+const inputPaths = [
+  'package.json', 'package-lock.json', '.npmrc', 'patches', 'packages',
+  'tsconfig.json', 'team.config.ts', 'src', 'examples', 'scripts', 'web',
+  '.agents/skills/verify-squad/scripts/build-proof.mjs',
+];
+const optionalInputs = new Set(['.npmrc']);
+const buildScripts = new Set(['build.mjs', 'check-runner.mjs', 'patch-sandbox-runtime.mjs']);
 const hash = bytes => createHash('sha256').update(bytes).digest('hex');
+const stat = path => lstatSync(path, { throwIfNoEntry: false });
+
 function files(root, path) {
-  if (!existsSync(join(root, path))) return [];
-  if (statSync(join(root, path)).isFile()) return [path];
-  return readdirSync(join(root, path)).sort().flatMap(name => files(root, join(path, name)));
+  const info = stat(join(root, path));
+  if (info?.isDirectory()) {
+    return readdirSync(join(root, path)).sort().flatMap(name => files(root, join(path, name)));
+  }
+  assert(info?.isFile(), `Expected a regular file or directory: ${path}`);
+  return [path];
 }
+
+function describe(root, path, prefix = '.') {
+  const bytes = readFileSync(join(root, path));
+  return { path: relative(prefix, path).split(sep).join('/'), bytes: bytes.length, sha256: hash(bytes) };
+}
+
 function sourceInputs(root) {
-  const paths = ['src', 'web/src', 'web/public', 'web/index.html', 'web/vite.config.ts', 'web/tsconfig.json', 'scripts/web.ts',
-    'packages/inspector-transport/index.mjs', 'packages/inspector-transport/index.d.mts', 'packages/inspector-transport/package.json',
-    'team.config.ts', 'tsconfig.json', 'package.json', 'package-lock.json', 'scripts/build.mjs', '.agents/skills/verify-squad/scripts/build-proof.mjs'];
-  return paths.flatMap(path => files(root, path)).map(path => ({ path, sha256: hash(readFileSync(join(root, path))) }));
+  return inputPaths
+    .filter(path => !optionalInputs.has(path) || stat(join(root, path)))
+    .flatMap(path => {
+      const paths = files(root, path);
+      if (path !== 'scripts') return paths;
+      return paths.filter(file => file.endsWith('.ts') || buildScripts.has(relative(path, file)));
+    })
+    .map(path => describe(root, path));
 }
+
+export function copyBuildInputs(root, destination) {
+  assert.notEqual(resolve(root), resolve(destination), 'Use an isolated build checkout');
+  for (const path of inputPaths) {
+    const source = join(root, path);
+    const target = join(destination, path);
+    rmSync(target, { recursive: true, force: true });
+    if (stat(source)) cpSync(source, target, { recursive: true, verbatimSymlinks: true });
+  }
+}
+
 function bundles(root) {
-  return files(root, 'dist/web').filter(path => !path.endsWith('/build-proof.json')).map(path => ({ path: relative('dist/web', path), sha256: hash(readFileSync(join(root, path))) }));
+  return files(root, 'dist/web')
+    .filter(path => path !== join('dist/web', 'build-proof.json'))
+    .map(path => describe(root, path, 'dist/web'));
 }
-export function captureSource(root = process.cwd()) {
+
+function buildVariables(env) {
+  return Object.keys(env).filter(key =>
+    key.startsWith('VITE_') || ['NODE_ENV', 'SOURCE_DATE_EPOCH'].includes(key)
+  ).sort().map(key => [key, env[key]]);
+}
+
+// The compilers use absolute Node paths and locked packages. Do not pass
+// ambient loaders, executable overrides, or user credentials to the build.
+export function buildEnvironment(env = process.env) {
+  const paths = ['PATH', 'Path', 'SystemRoot', 'TMPDIR', 'TEMP', 'TMP'];
+  return Object.fromEntries([
+    ...paths.filter(key => env[key] !== undefined).map(key => [key, env[key]]),
+    ...buildVariables(env),
+    ['TZ', 'UTC'], ['LC_ALL', 'C'],
+  ]);
+}
+
+function toolchain(root) {
+  const installers = process.platform === 'win32'
+    ? [process.execPath, [join(process.execPath, '..', 'node_modules/npm/bin/npm-cli.js'), '--version']]
+    : ['npm', ['--version']];
+  const packages = ['typescript', 'vite', '@vitejs/plugin-react', 'esbuild', 'rollup'];
+  return {
+    node: process.version,
+    platform: process.platform,
+    arch: process.arch,
+    libc: process.report.getReport().header.glibcVersionRuntime ?? null,
+    npm: execFileSync(installers[0], installers[1], { cwd: root, encoding: 'utf8' }).trim(),
+    packages: packages.map(name => {
+      const manifest = readFileSync(join(root, 'node_modules', name, 'package.json'));
+      return { name, version: JSON.parse(manifest).version, sha256: hash(manifest) };
+    }),
+  };
+}
+
+export function captureSource(root = process.cwd(), env = process.env) {
   const inputs = sourceInputs(root);
-  return { source: execFileSync('git', ['rev-parse', 'HEAD'], { cwd: root, encoding: 'utf8' }).trim(), sourceInputSha256: hash(JSON.stringify(inputs)), inputs };
+  const tools = toolchain(root);
+  const environment = Object.fromEntries(buildVariables(env).map(([key, value]) => [key, hash(value)]));
+  const source = execFileSync('git', ['rev-parse', 'HEAD'], { cwd: root, encoding: 'utf8' }).trim();
+  return {
+    source,
+    sourceInputSha256: hash(JSON.stringify({ inputs, toolchain: tools, environment })),
+    inputs, toolchain: tools, environment,
+  };
 }
-export function recordBuild(root = process.cwd(), before = undefined) {
+
+export function recordBuild(root, before) {
   const current = captureSource(root);
-  if (before) assert.deepEqual(current, before, 'Source changed during build; rebuild from stable inputs');
-  const proof = { ...current, bundles: bundles(root), builtAt: new Date().toISOString() };
-  assert(proof.bundles.length > 1, 'A production web bundle must exist');
-  writeFileSync(join(root, 'dist/web/build-proof.json'), JSON.stringify(proof, null, 2));
+  assert.deepEqual(current, before, 'Build inputs changed during build; rebuild from stable inputs');
+  const proof = { ...current, bundles: bundles(root) };
+  assert(proof.bundles.length > 1 && proof.bundles.some(file => file.path === 'index.html'), 'A production web bundle must exist');
+  const temporaryProof = join(root, 'dist', `web-build-proof-${process.pid}.tmp`);
+  try {
+    writeFileSync(temporaryProof, JSON.stringify(proof, null, 2) + '\n', { flag: 'wx' });
+    renameSync(temporaryProof, join(root, proofPath));
+  } finally {
+    rmSync(temporaryProof, { force: true });
+  }
   return proof;
 }
-export function verifyBuild(root = process.cwd()) {
-  const proof = JSON.parse(readFileSync(join(root, 'dist/web/build-proof.json'), 'utf8'));
-  assert.equal(proof.source, execFileSync('git', ['rev-parse', 'HEAD'], { cwd: root, encoding: 'utf8' }).trim(), 'Build must belong to this source commit; run npm run build');
-  assert.equal(proof.sourceInputSha256, hash(JSON.stringify(sourceInputs(root))), 'Build inputs changed; run npm run build');
-  assert.deepEqual(proof.bundles, bundles(root), 'Built assets changed after the recorded build');
-  return proof;
+
+export function verifyBuild(root = process.cwd(), env = process.env) {
+  const path = join(root, proofPath);
+  assert(stat(path)?.isFile(), 'Production web build proof is missing; run npm run build');
+  const { bundles: recordedBundles, ...recordedInputs } = JSON.parse(readFileSync(path, 'utf8'));
+  const actualInputs = captureSource(root, env);
+  assert.equal(recordedInputs.source, actualInputs.source, 'Build must belong to this source commit; run npm run build');
+  assert.deepEqual(recordedInputs, actualInputs, 'Build inputs changed; run npm run build');
+  assert.deepEqual(recordedBundles, bundles(root), 'Built assets changed after the recorded build');
+  return { ...recordedInputs, bundles: recordedBundles };
 }
-if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) recordBuild();
+
+if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
+  const proof = verifyBuild();
+  console.log(`Verified ${proof.bundles.length} production web files at ${proof.source}`);
+}

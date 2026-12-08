@@ -17,7 +17,7 @@
   },
   "files": {
     "package-lock.json": "e9ca64122ae0513557d986c170a4fdcf2bbb028736a1d5078718b0c63323ee7c",
-    "package.json": "737015fdb8833bac4d8d8cc77f57e17396dc084073baaefd8cd964c59056dbe6",
+    "package.json": "4533e262fb23be8ed6ef13485d4f8e6b47700c0bc06152614fa230af3948cee2",
     "src/acquisition-readers.ts": "657c07d24c9efd59eddd721715a7c9021a3b020865367a13d90de729a21fa1bd",
     "src/agent-behavior.ts": "992067470792d027f09f78fd0d012aa2cec5f4ac664045fc1860c04079ce5642",
     "src/artifact-request.ts": "1639e0e36d9512d4aeea03a645a56272132a3c2ea3fd4b04cd33921d59dcbe4a",

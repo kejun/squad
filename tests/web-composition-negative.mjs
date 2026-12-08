@@ -3,7 +3,7 @@ import { spawnSync, execFileSync } from 'node:child_process';
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { tmpdir } from 'node:os';
-import { captureSource } from '../.agents/skills/verify-squad/scripts/build-proof.mjs';
+import { captureSource, copyBuildInputs } from '../.agents/skills/verify-squad/scripts/build-proof.mjs';
 
 const root = process.cwd();
 const evidence = resolve(process.argv[2] ?? join(root, 'reports/verify-web-composition-negative', new Date().toISOString().replaceAll(':', '-') + '-' + process.pid));
@@ -36,7 +36,8 @@ function broken(name, file, mutate, probe, marker, needsBuild = true) {
 }
 try {
   execFileSync('git', ['worktree', 'add', '--detach', checkout, 'HEAD'], { cwd: root, stdio: 'pipe' });
-  for (const path of ['src', 'web', 'scripts', 'team.config.ts', 'tsconfig.json', 'package.json', 'package-lock.json', '.agents/skills/verify-squad/scripts']) cpSync(join(root, path), join(checkout, path), { recursive: true });
+  copyBuildInputs(root, checkout);
+  cpSync(join(root, '.agents/skills/verify-squad/scripts'), join(checkout, '.agents/skills/verify-squad/scripts'), { recursive: true });
   cpSync(join(root, 'tests/inspector-generation-fixture.ts'), join(checkout, 'tests/inspector-generation-fixture.ts'));
   symlinkSync(join(root, 'node_modules'), join(checkout, 'node_modules'), 'dir');
   broken('clear-all-room-identities', 'web/src/App.tsx', body => replaceOnce(body, '      delete sendIdentities.current[targetRoom];', '      sendIdentities.current = {};'),

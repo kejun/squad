@@ -4,6 +4,7 @@ import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
+import { copyBuildInputs } from './build-proof.mjs';
 
 // Mutations live only in an owned detached worktree. The acceptance assertions
 // and controlled provider remain unchanged in every counterexample.
@@ -53,9 +54,8 @@ try {
   assert.equal(added.status, 0, added.stderr);
   // Verify the current checkout during an uncommitted repair as well as clean CI.
   // The browser build proof retains the exact copied inputs and working-tree diff.
-  for (const path of ['src', 'web', 'scripts', 'team.config.ts', 'tsconfig.json', 'package.json', 'package-lock.json', '.agents/skills/verify-squad/scripts']) {
-    cpSync(join(root, path), join(directory, path), { recursive: true });
-  }
+  copyBuildInputs(root, directory);
+  cpSync(join(root, '.agents/skills/verify-squad/scripts'), join(directory, '.agents/skills/verify-squad/scripts'), { recursive: true });
   symlinkSync(resolve('node_modules'), join(directory, 'node_modules'), 'dir');
   for (const test of selected) {
     const folder = join(evidence, test.name);
