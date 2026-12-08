@@ -195,6 +195,17 @@ Then('工作应有界地报告阻塞，保留已读证据且不再执行命令',
   assert.equal(f.h.view().phase, 'coordinating');
   assert.equal(context.intents.filter(work => work.kind === 'facilitator' && work.status === 'pending').length, 1);
 });
+Then('主笔的最后收尾请求应提供交付口径和适用条件核对指引', function(this: SpecWorld) {
+  const f = runs.get(this)!;
+  const system = f.requests[0]!.messages[0]!.content;
+  const closeout = JSON.parse(f.requests.at(-1)!.messages.at(-1)!.content);
+  for (const prompt of [system, String(closeout.instruction)]) {
+    assert.match(prompt, /show the country-by-country night totals/i);
+    assert.match(prompt, /add the nights from every city in each country/i);
+    assert.match(prompt, /distinguish tickets included in a pass from fares that only receive a discount/i);
+    assert.match(prompt, /official lookup step when traveler details or currently applicable evidence are missing/i);
+  }
+});
 
 Given('目录已确认某个命令属于宿主环境', function(this: SpecWorld) { hostEntries.set(this, { ...hostInventoryEntry }); });
 When('模型以「{word}」申请该命令且用户「{word}」', { timeout: 15000 }, async function(this: SpecWorld, selection: string, decision: string) {
