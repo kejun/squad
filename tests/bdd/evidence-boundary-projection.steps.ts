@@ -14,10 +14,11 @@ const derivedText = `🗂前${derivedBody}${derivedTail}`;
 const replacedText = 'REPLACED_AFTER_WORKSPACE_CAPTURE';
 const protectedText = 'BOUNDARY_FIXTURE_UNAUTHORIZED_BODY';
 const originalText = ['甲', '乙', '丙', '丁', '戊', '己'].map(section => section.repeat(4_000)).join('') + '从未保存的原始末尾';
+const completeOutput = 'A'.repeat(4_000) + 'B'.repeat(4_000) + 'C'.repeat(1_003);
 const captureScript = 'capture-original.cjs';
 const finalAnswer = { type: 'answer', text: '已核查有权访问的证据范围。' };
 
-type Source = '已冻结的派生工作区文件' | '已截断的原文采集' | '未获授权的工作区文件';
+type Source = '已冻结的派生工作区文件' | '未截断的命令输出' | '已截断的原文采集' | '未获授权的工作区文件';
 interface Scenario { fixture: LocalFixture; source: Source; ownerId: string }
 const scenarios = new WeakMap<SpecWorld, Scenario>();
 
@@ -46,8 +47,9 @@ Given('成员请求查读「{word}」', async function (this: SpecWorld, source:
   if (source === '已冻结的派生工作区文件') {
     await mkdir(join(fixture.source, '.tmp'), { recursive: true });
     await writeFile(join(fixture.source, derivedPath), derivedText);
-  } else if (source === '已截断的原文采集') {
-    await writeFile(join(fixture.source, captureScript), `process.stdout.write(${JSON.stringify(originalText)});`);
+  } else if (source === '已截断的原文采集' || source === '未截断的命令输出') {
+    const commandOutput = source === '未截断的命令输出' ? completeOutput : originalText;
+    await writeFile(join(fixture.source, captureScript), `process.stdout.write(${JSON.stringify(commandOutput)});`);
   } else {
     assert.equal(source, '未获授权的工作区文件');
     await writeFile(join(fixture.source, '.env'), protectedText);
@@ -56,7 +58,7 @@ Given('成员请求查读「{word}」', async function (this: SpecWorld, source:
 
 When('宿主查读并将该证据投影给模型', { timeout: 30_000 }, async function (this: SpecWorld) {
   const { fixture, source, ownerId } = scenario(this);
-  if (source === '已截断的原文采集') {
+  if (source === '已截断的原文采集' || source === '未截断的命令输出') {
     fixture.beforeModelResponse = async (request, turn) => {
       if (turn === 0) {
         fixture.replies.push({ type: 'runCli', executable: 'node', args: [captureScript] });
@@ -70,6 +72,8 @@ When('宿主查读并将该证据投影给模型', { timeout: 30_000 }, async fu
       const cursor = previous?.code === 'EVIDENCE_PAGE' ? record(previous.data).nextCursor : undefined;
       if (turn === 1 || typeof cursor === 'string') {
         fixture.replies.push({ type: 'readEvidence', sourceOperationId, stream: 'stdout', ...(cursor ? { cursor } : {}) });
+      } else if (source === '未截断的命令输出' && cursor === null) {
+        fixture.replies.push({ type: 'readEvidence', sourceOperationId, stream: 'stdout', position: 'next' });
       }
     };
   } else {
@@ -125,6 +129,17 @@ Then('应给出「{word}」', function (this: SpecWorld, conclusion: string) {
     assert.equal(saved?.result?.data.stdout, derivedBody + derivedTail);
     assert(fixture.requests.every(request => request.messages.every(message => !message.content.includes(replacedText))));
     assert.equal(fixture.backend.calls.length, 0);
+  } else if (conclusion === '命令输出的确切末尾且原文仍待核对') {
+    const command = owner.localOperations?.find(op => op.action.type === 'runCli');
+    assert.partialDeepStrictEqual(command?.result?.data, { stdout: completeOutput, stdoutTruncated: false });
+    const pages = owner.localOperations?.filter(op => op.result?.code === 'EVIDENCE_PAGE') ?? [];
+    assert.deepEqual(pages.map(op => op.result!.data.atOutputEnd), [false, false, true]);
+    const last = latestToolResult(fixture.requests.at(-2)!);
+    assert.partialDeepStrictEqual(last, { code: 'EVIDENCE_PAGE', data: { end: 9_003, nextCursor: null, atSavedBoundary: true,
+      atOutputEnd: true, atSourceEnd: false, sourceComplete: false, coverage: { sourceComplete: false } } });
+    assert.partialDeepStrictEqual(result, { code: 'EVIDENCE_READ_COMPLETE', data: { nextUnreadCursor: null,
+      atSavedBoundary: true, atOutputEnd: true, atSourceEnd: false, sourceComplete: false } });
+    assert.equal(fixture.backend.calls.length, 1);
   } else if (conclusion === '保存末尾且原文仍不完整') {
     assert.equal(result.code, 'EVIDENCE_PAGE');
     assert.equal(result.ok, true);
@@ -136,6 +151,7 @@ Then('应给出「{word}」', function (this: SpecWorld, conclusion: string) {
     assert(saved.length < originalText.length && originalText.startsWith(saved));
     assert.equal(data.nextCursor, null);
     assert.equal(data.atSavedBoundary, true);
+    assert.equal(data.atOutputEnd, false);
     assert.equal(data.atSourceEnd, false);
     assert.equal(data.sourceComplete, false);
     const end = Array.from(saved).length;

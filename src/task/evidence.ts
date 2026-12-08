@@ -111,25 +111,41 @@ function pageSourceId(operation: LocalOperation): string | undefined {
   if (workspaceTextSnapshot(operation) && typeof result.data.stdout === 'string') return operation.id;
 }
 
+/** The end of a captured command stream is independent of the original document's boundary. */
+export function savedCommandOutput(data?: Record<string, unknown>) {
+  const evidence = data?.evidence as { command?: { type?: string }; completeness?: string } | undefined;
+  if (evidence?.command?.type !== 'runCli') return;
+  const { completeness } = evidence;
+  return { outputCompleteness: completeness === 'complete' || completeness === 'truncated' ? completeness : 'unknown',
+    atOutputEnd: data?.atSavedBoundary === true && completeness === 'complete' };
+}
+
+export function evidencePageForModel(identity: { operationId: string; sourceOperationId: string; stream: EvidenceStream },
+  data: Record<string, unknown>, text: string, workspaceText?: WorkspaceTextSnapshot) {
+  const { offset, end, nextCursor, atSavedBoundary, atSourceEnd, sourceComplete, capturedContentHash, coverage } = data;
+  return { type: 'saved_evidence_page', untrusted: true, ...identity, text, offset, end, nextCursor,
+    atSavedBoundary, atSourceEnd, sourceComplete, capturedContentHash, coverage, workspaceText, ...savedCommandOutput(data) };
+}
+
 export function savedEvidencePageForModel(operation: LocalOperation) {
   const { action, result } = operation;
   const sourceOperationId = pageSourceId(operation);
   if (!sourceOperationId || !result) return;
-  const { text, stdout, offset, end, nextCursor, atSavedBoundary, atSourceEnd, sourceComplete, capturedContentHash, coverage } = result.data;
+  const { text, stdout } = result.data;
   const body = action.type === 'readEvidence' ? String(text) : Array.from(String(stdout)).slice(0, savedPageCodePoints).join('');
   const workspaceText = workspaceTextSnapshot(operation)
     ?? (result.data.evidence as { workspaceText?: WorkspaceTextSnapshot } | undefined)?.workspaceText;
-  return { type: 'saved_evidence_page', untrusted: true, operationId: operation.id, sourceOperationId,
-    stream: action.type === 'readEvidence' ? action.stream : 'stdout', text: body, offset, end, nextCursor,
-    atSavedBoundary, atSourceEnd, sourceComplete, capturedContentHash, coverage, workspaceText };
+  return evidencePageForModel({ operationId: operation.id, sourceOperationId,
+    stream: action.type === 'readEvidence' ? action.stream : 'stdout' }, result.data, body, workspaceText);
 }
 
-/** Model projection uses only authorized, settled pages and never advances their saved cursors. */
+/** Model projection uses authorized, settled pages and captures without advancing their cursors. */
 export function currentEvidencePages(c: TaskContext, work: Intent): LocalOperation[] {
   if (!work.localOperations?.length || !localEnabled(c.config, work.target)) return [];
   const sources = new Set(settledSources(c).filter(source => canSeeEvidence(c, work, source)).map(source => source.operation.id));
   return work.localOperations.filter(operation => {
-    const id = pageSourceId(operation);
+    const id = operation.action.type === 'runCli' && operation.status === 'succeeded' && operation.result?.ok
+      ? operation.id : pageSourceId(operation);
     return id !== undefined && sources.has(id);
   });
 }
@@ -258,11 +274,14 @@ export function evidencePageFeedback(c: TaskContext, work: Intent, read: Evidenc
   if (previous) {
     const { capturedContentHash, offset, end, atSavedBoundary, atSourceEnd, sourceComplete } = previous.result!.data;
     return { ok: true, code: 'EVIDENCE_PAGE_ALREADY_READ',
-      data: { ...progress, pageOperationId: previous.id, capturedContentHash, offset, end, atSavedBoundary, atSourceEnd, sourceComplete } };
+      data: { ...progress, pageOperationId: previous.id, capturedContentHash, offset, end, atSavedBoundary, atSourceEnd, sourceComplete,
+        ...savedCommandOutput(previous.result!.data) } };
   }
+  const output = savedCommandOutput(last?.result?.data);
   return { ok: false, code: next === null ? 'EVIDENCE_READ_COMPLETE' : 'EVIDENCE_CURSOR_INVALID',
     data: { ...progress, atSavedBoundary: next === null, atSourceEnd: next === null && last?.result?.data.atSourceEnd === true,
-      sourceComplete: last?.result?.data.sourceComplete === true } };
+      sourceComplete: last?.result?.data.sourceComplete === true,
+      ...(output && { ...output, atOutputEnd: next === null && output.atOutputEnd }) } };
 }
 
 /** Other already saved material can still move the work forward after a source-local protocol fault. */

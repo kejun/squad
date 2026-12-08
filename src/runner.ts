@@ -4,7 +4,7 @@ import { maximumTimeoutMs } from './budget-defaults.js';
 import { cliOutputTruncated } from './cli-output.js';
 import { deliveryObservations, initialModelRequestId, publishObservation, type ExecutionObservation, type MeasurementSink, type ModelObservation } from './measurement.js';
 import { readSavedArtifact, readSavedEvidence } from './evidence-reader.js';
-import { canReadSourceWork, currentEvidencePages, deliveryCheckEvidence, deliveryEvidence, evidenceIndex, inheritedEvidencePages, savedEvidencePageForModel, savedWebCapture,
+import { canReadSourceWork, currentEvidencePages, deliveryCheckEvidence, deliveryEvidence, evidenceIndex, inheritedEvidencePages, savedCommandOutput, savedEvidencePageForModel, savedWebCapture,
   selectEvidenceReadPosition, unreadEvidenceAlternative } from './task/evidence.js';
 import { evidencePageStallLimit, readFinalizationReason, readStallDeadline, type ReadFinalization, type ReadProgress } from './task/read-progress.js';
 import { nextToolCallId, type SavedWebPage, type WebReadPrerequisite } from './task/tool-loop.js';
@@ -131,7 +131,8 @@ export function evidenceCloseoutOutput(work: Intent, scope: Pick<WorkScope, 'rec
       continue;
     }
     const boundary = data.atSourceEnd === true ? `，该来源末尾为 ${coverage.totalCodePoints ?? coverage.end} 码点`
-      : data.atSavedBoundary === true ? '，已到保存末尾，原文边界待核验' : '';
+      : savedCommandOutput(data)?.atOutputEnd ? '，已到命令输出末尾，原文边界待核验'
+        : data.atSavedBoundary === true ? '，已到保存末尾，原文边界待核验' : '';
     measured.push(`${op.id}（已核对码点 [${coverage.start}, ${coverage.end})${boundary}）`);
   }
   const acquisitions = (sources?.acquisitions ?? []).filter(verifiedResourceAcquisition).map(item => item.id);
@@ -657,9 +658,10 @@ export class WorkRunner {
         const source = context.intents.find(item => item.id === receipt.workId);
         return !!source && canReadSourceWork(context, current, source, receipt.id);
       }) : [];
-      const inheritedPages = localEnabled(this.engine.config, current.target) ? inheritedEvidencePages(context, current) : [];
+      const canReadEvidence = localEnabled(this.engine.config, current.target);
+      const inheritedPages = canReadEvidence ? inheritedEvidencePages(context, current) : [];
       return { operations, acquisitions: savedAcquisitions(context, current.id),
-        ...(options ? { evidencePages: currentEvidencePages(context, current) } : {}),
+        ...(options && canReadEvidence ? { evidencePages: currentEvidencePages(context, current) } : {}),
         ...(inheritedPages.length ? { inheritedPages } : {}),
         ...(assignedWebAcquisitions.length ? { assignedWebAcquisitions } : {}),
         ...(unavailableEvidenceIds.length ? { unavailableEvidenceIds } : {}),
