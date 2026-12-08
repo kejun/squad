@@ -3,8 +3,8 @@ import { registerHooks } from 'node:module';
 // Opt-in controls change the adapter in this process only.
 const controls = {
   'omit-completed-source-page': {
-    anchor: /if\s*\(\s*operation\.id\s*===\s*excludedId\s*\)\s*return\s*\[\];/g,
-    replacement: 'if (operation.id === excludedId || operation.action.type === "readWorkspaceText" && operation.result?.data.atSourceEnd === true) return [];',
+    anchor: /if\s*\(\s*operation\.id\s*===\s*excludedId\s*\)\s*continue;/g,
+    replacement: 'if (operation.id === excludedId || operation.action.type === "readWorkspaceText" && operation.result?.data.atSourceEnd === true) continue;',
   },
   'omit-gap-notice': {
     anchor: /const notice\s*=\s*gaps\(\[\.\.\.missing\]\);/g,
