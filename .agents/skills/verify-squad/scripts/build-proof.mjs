@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { execFileSync } from 'node:child_process';
 import { cpSync, lstatSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
-import { join, relative, resolve, sep } from 'node:path';
+import { basename, join, relative, resolve, sep } from 'node:path';
 import { pathToFileURL } from 'node:url';
 
 const proofPath = 'dist/web/build-proof.json';
@@ -12,14 +12,15 @@ const inputPaths = [
   '.agents/skills/verify-squad/scripts/build-proof.mjs',
 ];
 const optionalInputs = new Set(['.npmrc']);
-const buildScripts = new Set(['build.mjs', 'check-runner.mjs', 'patch-sandbox-runtime.mjs']);
 const hash = bytes => createHash('sha256').update(bytes).digest('hex');
 const stat = path => lstatSync(path, { throwIfNoEntry: false });
 
-function files(root, path) {
+function files(root, path, include = () => true) {
   const info = stat(join(root, path));
   if (info?.isDirectory()) {
-    return readdirSync(join(root, path)).sort().flatMap(name => files(root, join(path, name)));
+    return readdirSync(join(root, path)).sort()
+      .map(name => join(path, name)).filter(include)
+      .flatMap(child => files(root, child, include));
   }
   assert(info?.isFile(), `Expected a regular file or directory: ${path}`);
   return [path];
@@ -30,14 +31,14 @@ function describe(root, path, prefix = '.') {
   return { path: relative(prefix, path).split(sep).join('/'), bytes: bytes.length, sha256: hash(bytes) };
 }
 
+// npm installs dependencies inside workspace packages as well as at the root.
+// The lockfile describes those dependencies, and each clean build installs them.
+const isSourcePath = path => basename(path) !== 'node_modules';
+
 function sourceInputs(root) {
   return inputPaths
     .filter(path => !optionalInputs.has(path) || stat(join(root, path)))
-    .flatMap(path => {
-      const paths = files(root, path);
-      if (path !== 'scripts') return paths;
-      return paths.filter(file => file.endsWith('.ts') || buildScripts.has(relative(path, file)));
-    })
+    .flatMap(path => files(root, path, isSourcePath))
     .map(path => describe(root, path));
 }
 
@@ -47,7 +48,7 @@ export function copyBuildInputs(root, destination) {
     const source = join(root, path);
     const target = join(destination, path);
     rmSync(target, { recursive: true, force: true });
-    if (stat(source)) cpSync(source, target, { recursive: true, verbatimSymlinks: true });
+    if (stat(source)) cpSync(source, target, { recursive: true, verbatimSymlinks: true, filter: isSourcePath });
   }
 }
 
