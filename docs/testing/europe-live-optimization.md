@@ -1,6 +1,6 @@
 # Squad 真实模型迭代测试与效果评估
 
-六轮云端实测中，最终生产版本连续两次正式发布三人 14 天欧洲自由行攻略。第六轮按用户要求用同一版本复测，在 6 分 24 秒内发布。从基线到第六轮，普通额度由 121 降至 4，模型请求由 65 降至 3，已计量 token 下降 95.1%。第六轮的主线路线和签证目的国通过复核，城际车票小计有误并传入总预算。生产改动集中在模型适配器提示，代码保存在本地 `codex/squad-live-optimization` 分支，未推送或创建 PR。 [第五轮发布稿](../../reports/europe-live-optimization/05-explicit-delivery/published-0.md) · [第六轮发布稿](../../reports/europe-live-optimization/06-replication/published-0.md)
+八轮云端实测后，第八轮通过多人协作验收。B、Builder 1、Builder 2 分别交回路线、交通住宿、预算与行前材料，经协调员归并后由负责人 A 实际采用并正式发布。全程 16 分 33 秒，三人 14 天的主线、13 晚住宿和预算加总通过独立复核。与同样要求多人完成的第七轮相比，普通额度由 120 降至 67，真实模型请求由 64 降至 38。第五、六轮记录单人路径的效果，分别单独保存。代码留在本地 `codex/squad-live-optimization` 分支，未推送或创建 PR。 [第八轮发布稿](../../reports/europe-live-optimization/08-bounded-collaboration/published-4.md) · [协作与成稿复核](../../reports/europe-live-optimization/08-bounded-collaboration/collaboration-readback.json)
 
 ## 原始要求与核查
 
@@ -22,9 +22,9 @@
 ## 测试方法
 
 - 2026-12-08，Codex Cloud，Node.js 24.22.1。各角色使用 OpenCode Go 上实际部署的 `deepseek-v4.1-flash`，启用真实 Cloudflare 搜索和网页抓取。通过云环境变量绑定模型与账号令牌。
-- 使用生产宿主 `scripts/web.ts`、群聊的创建与消息 HTTP 接口、真实 SQLite 和 XState。每轮独立进程、群聊、任务和本地数据目录，发送原提示词一次。按实际发布结果及原始产物评分。调用量、token 和检查结果取自宿主持久的执行测量，耗时从提交到观察到终态，含模型、工具、协调和检查。自动重试视为同一测试轮内的请求。
+- 使用生产宿主 `scripts/web.ts`、群聊的创建与消息 HTTP 接口、真实 SQLite 和 XState。每轮独立进程、群聊、任务和本地数据目录，发送原提示词一次。第七轮起在同一任务追加协作说明。按实际发布结果及原始产物评分。调用量、token 和检查结果取自宿主持久的执行测量，耗时从提交到观察到终态，含模型、工具、协调和检查。自动重试视为同一测试轮内的请求。
 - 每轮合并回读模型请求与可用响应、宿主事件、工具回执、状态轨迹与产物。前两轮的实时调试流受 4 MiB 环形缓存限制，有跳号，以 SQLite 中持久的任务事件、工作回执和执行测量回读补足事件顺序。从第二轮恢复起关闭调试流轮询，继续采集持久化数据和模型请求。未返回响应体的请求保留传输结算记录。
-- 基线在持续重复查证后，以 120 普通额度作为测评观察上限并经正式停止入口结束，实际结算 121。后续脚本使用同一上限及 13 分钟的单轮外部超时。上限只影响试验，网页的产品配置沿用项目默认值。
+- 基线在持续重复查证后，以 120 普通额度作为测评观察上限并经正式停止入口结束，实际结算 121。后续脚本使用同一上限及默认 13 分钟的单轮外部超时。第八轮在已完成分片归并且仍有额度时，将本地观察窗口延至 18 分钟，以保存同一任务的最终合稿。产品状态机、工具和任务额度未随观察窗口修改。
 - 独立审阅发布报告是否符合三人和 14 天，日程与住宿夜数是否对齐，转场是否留足时间，估算分项能否复算，是否有三人房型和预约、交通、证件的后续操作。费用核对采用人均和三人合计两个口径，容许可解释的取整。出行日期和国籍未知时，先审阅适用条件与来源说明，再判断交付是否可作为规划稿使用。
 
 ## 逐轮结果
@@ -35,9 +35,10 @@
 | 2 分片边界 `04b7d6b` | 四个分片结算，组内归并阶段停止 | 9 分 26 秒 | 120 | 66 / 63 | 4 | 1,102,861 |
 | 3 主笔草案 `b49f744` | 发布攻略，复核发现签证目的国判断错误 | 5 分 31 秒 | 13 | 8 / 8 | 0 | 148,230 |
 | 4 交付口径 `e28e6e7` | 首稿格式被拒，核查后主笔回写期间到时 | 13 分 01 秒 | 12 | 9 / 8 | 1 | 157,526 |
-| 5 明确交付格式 `d53434c` | 正常发布一份攻略，主线通过规划稿复核 | 8 分 13 秒 | 5 | 4 / 4 | 0 | 86,724 |
-| 6 同版本复测 `7d6e5b4` | 正常发布一份攻略，城际费用小计需重算 | 6 分 24 秒 | 4 | 3 / 3 | 0 | 57,168 |
+| 5 明确交付格式 `d53434c` | 主笔独自发布攻略，主线通过规划稿复核 | 8 分 13 秒 | 5 | 4 / 4 | 0 | 86,724 |
+| 6 同版本复测 `7d6e5b4` | 主笔独自发布攻略，城际费用小计需重算 | 6 分 24 秒 | 4 | 3 / 3 | 0 | 57,168 |
 | 7 显式协作 `314b099` | 三名成员交回材料，归并未返回即停止 | 13 分 40 秒 | 120 | 64 / 63 | 1 | 1,340,101 |
+| 8 收敛协作取证 `8ca7329` | 三名成员的材料经归并并进入最终交付 | 16 分 33 秒 | 67 | 38 / 38 | 0 | 1,106,049 |
 
 普通额度同时涵盖模型、工具和资料续读。已计量 token 为供应商在成功读取的响应中报告的总量。第二轮墙钟时间含恢复间隔，停止轮次的时间只表示测评边界内的观察。
 
@@ -125,11 +126,28 @@
 
 下一轮沿用协作要求、云端模型和两个用户输入。在现有解析提示上，把可用估算覆盖的初步规划收敛为两项可独立完成的材料，明确各自提供的估算。入口、并发守卫和可用工具不变。分片提示明确无当前值要求时先交标注口径的材料，保留必要和明确请求的取证。扩充 BT_Q62，旧版的攻略场景在新分工约束处失败，纯 XState 的并发领取、部分结果、补充输入、容量回退和归并通过复验。
 
+## 第八轮多人交付与内容复核
+
+两条用户输入与第七轮相同。协作解析仍选择三项分片，将交通、住宿和费用改为按城市或人天套用的估算。三项均成功结算。第 27 次模型请求返回协调员的冲突与缺口清单。第 28 次为负责人 A 的首个请求，其中包含三项已保存的成功结果、三份完整成员文件与归并文档。A 修正日程衔接和预算口径后，用一次合规的 `deliver` 提交。数据库与计量各记录一次候选提交、一次正式发布和零次宿主独立检查，终态为 `ended/complete`。以下核对由发布后独立回读完成。
+
+| 成员 | 实际交回 | 最终成果中采用的材料 |
+| --- | --- | --- |
+| B | 五城逐日路线与条件式备选 | 阿姆斯特丹、科隆、慕尼黑、罗马、佛罗伦萨的停留 3、2、3、3、2 晚，以及 D4、D6、D9、D12 的转场骨架。 |
+| Builder 1 | 交通时长、逐城住宿区与三人房价格 | 科隆至慕尼黑 4 小时 10 分至 4 小时 40 分，五城三人房价格和住宿区域。负责人按这些区间计算住宿总额。 |
+| Builder 2 | 三人费用单元、证件与预订清单 | 每人 €30–60 的医疗保险估算、8%–10% 的应急金口径、递交签证前备齐的材料。 |
+| 协调员与负责人 A | 保存三份成果的归并记录后合稿 | 采用逐城三人房区间，城市税独立计一次，重算交通、接驳、总预算和人均。 |
+
+独立回读确认 D1 至 D14 无缺日，荷兰 3 晚、德国 5 晚、意大利 5 晚合计 13 晚。四段长途交通分项合计 €375–900，住宿 €2,140–3,660。费用总表小计 €7,669–14,757，预备金 €614–1,476，三人总额 €8,283–16,233，人均 €2,761–5,411。D9 航班转场和 D14 离境日按实际班次安排活动。价格按估算使用。本轮模型原稿按实际发布保留。
+
+**EL-P15（主笔补查与共享前提）**。解析未预先统一候选城市，导致成员的交通单元缺少阿姆斯特丹至科隆。主笔补查后采用第三方页面的典型耗时并标明时刻和报价仍待按日期核对，也重复抓取了预算成员已经请求过的汇率文件。后续可把候选城市和关键区间放进共享输入，并在归并时保留已有回执，只为会改变安排的缺口启动额外核查。**EL-P16（当前规则仍需确认）**。稿中正确计算德意并列五晚，但把受理国叙述得偏向首入荷兰，仍应按旅行目的和实际行程向使领馆确认。通票费率证据也不足以证明三段点对点票均含订座。后续可给出明确的条件核对步骤，按承运人和日期确认。两项保留在内容复核中。
+
+第八轮启动 3 次网页搜索、17 次网页读取、11 次执行证据查读。在三份分片已交回并已进入主笔流程时，另用 SQLite 观察至多 18 分钟，标准采集器随后恢复并导出完整证据。结束时消耗 67 个普通额度，约 993.4 秒。 [观察窗口与状态记录](../../reports/europe-live-optimization/08-bounded-collaboration/observer-extension.jsonl) · [独立复核结果](../../reports/europe-live-optimization/08-bounded-collaboration/collaboration-readback.json)
+
 ## 效果与停止依据
 
 基线到第五轮，普通额度下降 95.9%，模型传输下降 93.8%，可计量 token 下降 92.6%。第三轮第一次交付后，后两轮解决了主线按国家汇总及交付结构被拒这两个问题。第五轮无格式重写，最后一个模型请求用时约 201 秒，整轮仍比第三轮多 2 分 42 秒。第六轮比第五轮少一次模型请求，快 1 分 49 秒，token 再降 34.1%。少一次请求来自该次模型直接提交，生产代码相同。提前终止的耗时仅记录判定停止前的观察窗口，现有样本不足以估计平均时延、实际账单或成功率。
 
-首次循环在第五轮达到可用规划稿后提前结束。用户追加的第六轮复现了低调用量和正常发布，同时发现跨表预算及日期安排仍有波动。实测只采样一个模型和一个提示词，最终生产版本有两个独立样本。多来源查证、强制检查等路径已有针对性回归，尚无跨任务或跨模型实测结论。
+第五、六轮的低调用量属于主笔独自完成的路径。第七、八轮使用了相同的协作补充。第八轮相对第七轮普通额度下降 44.2%，传输请求下降 40.6%，已计量 token 下降 17.5%，并完成了多人交付。第七轮在归并未返回时停止，第八轮延长观察到交付，两轮耗时对应不同的完成阶段。第八轮通过多人参与、材料采用和规划稿交付三项检查，循环在本轮停止。重复补查及实际订票规则仍有改进空间；结果来自一个模型、一个任务的一次完整协作交付。
 
 ## 确定性回归
 
@@ -142,6 +160,7 @@
 - 最终代码候选 `d53434c` 的三份 TypeScript 配置、590 个 Vitest、同范围 462 个 Gherkin 场景与 50,601 步通过。扩充的 BT_M31 先报红，随后通过 112 步，并核对格式反馈的脱敏和单候选发布。
 - 对九份受影响形式化覆盖清单更新适配器源码指纹，复核 1,107 个登记项。本轮未复跑 TLC。本次配置下的真实模型交付效果由上述实测及独立产物复核给出。
 - 第六轮沿用 `d53434c` 的生产代码及上述回归记录，补验范围为云端真实模型路径与发布产物。
+- 第七、八轮均通过同范围的 590 个 Vitest 和 407 个定向 Gherkin 场景（44,667 步），三份 TypeScript 配置通过。第七轮默认隔离曾拒绝回环监听，有回环网络权限后复跑通过。真实状态机指纹与前六轮一致，九份覆盖清单的 1,107 个登记项均与源码指纹匹配。 [第八轮 Vitest](../../reports/europe-live-optimization/offline/round08-vitest.log) · [第八轮 Gherkin](../../reports/europe-live-optimization/offline/round08-affected-bdd.log)
 
 ## 原始证据与复算
 
@@ -155,7 +174,9 @@
 | 4 交付口径 | [执行摘要](../../reports/europe-live-optimization/04-delivery-review/analysis.log) · [模型记录](../../reports/europe-live-optimization/04-delivery-review/model.jsonl) · [阶段草稿](../../reports/europe-live-optimization/04-delivery-review/stage-6.md) · [计量](../../reports/europe-live-optimization/04-delivery-review/measurements.json) |
 | 5 明确交付格式 | [执行摘要](../../reports/europe-live-optimization/05-explicit-delivery/analysis.log) · [模型记录](../../reports/europe-live-optimization/05-explicit-delivery/model.jsonl) · [计量](../../reports/europe-live-optimization/05-explicit-delivery/measurements.json) · [发布样本](../../reports/europe-live-optimization/05-explicit-delivery/published-0.md) · [复核结果](../../reports/europe-live-optimization/05-explicit-delivery/quality-readback.json) |
 | 6 同版本复测 | [执行摘要](../../reports/europe-live-optimization/06-replication/analysis.log) · [模型记录](../../reports/europe-live-optimization/06-replication/model.jsonl) · [计量](../../reports/europe-live-optimization/06-replication/measurements.json) · [发布样本](../../reports/europe-live-optimization/06-replication/published-0.md) · [复核结果](../../reports/europe-live-optimization/06-replication/quality-readback.json) |
-| 计量汇总 | [六轮数据](../../reports/europe-live-optimization/rounds.json) |
+| 7 显式协作 | [执行摘要](../../reports/europe-live-optimization/07-collaborative/analysis.log) · [模型记录](../../reports/europe-live-optimization/07-collaborative/model.jsonl) · [计量](../../reports/europe-live-optimization/07-collaborative/measurements.json) · [分片结果核对](../../reports/europe-live-optimization/07-collaborative/collaboration-readback.json) |
+| 8 收敛协作取证 | [执行摘要](../../reports/europe-live-optimization/08-bounded-collaboration/analysis.log) · [模型记录](../../reports/europe-live-optimization/08-bounded-collaboration/model.jsonl) · [计量](../../reports/europe-live-optimization/08-bounded-collaboration/measurements.json) · [发布样本](../../reports/europe-live-optimization/08-bounded-collaboration/published-4.md) · [复核结果](../../reports/europe-live-optimization/08-bounded-collaboration/collaboration-readback.json) |
+| 计量汇总 | [八轮数据](../../reports/europe-live-optimization/rounds.json) |
 | 验收 | [真实状态机指纹](../../reports/europe-live-optimization/offline/task-machine.sha256) · [最终 Gherkin](../../reports/europe-live-optimization/offline/round05-affected-bdd.log) · [最终 Vitest](../../reports/europe-live-optimization/offline/round05-vitest.log) · [浏览器补验](../../reports/europe-live-optimization/offline/round04-browser.log) · [原生沙箱检查](../../reports/europe-live-optimization/offline/native-sandbox.log) |
 
 在仓库根目录运行以下命令。复算命令仅读取已保存的数据。
@@ -163,10 +184,10 @@
 ```sh
 python3 reports/europe-live-optimization/metrics.py \
   01-baseline 02-bounded-research 03-owner-draft 04-delivery-review \
-  05-explicit-delivery 06-replication
+  05-explicit-delivery 06-replication 07-collaborative 08-bounded-collaboration
 node --import tsx scripts/execution-measurement.ts \
-  task:f5567b43-3c9d-4ae9-b680-d8768095aff1 \
-  reports/europe-live-optimization/06-replication/task.sqlite
+  task:fc1c2704-3be9-4696-8198-8b7366217c6b \
+  reports/europe-live-optimization/08-bounded-collaboration/task.sqlite
 ```
 
-同一云环境复跑时，以相关源码提交为起点，使用 [测评驱动](../../reports/europe-live-optimization/run.py)。驱动每次创建新群聊和 SQLite，仅提交一次固定原句。复跑会产生真实模型调用。
+同一云环境复跑时，以相关源码提交为起点，使用 [测评驱动](../../reports/europe-live-optimization/run.py)。驱动每次创建新群聊和 SQLite，仅提交一次固定原句。复测多人版本时，以 `--collaboration` 发送同任务协作说明，并以 `SQUAD_TRIAL_WALL_LIMIT_SECONDS=1080` 设置第八轮的观察上限。复跑会产生真实模型调用。
