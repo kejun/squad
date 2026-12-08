@@ -1,5 +1,7 @@
 # Squad 真实模型迭代测试与效果评估
 
+五轮云端实测后，第五轮在 8 分 13 秒内正式发布了三人 14 天欧洲自由行攻略。独立复核确认主线日程、住宿夜数、签证目的国和总额计算可以作为规划依据，罗马景点门票仍有漏项。从基线到第五轮，普通额度由 121 降至 5，模型请求由 65 降至 4，已计量 token 下降 92.6%。生产改动集中在模型适配器提示。代码保存在本地 `codex/squad-live-optimization` 分支，未推送或创建 PR。 [实测发布稿](../../reports/europe-live-optimization/05-explicit-delivery/published-0.md)
+
 ## 原始要求与核查
 
 固定测试输入为「制定一份三人 14 天的欧洲自由行攻略」。用户要求在云环境用真实模型，依次执行、分析完整日志、登记问题、优先小范围优化、用同样的任务复测。最多十轮，也可在结果符合预期或没有高投入产出比的优化时提前停止。代码留在本地分支，暂不推送、不创建 PR，交付完整过程和效果评估报告。
@@ -21,6 +23,18 @@
 - 每轮合并回读模型请求与可用响应、宿主事件、工具回执、状态轨迹与产物。前两轮的实时调试流受 4 MiB 环形缓存限制，有跳号，以 SQLite 中持久的任务事件、工作回执和执行测量回读补足事件顺序。从第二轮恢复起关闭调试流轮询，继续采集持久化数据和模型请求。未返回响应体的请求保留传输结算记录。
 - 基线在持续重复查证后，以 120 普通额度作为测评观察上限并经正式停止入口结束，实际结算 121。后续脚本使用同一上限及 13 分钟的单轮外部超时。上限只影响试验，网页的产品配置沿用项目默认值。
 - 独立审阅发布报告是否符合三人和 14 天，日程与住宿夜数是否对齐，转场是否留足时间，估算分项能否复算，是否有三人房型和预约、交通、证件的后续操作。费用核对采用人均和三人合计两个口径，容许可解释的取整。出行日期和国籍未知时，先审阅适用条件与来源说明，再判断交付是否可作为规划稿使用。
+
+## 逐轮结果
+
+| 轮次 / 源码 | 观察结果 | 端到端 | 普通额度 | 模型传输 / HTTP 200 | 协议不合规 | 已计量 token |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| 1 基线 `3426d22` | 分片阶段停止，无交付 | 4 分 58 秒 | 121 | 65 / 62 | 2 | 1,174,834 |
+| 2 分片边界 `04b7d6b` | 四个分片结算，组内归并阶段停止 | 9 分 26 秒 | 120 | 66 / 63 | 4 | 1,102,861 |
+| 3 主笔草案 `b49f744` | 发布攻略，复核发现签证目的国判断错误 | 5 分 31 秒 | 13 | 8 / 8 | 0 | 148,230 |
+| 4 交付口径 `e28e6e7` | 首稿格式被拒，核查后主笔回写期间到时 | 13 分 01 秒 | 12 | 9 / 8 | 1 | 157,526 |
+| 5 明确交付格式 `d53434c` | 正常发布一份攻略，主线通过规划稿复核 | 8 分 13 秒 | 5 | 4 / 4 | 0 | 86,724 |
+
+普通额度同时涵盖模型、工具和资料续读。已计量 token 为供应商在成功读取的响应中报告的总量。第二轮墙钟时间含恢复间隔，停止轮次的时间只表示测评边界内的观察。
 
 ## 问题与第一轮修正决策
 
@@ -63,14 +77,35 @@
 
 第五轮在首次主笔请求给出可填入实际内容的 `deliver` 示例，同时明确 `status` 仅属于 `answer`。将现有诊断中的重写动作收敛为直接返回修正后的结果。协议校验、诊断和发布机制承接此修改。
 
+## 第五轮与独立复核
+
+`d53434c` 一次完成意图解析，主笔抓取了卢浮宫官网并保存回执。随后模型提出一项交通与证件核查，返回时已进入查读收尾，宿主未派发该协助。既有的最后一次收尾请求直接返回合规的 `deliver`。计量记录显示一次提交和一次发布，SQLite 的发布产物与导出的 Markdown 一致，任务进入 `ended/complete`。宿主独立检查为零次，以下结果来自发布后的独立回读。
+
+| 核查项 | 结果 |
+| --- | --- |
+| 天数、住宿与目的国 | D1 至 D14 连续无缺日。巴黎 4 晚、卢塞恩 2 晚、威尼斯 2 晚、佛罗伦萨 2 晚、罗马 3 晚，共 13 晚。法国 4 晚、瑞士 2 晚、意大利 7 晚，意大利为此主线的主要停留国。 |
+| 交通、三人入住和预约 | 四段城际铁路均标明时间和票价为估算。长转场和飞行日无定时预约，罗马长途返程按起飞前约 4.5 小时从住处出发。五城均给出可容纳三名成人的房型，住宿确认和保险列于签证递交之前。罗马总站的站名应为 Roma Termini，稿中写成了 Terminal。 |
+| 费用复算 | 三人不含国际机票的小计为 €5,771–9,230，加预备金 €578–923 和国际机票 €1,800–3,300，得 €8,149–13,453，人均取整 €2,716–4,484。低档预备金从 €577.10 向上取整。公布的预算遗漏 D12 与 D13 罗马景点门票，实际选用时须额外计入。 |
+| 证据与适用条件 | 留存页面支持卢浮宫周二闭馆及 €22、€32 两档票价，档位资格以官网为准。铁路与季节交通需按实际日期核实，瑞士通票没有被当作包含车票，未沿用第三轮的 ETIAS 时效断言。签证递交步骤应明写仅适用于需要签证的旅客。 [卢浮宫官方开放时间与门票](https://www.louvre.fr/en/visit/hours-admission) |
+| 备选方案 | 主线成立。备选说明误把五城删去一城写成三城，增减住宿的备选也需要重排 14 天与 13 晚的口径。 |
+
+**EL-P09（预算覆盖）**。合计计算正确，但票务明细漏掉罗马付费景点。**EL-P10（适用条件与细节一致性）**。签证时间线仍需按护照明确适用对象，备选路线应重新核对天数和住宿，罗马总站名有拼写偏差。回读记录保留了这些遗漏，模型原稿按实际交付存档。
+
+## 效果与停止依据
+
+基线到第五轮，普通额度下降 95.9%，模型传输下降 93.8%，可计量 token 下降 92.6%。第三轮第一次交付后，后两轮解决了主线按国家汇总及交付结构被拒这两个问题。第五轮无格式重写，最后一个模型请求用时约 201 秒，整轮仍比第三轮多 2 分 42 秒。提前终止的耗时仅记录判定停止前的观察窗口，单次同题对比也不足以估计平均时延、实际账单或成功率。
+
+按提前停止条件结束在第五轮。固定任务已在测评边界内形成可用规划稿。剩余问题集中在票务覆盖、护照适用条件和替代路线；补订票级细节还依赖具体日期与旅客资料，再跑同一条开放式输入的边际收益有限。本轮只采样一个模型和一个提示词，每个代码版本一次。多来源查证、强制检查等路径已有针对性回归，尚无本轮的跨任务或跨模型实测结论。
+
 ## 确定性回归
 
 - 先补现有 BT_I32、BT_Q71、BT_M62 对实际模型请求的断言，原提示在四例均报红，第一版通过四例、442 步。BT_Q62 在引入草案分工规则前两例报红，接入后和相邻场景一同通过 13 例、1,432 步。
 - 复用真实 `taskMachine` 的纯模型驱动，复验合法分片派工到主笔交接、直做、资源不足回退、非法嵌套拒绝派发、查读收尾及一次最终请求。模型 SHA-256 在下文证据目录。同批试跑的两个历史聚合入口 `tests/core-model-gate.ts` 和 `docs/testing/kej-100/map-model-gate.mjs` 在基线已有断言失败，分别期待旧的检查读取拒绝码和并发容量 4，实际为 OK 和 8。针对本轮变更使用范围匹配的独立门槛。
 - 在 `b49f744`，七份受影响 Gherkin 直接验收 286 例、31,334 步全部通过，前端、后端及测试三份 TypeScript 配置通过。验证覆盖成功直做、多来源独立取证、未确认条件、证据续页与失败、工具修正和既有主笔协调。
 - 一次从 `04b7d6b` 启动的 `npm run check` 通过 590 个 Vitest，用完整 Gherkin 得到 2,559 例通过、17 例失败。其中 9 例浏览器驱动找不到其默认 Playwright 浏览器，6 例发生在我推进源码版本后，旧构建验收拒绝新源码。重新构建 `b49f744` 并指定云环境已有的 Chromium 后，这 15 例全部通过。其余 2 例为云环境缺少原生沙箱命名空间，独立入口 `npm run verify:local-sandbox` 也以 78 退出。
-- 最终代码候选 `e28e6e7`，三份 TypeScript 配置通过，590 个 Vitest 全部通过，受影响的 9 份 Gherkin 共 462 例、50,600 步通过。BT_L127 的新增断言在旧版检出缺少最终交付核对指令；新版同时保持收尾只调用一次、保留已读材料的模型及接线检查。
+- 在 `e28e6e7`，三份 TypeScript 配置、590 个 Vitest 及受影响的 9 份 Gherkin 共 462 例、50,600 步通过。BT_L127 的新增断言在旧版检出缺少最终交付核对指令；新版同时保持收尾只调用一次、保留已读材料的模型及接线检查。
 - 在 `e28e6e7` 上重新构建，并再次直接运行上述 15 个网页场景，全部通过。
+- 最终代码候选 `d53434c` 的三份 TypeScript 配置、590 个 Vitest、同范围 462 个 Gherkin 场景与 50,601 步通过。扩充的 BT_M31 先报红，随后通过 112 步，并核对格式反馈的脱敏和单候选发布。
 - 对九份受影响形式化覆盖清单更新适配器源码指纹，复核 1,107 个登记项。本轮未复跑 TLC。本次配置下的真实模型交付效果由上述实测及独立产物复核给出。
 
 ## 原始证据与复算
@@ -82,16 +117,20 @@
 | 1 基线 | [执行摘要](../../reports/europe-live-optimization/01-baseline/analysis.log) · [模型记录](../../reports/europe-live-optimization/01-baseline/model.jsonl) · [计量](../../reports/europe-live-optimization/01-baseline/measurements.json) |
 | 2 分片与工具边界 | [执行摘要](../../reports/europe-live-optimization/02-bounded-research/analysis.log) · [模型记录](../../reports/europe-live-optimization/02-bounded-research/model.jsonl) · [续跑记录](../../reports/europe-live-optimization/02-bounded-research/observer-recovery.md) · [计量](../../reports/europe-live-optimization/02-bounded-research/measurements.json) |
 | 3 主笔草案 | [执行摘要](../../reports/europe-live-optimization/03-owner-draft/analysis.log) · [模型记录](../../reports/europe-live-optimization/03-owner-draft/model.jsonl) · [计量](../../reports/europe-live-optimization/03-owner-draft/measurements.json) · [存在偏差的交付样本](../../reports/europe-live-optimization/03-owner-draft/published-0.md) |
-| 验收 | [真实状态机指纹](../../reports/europe-live-optimization/offline/task-machine.sha256) · [实测前定向 Gherkin](../../reports/europe-live-optimization/offline/final-targeted-bdd.log) · [浏览器补验](../../reports/europe-live-optimization/offline/browser-recheck.log) · [原生沙箱检查](../../reports/europe-live-optimization/offline/native-sandbox.log) |
+| 4 交付口径 | [执行摘要](../../reports/europe-live-optimization/04-delivery-review/analysis.log) · [模型记录](../../reports/europe-live-optimization/04-delivery-review/model.jsonl) · [阶段草稿](../../reports/europe-live-optimization/04-delivery-review/stage-6.md) · [计量](../../reports/europe-live-optimization/04-delivery-review/measurements.json) |
+| 5 明确交付格式 | [执行摘要](../../reports/europe-live-optimization/05-explicit-delivery/analysis.log) · [模型记录](../../reports/europe-live-optimization/05-explicit-delivery/model.jsonl) · [计量](../../reports/europe-live-optimization/05-explicit-delivery/measurements.json) · [发布样本](../../reports/europe-live-optimization/05-explicit-delivery/published-0.md) · [复核结果](../../reports/europe-live-optimization/05-explicit-delivery/quality-readback.json) |
+| 计量汇总 | [五轮数据](../../reports/europe-live-optimization/rounds.json) |
+| 验收 | [真实状态机指纹](../../reports/europe-live-optimization/offline/task-machine.sha256) · [最终 Gherkin](../../reports/europe-live-optimization/offline/round05-affected-bdd.log) · [最终 Vitest](../../reports/europe-live-optimization/offline/round05-vitest.log) · [浏览器补验](../../reports/europe-live-optimization/offline/round04-browser.log) · [原生沙箱检查](../../reports/europe-live-optimization/offline/native-sandbox.log) |
 
 在仓库根目录运行以下命令。复算命令仅读取已保存的数据。
 
 ```sh
 python3 reports/europe-live-optimization/metrics.py \
-  01-baseline 02-bounded-research 03-owner-draft
+  01-baseline 02-bounded-research 03-owner-draft 04-delivery-review \
+  05-explicit-delivery
 node --import tsx scripts/execution-measurement.ts \
-  task:4123684a-c133-42f0-9012-9390feedcdc1 \
-  reports/europe-live-optimization/03-owner-draft/task.sqlite
+  task:f98de1ae-0ef9-487f-851a-670fd7905648 \
+  reports/europe-live-optimization/05-explicit-delivery/task.sqlite
 ```
 
 同一云环境复跑时，以相关源码提交为起点，使用 [测评驱动](../../reports/europe-live-optimization/run.py)。驱动每次创建新群聊和 SQLite，仅提交一次固定原句。复跑会产生真实模型调用。
