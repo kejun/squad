@@ -40,12 +40,16 @@ WT-04 的补充沿用授权回执中的路径。WT-05 细化原收尾要求，�
 
 模型层复验以 `828b8c6` 为基线，执行 `env -u MODEL_API_KEY node --import tsx tests/evidence-read-convergence-model-fixture.ts`，通过覆盖推进、重复反馈、授权替代、期限、恢复和单次收尾检查。
 
+WT-04 与 WT-05 补充以 `338e1c8` 为模型基线。分别执行 `env -u MODEL_API_KEY node --import tsx tests/evidence-read-convergence-model-fixture.ts` 和 `env -u MODEL_API_KEY node --import tsx tests/tool-action-repair-model-fixture.ts`，通过恢复、单次收尾、纠错许可和停止检查。BT_L205 在基线捕获到缺口缺少文件名，修改后与 BT_L203、BT_L204、BT_L214、BT_L216 一同通过。
+
 ## 回归验证
 
 - BT_L134 至 BT_L140 直接执行。旧协助回放使用 10,834 码点的正文和 25 行尾段。实际启动的本地命令包含一次写入和四次读取。模型在唯一一次收尾中继续请求写入时，系统保存部分结果，工作区未出现该请求指定的文件。证据场景共 50 个、4,715 步全部通过。[验收场景](../../features/29_task_evidence.feature)
 - 对重复内容的属性测试采用 12 组固定种子，改变命令、标准输出与标准错误、交错回执及恢复时机。它验证同一内容的重复判定、最多一次收尾授权、重启不重复扣费及停止后拒收。跨事件顺序的性质由真实 XState 和持久化夹具检查。运行 `node node_modules/vitest/vitest.mjs run tests/evidence-read-convergence.property.test.ts --maxWorkers=1`。[属性测试](../../tests/evidence-read-convergence.property.test.ts)
 
 ## 形式化对应审查
+
+WT-04 与 WT-05 的补充使用产品提交 `b30ee4e5057ae4124a300e6efa13f57d918d3241`。九份覆盖清单共核对 152 个文件，其中仅 `src/model-adapter.ts` 的指纹由 `da9129752ff24ed9a3f2cc369a9cadef46635a7c08194d54079d5d8f64c570f0` 改为 `a819369723f2142818a744d8d3d022b849c4095bb99cd68951312e79521e3480`。该差分从已授权的工作区快照取路径，沿用原界限、选择顺序、计费、权限和操作意图。已有的有限域、负对照和公平假设适用。CI 对候选指纹运行原检查器并独立读回证据，`syncCommit` 保留历史同步点。提示的可读性及这次纠错失败后实际附上的正文由 Gherkin 请求回放验收。
 
 ERC-FV-01 的源码审查基线为 `b7a91577c8af52448e53175b38f9fa1d2dbdc708`。在接入执行器前，使用 `env -u MODEL_API_KEY node --import tsx tests/evidence-read-convergence-model-fixture.ts` 验证真实 XState，退出码为 0。夹具检查分配范围、新覆盖、重复和超时、收尾领取与计费、重启、停止及显式重试。[状态图](../state-diagrams.md#只读取证进度与一次收尾)
 
