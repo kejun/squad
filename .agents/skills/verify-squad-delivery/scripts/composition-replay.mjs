@@ -5,10 +5,13 @@ import { join, resolve } from 'node:path';
 import { tmpdir } from 'node:os';
 import { createVerification, createCycles } from '../../../../tests/delivery-composition-fixture.ts';
 import { createSourceLineage } from '../../../../tests/source-lineage-formal-fixture.ts';
+import { createCollaborativePublication } from '../../../../tests/collaborative-publication-formal-fixture.ts';
 const [target, graphFile, output, selection = 'both', model = 'Verification'] = process.argv.slice(2);
-assert(target && graphFile && output, 'ROOT GRAPH OUTPUT [both|memory|sqlite] [Verification|Cycles]');
+assert(target && graphFile && output, 'ROOT GRAPH OUTPUT [both|memory|sqlite] [MODEL]');
 assert(['both', 'memory', 'sqlite'].includes(selection));
-const factory = model === 'Verification' ? createVerification : model === 'Cycles' ? createCycles : model === 'SourceLineage' ? createSourceLineage : undefined;
+const factories = { Verification: createVerification, Cycles: createCycles, SourceLineage: createSourceLineage,
+  CollaborativePublication: createCollaborativePublication };
+const factory = factories[model];
 assert(factory, 'Unknown composition model');
 const graph = { nodes: new Map(), edges: [], initial: undefined };
 for (const line of readFileSync(graphFile, 'utf8').split('\n')) {

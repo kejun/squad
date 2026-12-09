@@ -15,7 +15,7 @@ CI 可通过 workflow_dispatch 的 `formal_only=true` 运行既有九入口及�
 | 技能 | 原检查与组合检查 | 主要边界 |
 | --- | --- | --- |
 | [verify-squad-handoff](../.agents/skills/verify-squad-handoff/SKILL.md) | `scripts/check.py` **和** `scripts/check-composition.py` | 已保存结果原子消费；失败/已保存前缀的重试选择、负责人及权限变化 |
-| [verify-squad-delivery](../.agents/skills/verify-squad-delivery/SKILL.md) | `scripts/check.py` 已包含原 Delivery 及三个新组合模型 | 工程验证、发布前版本复核、三个交付周期、三个任务的冻结来源 |
+| [verify-squad-delivery](../.agents/skills/verify-squad-delivery/SKILL.md) | `scripts/check.py` 含原 Delivery 和四个组合模型 | 工程验证、发布前版本复核、协作稿核检与修订、三个交付周期、三个任务的冻结来源 |
 | [verify-squad-authority](../.agents/skills/verify-squad-authority/SKILL.md) | `scripts/check.py` **和** `scripts/composition-check.py` | 一次性许可、租约、宿主审批；撤销、恢复与新旧 attempt/审批/许可组合 |
 | [verify-squad-coordination](../.agents/skills/verify-squad-coordination/SKILL.md) | `scripts/check.py` **和** `scripts/check-extensions.py` | 原预算/分片；后继费用、输入、取消恢复、评审与延期协调 |
 | [verify-squad-local-effects](../.agents/skills/verify-squad-local-effects/SKILL.md) | `scripts/check.py` | 未知效果、可信 journal、检查点、工程独占与恢复提交 |

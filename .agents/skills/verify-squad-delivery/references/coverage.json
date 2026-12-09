@@ -13,7 +13,12 @@
       "current",
       "stale"
     ],
-    "resourceReceiptCorruptionCases": 9
+    "resourceReceiptCorruptionCases": 9,
+    "collaborativePublication": {
+      "tasks": 1,
+      "candidateRevisions": 2,
+      "automaticOwnerRevisions": 1
+    }
   },
   "files": {
     "package-lock.json": "e9ca64122ae0513557d986c170a4fdcf2bbb028736a1d5078718b0c63323ee7c",
@@ -114,6 +119,7 @@
     "src/task/protocol.ts": "1708d6db214f9332b9268406ebf0c245751415d2a96760d9bd75b64a64692936",
     "src/task/execution-summary.ts": "0cda4d2ea975391d9c94846eade40b974a2ab7a2266b49c813847aa90fdd9e33",
     "src/task/stages.ts": "65ddeb1d97522c4e53bca336a31f6c2ee6a7f29103d931f848bafbed12bf89a1",
+    "src/task/publication-review.ts": "c2252e0ab016f4bf2512098afb69c0f103a278205f7622a3f027491de047e9bb",
     "src/task/reducer.ts": "1d072f5c7b5d413fa2428ab0dbc739469bad7e7acc058512d574e90f17b52b2b",
     "src/task/result-aggregation.ts": "d48764fea90557e3e90d1479c8f3b010f23014128854d0935f7bbf8732ad496a",
     "src/task/resilience.ts": "6507ecd104ffef195765e69d5b3ea54f703e19bfb16767c0d6def019ab6e31c6",

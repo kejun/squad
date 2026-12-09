@@ -21,7 +21,8 @@ python3 .agents/skills/verify-squad-delivery/scripts/check.py
 - Verification：单检查、一次验证成功/失败、最多两次请求（含提前补救）、两个工作区版本、一次最终复核与回滚/重开。允许验证前请求模型；HonestVerification 要求缺失/失败/版本变化进入正文，OrderedPublication 保护停止及发布原子性。
 - Cycles：三个明确用户周期、四个文档修订、一次下游直接修正、一次回滚/重开。RetainedPublication、CurrentCandidate、OneFinalPerCycle 与 Progress 保留；不再经过作者自动修订。
 - SourceLineage：同群三个任务，A 两版，B 冻结 A1，C 只引用 B，包含停止/续办和一次重开。FrozenSource 与 DirectLineage 保留。
-- 主 check.py 自动运行三个组合切片；临时开发可单独运行 composition-check.py，不能据此宣称完整技能通过。
+- CollaborativePublication：一次已接收协助结果的摘要交付，两稿和一次主笔修订，含旧版本回执、检查丢失、停止及重复结算。检查 `CurrentReview`、`PrivateUntilApproved`、`OneRevision` 与 `Progress`。
+- 主 check.py 自动运行四个组合切片。临时开发可单独运行 composition-check.py，完整技能还须通过主入口和读回。
 
 ## 完成条件
 

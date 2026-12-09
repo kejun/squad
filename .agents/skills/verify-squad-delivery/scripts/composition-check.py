@@ -19,6 +19,10 @@ helper_file = ROOT / '.agents/skills/verify-squad-handoff/scripts/check.py'
 spec = importlib.util.spec_from_file_location('delivery_composition_helpers', helper_file)
 helpers = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(helpers)
+COLLABORATIVE_SPEC = ROOT / 'specs/tla'
+COLLABORATIVE_INPUTS = [COLLABORATIVE_SPEC / 'CollaborativePublication.tla',
+                        COLLABORATIVE_SPEC / 'CollaborativePublication.cfg',
+                        ROOT / 'tests/collaborative-publication-formal-fixture.ts']
 MODELS = {
     'Verification': {
         'properties': ['TypeOK', 'HonestVerification', 'OrderedPublication'],
@@ -32,6 +36,10 @@ MODELS = {
         'properties': ['TypeOK', 'FrozenSource', 'DirectLineage'],
         'witnesses': ['NeverSourceReplaced', 'NeverDirectChild', 'NeverRejectedStale', 'NeverReopened'],
         'bounds': 'Three sequential tasks in one room, source A with two publications, frozen A1 in B, stop/resume B, B publication then direct B source in C; one reopen/recover excluding consumed check in flight; duplicate/conflicting source request.'},
+    'CollaborativePublication': {
+        'properties': ['TypeOK', 'CurrentReview', 'PrivateUntilApproved', 'OneRevision'],
+        'witnesses': ['NeverPublished', 'NeverResubmitted', 'NeverKeptPrivate'],
+        'bounds': 'One fresh assisted task in summary mode, two candidate revisions, one owner correction, current and stale check results, a lost check, stop and duplicate terminal input. Actual verification prerequisites, previous publications and physical effects are outside this slice.'},
 }
 # Every source edit is made only in a disposable production-code copy.
 CONTROLS = [
@@ -58,6 +66,10 @@ CONTROLS = [
     ('transitive-source', 'SourceLineage', 'DirectLineage', 'src/source-artifact.ts',
      'sourceTaskId: c.taskId, artifactId: artifact.id,',
      'sourceTaskId: c.sourceArtifact?.sourceTaskId ?? c.taskId, artifactId: artifact.id,', 'transitive-source'),
+    ('accept-stale-collaborative-review', 'CollaborativePublication', 'CurrentReview', 'src/task/delivery.ts',
+     'e.candidateRevision !== candidate.revision || ', '', 'accept-stale-review'),
+    ('expose-unapproved-candidate', 'CollaborativePublication', 'PrivateUntilApproved', 'src/task/delivery.ts',
+     '  if (awaitsPublicationReview(c)) return [];\n', '', 'expose-private-candidate'),
 ]
 
 
@@ -71,8 +83,9 @@ def validate_config(name, config):
 
 def check_model(name, jar, area, witness=None, mutation='none', violation=None):
     area.mkdir(parents=True)
-    shutil.copyfile(SKILL / f'scripts/{name}.tla', area / f'{name}.tla')
-    config = (SKILL / f'scripts/{name}.cfg').read_text()
+    source = COLLABORATIVE_SPEC if name == 'CollaborativePublication' else SKILL / 'scripts'
+    shutil.copyfile(source / f'{name}.tla', area / f'{name}.tla')
+    config = (source / f'{name}.cfg').read_text()
     validate_config(name, config)
     assert config.count('Mutation = "none"') == 1
     config = config.replace('Mutation = "none"', f'Mutation = "{mutation}"')
@@ -238,7 +251,9 @@ def verify_composition_evidence(evidence):
     if 'composition' in report:
         verify_legacy_delivery(evidence, manifest, report)
     # The exact implementation driver is reviewable even before its first Git commit.
-    for filename in ['tests/delivery-composition-fixture.ts', 'tests/source-lineage-formal-fixture.ts', 'features/40_delivery_composition.feature', 'tests/bdd/delivery-composition.steps.ts']:
+    retained_inputs = ['tests/delivery-composition-fixture.ts', 'tests/source-lineage-formal-fixture.ts', 'features/40_delivery_composition.feature', 'tests/bdd/delivery-composition.steps.ts']
+    retained_inputs.extend(str(path.relative_to(ROOT)) for path in COLLABORATIVE_INPUTS)
+    for filename in retained_inputs:
         relative = ('checker-inputs/composition/' if 'composition' in report else 'checker-inputs/') + filename
         required_artifact(evidence, manifest, Path(relative))
     for name, definition in MODELS.items():
@@ -311,7 +326,7 @@ def main():
     report = {'status': 'running', 'source': subprocess.check_output(['git', 'rev-parse', 'HEAD'], cwd=ROOT, text=True).strip(), 'coveredFileHashes': before}
     inputs = evidence / 'checker-inputs'
     inputs.mkdir()
-    for path in [*SKILL.glob('scripts/*.py'), *SKILL.glob('scripts/*.mjs'), *SKILL.glob('scripts/*.tla'), *SKILL.glob('scripts/*.cfg'),
+    for path in [*SKILL.glob('scripts/*.py'), *SKILL.glob('scripts/*.mjs'), *SKILL.glob('scripts/*.tla'), *SKILL.glob('scripts/*.cfg'), *COLLABORATIVE_INPUTS,
                  ROOT / 'tests/delivery-composition-fixture.ts', ROOT / 'tests/source-lineage-formal-fixture.ts', ROOT / 'features/40_delivery_composition.feature', ROOT / 'tests/bdd/delivery-composition.steps.ts',
                  SKILL / 'references/coverage.json', SKILL / 'references/correspondence.md', helper_file]:
         relative = path.relative_to(ROOT)
