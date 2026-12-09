@@ -1,6 +1,6 @@
 # Squad 真实模型迭代测试与效果评估
 
-十轮云端实测已结束。第十轮的三名成员均有实际产出经协调员交给负责人 A，最终发布一份攻略。两名独立评审的加权综合分为 83.5／100。重点突出 4.5、排版易读 4.5、可执行性 5.0，准确性 4.0、内容干净度 3.0，五项均分未全部达到 4.5。依原定十轮上限结束。代码及本报告仅提交到本地 `codex/squad-live-optimization` 分支。 [第十轮发布稿](../../reports/europe-live-optimization/10-verified-single-guide/published-4.md) · [两名评审结果](../../reports/europe-live-optimization/10-verified-single-guide/judge/quality-scores.json)
+十轮云端实测已结束。第十轮的三名成员均有实际产出经协调员交给负责人 A，最终发布一份攻略。GPT‑6.2 Astra 与 Claude Fable 5.2 的复评综合分为 70.5／100，准确性 3.5、内容干净度 3.0、重点突出 4.0、排版易读 4.0、可执行性 3.0。初评综合分为 83.5，两批评审均未达到五项各 4.5 的门槛。生成实验按原定十轮上限结束。代码及本报告仅提交到本地 `codex/squad-live-optimization` 分支。 [第十轮发布稿](../../reports/europe-live-optimization/10-verified-single-guide/published-4.md) · [复评结果](../../reports/europe-live-optimization/frontier-judge-2026-12-09/quality-scores.json)
 
 第十轮耗时 8 分 04 秒，比首次多人发布的第八轮缩短 51.3%。真实模型请求由 38 减至 18，普通额度由 67 减至 29，已计量 token 由 1,106,049 降至 414,226。 [成稿质量评审与性能复算](europe-live-judge.md)
 
@@ -174,7 +174,7 @@
 | EL-P18 场馆与日程 | 避免把大修中的佩加蒙馆列为预约项，给出各城替代。卢浮宫与橘园同为周二闭馆，替代还需按开放日选择。晚到布拉格时对调安排的建议把城堡活动推到已经缩短的当天；布拉格往维也纳的方向也有一处自相矛盾。 |
 | EL-P19 重叠取证与格式 | 四段交通集中交路线分片处理，另两份分片分别处理费用和准备。18 次传输均成功，协议不合规从 3 次降为 0，证据续读从 12 次降为 0。预算分片与主笔仍曾各自尝试查询阿姆斯特丹住宿税。 |
 
-第十轮独立复算得到准确性 4.0、干净度 3.0、重点突出 4.5、排版 4.5、可执行性 5.0。相对第九轮，端到端快 19.4%、模型请求少 53.8%、已计量 token 少 56.1%。存在发布过程噪声和事实边界的实质缺口，五项质量验收未通过。 [复裁材料](../../reports/europe-live-optimization/10-verified-single-guide/judge/accuracy-evidence.md) · [完整执行回读](../../reports/europe-live-optimization/10-verified-single-guide/analysis.log) · [性能数据](../../reports/europe-live-optimization/performance.json)
+第十轮最初由 GLM-5.3 与 Qwen3.6-Plus 评审，得到准确性 4.0、干净度 3.0、重点突出 4.5、排版 4.5、可执行性 5.0。相对第九轮，端到端快 19.4%、模型请求少 53.8%、已计量 token 少 56.1%。存在发布过程噪声和事实边界的实质缺口，五项质量验收未通过。替换评审模型后的评分与干净度原因另见复评报告。 [事实复核材料](../../reports/europe-live-optimization/10-verified-single-guide/judge/accuracy-evidence.md) · [完整执行回读](../../reports/europe-live-optimization/10-verified-single-guide/analysis.log) · [复评报告](europe-live-judge.md)
 
 ## 效果与停止依据
 

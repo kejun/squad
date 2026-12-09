@@ -42,6 +42,24 @@
 
 第十轮评审阶段有 5 次 HTTP 200 请求，计 26,285 个 token，跨两个阶段的观察耗时 133.8 秒。GLM 单稿复裁首次返回了无稿件编号外层的完整 JSON，格式检查引发一次重试，分数相同。最终按单稿标识归档首次实际返回的分数，原始两次响应和时间仍可核对。 [GLM 复裁响应](../../reports/europe-live-optimization/10-verified-single-guide/judge/accuracy-glm-5.3.json) · [Qwen 复裁响应](../../reports/europe-live-optimization/10-verified-single-guide/judge/accuracy-qwen3.6-plus.json)
 
+## GPT‑6.2 Astra 与 Claude Fable 5.2 复评
+
+通过真实 OpenCode 接口分别调用 `gpt-6.2-astra` 和 `claude-fable-5-2`，对第八至第十轮的三份发布攻略逐份盲评。三份文件的 SHA-256 与上一批完全相同，评审量表和共同参考材料也沿用原文。两名评审各收到一份既有事实复核材料并独立复裁准确性，材料按相反顺序呈现。此次共留存 6 份完整盲评和 2 份事实复裁，已返回 92,887 个计量 token。另有 4 次 Responses 请求因 JSON 格式参数校验出现 HTTP 400，恢复后得到完整原始响应。复评仅读取已发布攻略，生成耗时和调用量继续使用十轮原始计量。 [盲评输入绑定](../../reports/europe-live-optimization/frontier-judge-2026-12-09/manifest.json) · [评分及复裁结果](../../reports/europe-live-optimization/frontier-judge-2026-12-09/quality-scores.json)
+
+| 轮次 | 准确性 | 内容干净度 | 重点突出 | 排版易读 | 可执行性 | 综合分／100 |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 8 | 3.0 | 2.0 | 3.5 | 3.0 | 4.0 | 62.0 |
+| 9 | 2.5 | 2.0 | 4.0 | 3.5 | 3.0 | 59.0 |
+| 10 | 3.5 | 3.0 | 4.0 | 4.0 | 3.0 | 70.5 |
+
+两位评审对内容干净度逐轮给出相同分数 2、2、3，指出的六处相关引文均可在成稿中定位。第八、九轮均有成段抓取记录和成员对应说明，第十轮把交通说明集中到一处并缩减过程描述，干净度提高一分。第十轮剩余扣分来自附录中的 HTTP 错误、超时与核验失败清单，以及交通和预算段内的讨论、旧稿修订痕迹。第十轮 83.5 与 70.5 的差值来自同一稿件的两批评审。 [Astra 的第十轮盲评](../../reports/europe-live-optimization/frontier-judge-2026-12-09/N2-gpt-6.2-astra.json) · [Fable 的第十轮盲评](../../reports/europe-live-optimization/frontier-judge-2026-12-09/N2-claude-fable-5-2.json)
+
+### 干净度停在 3 分的原因
+
+1. **过程信息从协作交接进入了负责人合稿。** 第十轮解析把可追溯成员贡献写进验收条件。协调员在第 15 次模型响应中交给负责人一份「可直接用作汇总说明和追溯表」的材料，列出成员分工、抓取和检索失败。第 18 次请求携带这份材料和三名成员的原稿，负责人的返回文本已包含成员对应表、网页超时和 HTTP 报错。发布 Markdown 与这次模型返回的 `artifacts[0].content` 字节一致。 [第十轮模型记录](../../reports/europe-live-optimization/10-verified-single-guide/model.jsonl) · [发布附录](../../reports/europe-live-optimization/10-verified-single-guide/published-4.md:135)
+2. **两轮改动约束了提示和交付数量。** 第九、十轮的最终请求均包含排除工作日志和工具回执的指令。第十轮进一步要求只交一份攻略，实际发布文件从两份减为一份，攻略从 8,111 字符减为 7,074 字符。第九轮的来源状态与成员说明，在第十轮出现于同一稿的附录与预算、交通段。评审将估算条件、官网查询入口和简短贡献归属视为可保留信息，成段的查询经过和原稿争议仍影响干净度。 [交付提示](../../src/model-adapter.ts:39) · [第九轮来源状态](../../reports/europe-live-optimization/09-traveler-facing/published-4.md:126) · [第十轮预算取舍](../../reports/europe-live-optimization/10-verified-single-guide/published-4.md:88)
+3. **发布前没有执行文稿干净度核检。** 第八至第十轮的真实快照均使用 `deliveryReport: 'summary'`，检查意图数为零。该分支在必需结果等条件满足后发布模型返回的稿件。定向测试断言正常请求和收尾请求里存在交付指令，因此通过了提示回归；成稿的过程噪声只在发布后的独立评分中被发现。 [交付配置](../../team.config.ts:35) · [发布分支](../../src/task/reducer.ts:377) · [定向断言](../../tests/bdd/evidence-pagination.steps.ts:210)
+
 ## 性能复算
 
 观察耗时从首条任务提交到测试观察到结束。停止轮次的这一列是观察时间。端到端发布时点取宿主的 `delivery.published` 事件。模型数按 HTTP 传输启动计，HTTP 200 见第二个数字。网页是搜索与抓取操作启动数，查读指已保存证据的读取启动数。token 是供应商对已返回响应报告的量，包含已计量的缓存输入。
@@ -88,4 +106,5 @@ python3 reports/europe-live-optimization/judge-2026-12-09/summarize.py
 python3 reports/europe-live-optimization/judge-followup.py 10-verified-single-guide V8 primary
 python3 reports/europe-live-optimization/judge-followup.py 10-verified-single-guide V8 accuracy
 python3 reports/europe-live-optimization/judge-followup.py 10-verified-single-guide V8 summarize
+python3 reports/europe-live-optimization/rescore-with-senior-judges.py summarize gpt-6.2-astra claude-fable-5-2
 ```
