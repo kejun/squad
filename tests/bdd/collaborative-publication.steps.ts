@@ -38,6 +38,9 @@ const shortNumericDraft = `## 逐日行程\n${numericItineraryTable}\n` + '按�
 const estimatedItineraryTable = itineraryFixtureTable.replace('约 2 小时', '约 2 小时（估算）')
   .replace('上午参观景点', '上午参观景点（入场方式待核实）');
 const estimatedTravelDraft = travelDraftWithTable.replace(itineraryFixtureTable, estimatedItineraryTable);
+const timetableWithoutTravelTime = itineraryFixtureTable.replace('，火车约 2 小时', '，火车 10:00 发车，12:00 到站');
+const separateTransitDraft = travelDraftWithTable.replace(itineraryFixtureTable, timetableWithoutTravelTime)
+  + '\n\n| 段 | 区间 | 车上耗时 | 订票 |\n| --- | --- | --- | --- |\n| Day 5 | 巴黎→布鲁塞尔 | 2 小时 | 提前买票 |';
 const allEstimates = '所有交通时刻、价格及开放时间均为规划估算，出发前按官网核实。';
 const itineraryEdit = {
   text: '三人行程', summary: '同一条路线。', title: '三人攻略',
@@ -217,6 +220,7 @@ async function rejectPublication(run: InputIntentFixture, reason: string) {
 When('主笔写成长攻略且编辑请求返回「{word}」', async function (this: SpecWorld, reply: string) {
   const run = fixture(this);
   const draftBody = reply === '转场概览' ? travelDraftWithOverview : reply === '短数字日程表' ? shortNumericDraft
+    : reply === '补齐独立转场时长' ? separateTransitDraft
     : ['集中时效提示', '保留时效标注'].includes(reply) ? estimatedTravelDraft
     : ['固定日程', '丢失日程', '行前错站'].includes(reply) ? travelDraftWithTable : travelDraft;
   if (reply === '修订替换') {
@@ -227,12 +231,12 @@ When('主笔写成长攻略且编辑请求返回「{word}」', async function (t
   const previous = run.context().candidate;
   run.response = ({ context }) => {
     if (!('draft' in context)) return modelResponse({ type: 'deliver', text: '三人行程', artifactIds: [], artifacts: [{ name: 'guide.md', content: draftBody,
-      ...(previous ? { replacesArtifactId: previous.artifactIds[0] } : {}) }] });
+      ...(previous ? { replacesArtifactId: previous.artifactIds[0] } : {}), ...(reply === '短数字日程表' ? { sourceItems: null } : {}) }] });
     assert.equal(run.context().candidate?.revision, previous?.revision);
     if (reply === '接口失败') return new Response('{"error":{"code":"service_unavailable"}}', { status: 503 });
     if (reply === '新增审计') return modelResponse({ text: '三人行程', summary: '行程已列出。', content: '## 公开审计\n汇总了成员工作。' });
     if (reply === '缺转场时间') return modelResponse({ text: '三人行程', summary: '同一条路线。', content: travelEdit.replace('约 2 小时', '') });
-    if (['固定日程', '转场概览', '短数字日程表', '保留时效标注'].includes(reply)) return modelResponse(itineraryEdit);
+    if (['固定日程', '转场概览', '短数字日程表', '保留时效标注', '补齐独立转场时长'].includes(reply)) return modelResponse(itineraryEdit);
     if (reply === '集中时效提示') return modelResponse({ ...itineraryEdit, assumptions: allEstimates });
     if (reply === '行前错站') return modelResponse({ ...itineraryEdit, preparation: [{ ...itineraryEdit.preparation[0], anchors: [{ day: 5, item: '戴高乐机场' }] }] });
     if (reply === '丢失日程') return modelResponse({ text: '三人行程', summary: '同一条路线。', content: itineraryFixtureTable.replace('上午参观景点', '上午在酒店') });
@@ -265,11 +269,12 @@ Then('编辑请求只带原始要求和待编辑稿，系统提交「{word}」�
     保留时效稿: renderedItinerary.replace(itineraryFixtureTable, estimatedItineraryTable),
     合并时效稿: renderedItinerary.replace(itineraryEdit.assumptions, allEstimates)
       .replace(itineraryFixtureTable, estimatedItineraryTable.replace('约 2 小时（估算）', '约 2 小时')),
+    带用时稿: renderedItinerary.replace(itineraryFixtureTable, `${timetableWithoutTravelTime}\n\n**车上耗时** D5 2 小时`),
   };
   assert.deepEqual(selected.map(a => a.content), [expectedContent[expected]]);
-  if (['固定稿', '保留日程稿', '数字日程稿', '保留时效稿', '合并时效稿'].includes(expected)) {
+  if (['固定稿', '保留日程稿', '数字日程稿', '保留时效稿', '合并时效稿', '带用时稿'].includes(expected)) {
     const draft = edit.context.draft as { content: string; dailySchedule: string };
-    const expectedTable = expected === '数字日程稿' ? numericItineraryTable
+    const expectedTable = expected === '数字日程稿' ? numericItineraryTable : expected === '带用时稿' ? timetableWithoutTravelTime
       : ['保留时效稿', '合并时效稿'].includes(expected) ? estimatedItineraryTable : itineraryFixtureTable;
     assert.equal(draft.dailySchedule, expectedTable);
     assert(draft.content.includes('[[SQUAD_DAILY_SCHEDULE]]'));
