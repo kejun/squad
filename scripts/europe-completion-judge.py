@@ -69,10 +69,12 @@ def previous_audit():
 def run_scores(trial, command):
     audit = previous_audit()
     judge = audit.JUDGE
-    draft, publication = audit.review_publication(trial)
     run = audit.read(trial / 'run.json')
+    if run.get('outcome') != 'complete':
+        raise SystemExit('This round has no completed publication to grade')
     if run['prompt'] != PROMPT or (run.get('collaboration') or {}).get('text') != COLLABORATION:
         raise ValueError('Expected the original benchmark and its collaboration supplement')
+    draft, publication = audit.review_publication(trial)
     final, = (message for message in audit.read(trial / 'room.json')['messages']
               if message['kind'] == 'final' and publication['artifactId'] in (message.get('artifactIds') or []))
     task = json.dumps({'任务': run['prompt'], '协作要求': run['collaboration']['text'],

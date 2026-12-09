@@ -14,11 +14,21 @@
 
 四项文本维度沿用 1–5 整数分，每项按两次评审取均分。五项均分全部至少 4.5 时才通过。记录提交至发布耗时、核检模型请求次数与累计耗时、评分请求次数、评分墙钟耗时和已计量 token。第十二、十三轮已发布样本可校验评分输入与对应的核检回执。此前各轮的准确性分保留在历史记录中。 [评分入口](../../scripts/europe-completion-judge.py)
 
-在原测试云工作区的仓库根目录运行以下命令。`audit` 读取已保存的成稿并核对发布绑定，`grade` 在核对后执行两次 Opus 评分并生成结果。命令使用本地后台证据及现有评测驱动。
+在原测试云工作区的仓库根目录运行以下命令。`audit` 读取已保存的成稿并核对发布绑定。`grade` 用于已正式发布的轮次，核对后执行两次 Opus 评分并生成结果。命令使用本地后台证据及现有评测驱动。
 
 ```bash
 python3 scripts/europe-completion-judge.py 12-focused-checked-guide audit
-python3 scripts/europe-completion-judge.py 16-completion-review grade
+```
+
+服务恢复后，为复跑使用新的轮次目录。观察到正式发布后即可评分。
+
+```bash
+round=17-completion-review
+MODEL_ID=claude-opus-5-5 MODEL_MAX_TOKENS=12000 \
+  CHECK_MODEL_NAME=claude-fable-5-2 CHECK_MODEL_MAX_TOKENS=24000 \
+  SQUAD_TRIAL_WALL_LIMIT_SECONDS=1080 \
+  python3 reports/europe-live-optimization/run.py "$round" --collaboration
+python3 scripts/europe-completion-judge.py "$round" grade
 ```
 
 ## 样本与评分办法
@@ -134,6 +144,7 @@ python3 scripts/europe-completion-judge.py 16-completion-review grade
 | 13 | Fable 退回一次，修订后发布 | 9 分 15 秒 | 26／26 | 0／0／0 | 31 | 677,715 |
 | 14 | 核检达到输出上限，保留后台稿件 | 7 分 07 秒 | 20／20 | 0／0／0 | 23 | 473,841 |
 | 15 | 核检因余额返回 402，保留后台稿件 | 5 分 53 秒 | 20／19 | 0／0／0 | 22 | 431,125 |
+| 16 | 首次意图解析因余额返回 402，等待处理 | 1.293 秒 | 1／0 | 0／0／0 | 1 | — |
 
 第八轮的发布事件发生在 992.3 秒，观察器在 993.4 秒收到终态。单轮观察窗口由 13 分钟延至 18 分钟。本轮 38 次响应的传输至完整响应体的中位数为 9.9 秒，经验 P95 为 181.8 秒，后者采用最近秩计算。这组分位数只描述单轮各请求，模型、工具和成员之间存在并行。第八轮消耗 1,012,923 输入 token 和 93,126 输出 token，输入中 781,824 来自缓存读取。没有供应商实付账单。 [逐轮可复算数据](../../reports/europe-live-optimization/judge-2026-12-09/performance.json)
 
