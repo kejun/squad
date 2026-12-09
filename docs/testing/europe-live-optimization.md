@@ -40,6 +40,8 @@
 
 **EL-P23 预约提醒重复，额外票务细节引入事实错误。** 第十三轮修正了第十二轮的强制预约、投保和换日问题，仍因铁塔电梯票开售天数、退税适用边界、重复提醒、密集表格与预算调整困难失分。第十四轮要求主笔将每个操作细节放在一个位置，逐日表保留该日一个主要安排和简短备选。没有日期时以营业日、预约入口和改期条件为先。未取得官方依据的可变售票窗口、通票定价或附带制度细节不进入发布稿。预算按餐饮、市内交通、门票和有显著差价的可选开支分别估算。出发前先按每名旅客的证件与居留情况确认签证流程。Fable 同时核对这些实际可用性和可读性问题，主笔改稿时保留已通过的内容。 [第十三轮 Astra 扣分依据](../../reports/europe-live-optimization/13-practical-checked-guide/astra-judge/quality-scores.json)
 
+**EL-P24 核检模型把全部输出额度用在推理。** 第十四轮的第 20 次模型响应返回 `finish_reason=length`，12,000 个输出 token 全部用于 Fable 推理，未返回判定。宿主保存草稿并停止在未通过状态。第十五轮提高独立核检模型输出额度至 24,000，简化共同事实检查与通过项说明，保持扣分理由具体。第十四轮草稿另有每日餐饮区间与预算金额不一致，补上按稿中所用晚数、单价和计费单位逐行复算的指引。 [第十四轮请求与结算](../../reports/europe-live-optimization/14-concise-verified-guide/analysis.log)
+
 ## 测试方法
 
 - 2026-12-08，Codex Cloud，Node.js 24.22.1。各角色使用 OpenCode Go 上实际部署的 `deepseek-v4.1-flash`，启用真实 Cloudflare 搜索和网页抓取。通过云环境变量绑定模型与账号令牌。
@@ -204,6 +206,16 @@ Fable 首次核检发现群聊正文带有「这一点已修正」，即便文�
 
 提交到发布 462.037 秒，观察到结束 462.642 秒。24 次模型传输全部返回，含 Fable 的 10 次调用，归并有 2 次协议错误并恢复。普通额度 18，已计量 token 563,899。Astra 五项均分为 4.0、5.0、5.0、4.5、4.0，综合分 88.5／100。准确性和可执行性仍未达标，相关预约、保险与换日问题进入第十三轮。 [分项分数及扣分理由](../../reports/europe-live-optimization/12-focused-checked-guide/astra-judge/quality-scores.json)
 
+## 第十三轮改善准备步骤，仍有事实和阅读问题
+
+提交 `528ae9d` 保持三种模型及题目不变。B 和 Builder 1 再次分别提交路线交通与住宿预算，A 在两个版本的合稿中通过保存回执读取两份原件。改稿前，Fable 拦下正文的分工说明和附件里一段改动旧日程的文字。修订稿移除了两段，Fable 通过，另记录正文首句仍用了「修订稿已完成」。发布 1 份攻略。 [协作原件交接](../../reports/europe-live-optimization/13-practical-checked-guide/collaboration-evidence.json) · [核检版本及理由](../../reports/europe-live-optimization/13-practical-checked-guide/astra-judge/manifest.json)
+
+实际成稿把佛罗伦萨美术馆改为建议预约，列了申根签证用保险的地域、日期和保障项目，也给了周一闭馆时只移动一处参观的条件。新稿仍重复开售时间，铁塔登顶票和退税有已核对的事实错误，日常开支也难以单项调整。Astra 给出 3.0、4.0、5.0、4.0、4.0。发布用时 554.641 秒，其中两次 Fable 核检实际占 178.562 秒，耗时比第十二轮多 92.604 秒。模型 26 次调用全部完成，普通额度 31，已计量 token 677,715。第十四轮按 EL-P23 修改。 [执行回读](../../reports/europe-live-optimization/13-practical-checked-guide/analysis.log) · [评分依据](../../reports/europe-live-optimization/13-practical-checked-guide/astra-judge/quality-scores.json)
+
+## 第十四轮核检达到模型输出上限
+
+提交 `3c42d73` 的成员和负责人都返回了结果并完成交接。稿件把餐饮、当地交通与门票分列，按受理资格判断签证办理，避免第十三轮的铁塔预售窗口和退税说法，但发布正文仍保留了一句合稿说明。定向复核发现餐饮行列出的法意 11 天、瑞士 3 天及人均日价，按该稿汇率复算应为三人 €1,887–3,160.50，与表中 €1,947–2,955 不同。Fable 读取两名成员的结果后，生成判定时触达模型额度。它的一次完整判定也未结算，宿主保留候选，未发布且没有 Astra 成绩。观察至结束 427.243 秒，20 次 HTTP 200，已计量 token 473,841，普通额度 23。 [执行回读](../../reports/europe-live-optimization/14-concise-verified-guide/analysis.log) · [候选草稿](../../reports/europe-live-optimization/14-concise-verified-guide/candidate-inspection.md)
+
 ## 效果与停止依据
 
 基线到第五轮，普通额度下降 95.9%，模型传输下降 93.8%，可计量 token 下降 92.6%。第三轮第一次交付后，后两轮解决了主线按国家汇总及交付结构被拒这两个问题。第五轮无格式重写，最后一个模型请求用时约 201 秒，整轮仍比第三轮多 2 分 42 秒。第六轮比第五轮少一次模型请求，快 1 分 49 秒，token 再降 34.1%。少一次请求来自该次模型直接提交，生产代码相同。提前终止的耗时仅记录判定停止前的观察窗口，现有样本不足以估计平均时延、实际账单或成功率。
@@ -227,6 +239,9 @@ Fable 首次核检发现群聊正文带有「这一点已修正」，即便文�
 - 第九、十轮先复验真实 XState 的分片、补充、交接和有界收尾，再补生产请求断言。BT_Q62、BT_L127 在小改前各轮均有 4 例按预期报红，完成后通过；第十轮另带 BT_Q71 共通过 5 例、555 步。主状态机 SHA-256 仍为 `9f343108abf9bb14c647e63ca6549ecddf7eec575b0d500d565ff2f6c76fe2ee`。定向验收通过 152 例、16,630 步，590 个 Vitest 及三份 TypeScript 检查通过；九份覆盖清单共 1,107 个条目与源码指纹一致。 [定向 Gherkin](../../reports/europe-live-optimization/offline/round10-affected-bdd.log) · [Vitest](../../reports/europe-live-optimization/offline/round10-vitest.log)
 - 第九轮全量 Gherkin 有 2,566 例通过、11 例未通过。其中 9 例因默认 Playwright 二进制缺失而未启动，指定 `/usr/bin/chromium` 后在第十轮代码上全部通过。另 2 例依赖当前云容器不可用的原生 OS 命名空间，仍无法验收。此次未运行 TLC。 [全量检查日志](../../reports/europe-live-optimization/offline/round09-project-tests.log) · [Chromium 补验](../../reports/europe-live-optimization/offline/round10-browser.log)
 
+- 续测的 BT_F96–F101 覆盖单稿、版本隔离、核检失败、必需验证缺口、无候选停止和普通协助可重试。真实 XState 模型验收两例发布、一例旧回执拒绝、五例未通过时保留后台和一例协助重试。验证命令是 `node --import tsx tests/collaborative-publication-model-fixture.ts`，交付状态图见 [协作成稿核检](../state-diagrams.md#协作成稿的发布核检bt_f96bt_f101)。
+- 第十一轮全量回归的一次运行受构建输入在测试中改变影响。第十二轮在稳定构建上重跑，590 个 Vitest 通过，2,583 个 Gherkin 场景中 2,578 个通过。其余 5 例含 2 个原生沙箱环境用例、2 个协助浏览器用例和 1 个收尾指引断言。第十三、十四轮针对后三处跑了两个真实浏览器场景及相关群聊、收尾和核检 Gherkin，各 102 个场景、11,271 步，均通过。浏览器先操作原请求重试，再从实际模型请求确认原负责人收到了成员成果，并验证群聊未显示原文。 [稳定全量回归](../../reports/europe-live-optimization/offline/round12-project-tests.log) · [第十三轮复跑](../../reports/europe-live-optimization/offline/round13-final-targeted-bdd.log) · [第十四轮复跑](../../reports/europe-live-optimization/offline/round14-targeted-bdd.log)
+
 ## 原始证据与复算
 
 以下路径位于此云工作区，原始日志留在 Git 忽略的 `reports/europe-live-optimization/`。每轮保留 `run.json`、`phase.jsonl`、`model.jsonl`、`room.json`、`measurements.json` 和 `task.sqlite`。前两轮还保留实时调试流，第二轮保存观察器续跑说明。
@@ -243,6 +258,10 @@ Fable 首次核检发现群聊正文带有「这一点已修正」，即便文�
 | 8 收敛协作取证 | [执行摘要](../../reports/europe-live-optimization/08-bounded-collaboration/analysis.log) · [模型记录](../../reports/europe-live-optimization/08-bounded-collaboration/model.jsonl) · [计量](../../reports/europe-live-optimization/08-bounded-collaboration/measurements.json) · [发布样本](../../reports/europe-live-optimization/08-bounded-collaboration/published-4.md) · [复核结果](../../reports/europe-live-optimization/08-bounded-collaboration/collaboration-readback.json) |
 | 9 旅行者成稿 | [执行摘要](../../reports/europe-live-optimization/09-traveler-facing/analysis.log) · [模型记录](../../reports/europe-live-optimization/09-traveler-facing/model.jsonl) · [计量](../../reports/europe-live-optimization/09-traveler-facing/measurements.json) · [发布稿](../../reports/europe-live-optimization/09-traveler-facing/published-4.md) · [分项评分](../../reports/europe-live-optimization/09-traveler-facing/judge/quality-scores.json) |
 | 10 单篇与开放核对 | [执行摘要](../../reports/europe-live-optimization/10-verified-single-guide/analysis.log) · [模型记录](../../reports/europe-live-optimization/10-verified-single-guide/model.jsonl) · [计量](../../reports/europe-live-optimization/10-verified-single-guide/measurements.json) · [发布稿](../../reports/europe-live-optimization/10-verified-single-guide/published-4.md) · [分项评分](../../reports/europe-live-optimization/10-verified-single-guide/judge/quality-scores.json) |
+| 11 协作核检上线 | [执行回读](../../reports/europe-live-optimization/11-guarded-collaboration/analysis.log) · [状态轨迹](../../reports/europe-live-optimization/11-guarded-collaboration/phase.jsonl) · [计量](../../reports/europe-live-optimization/11-guarded-collaboration/measurements.json) |
+| 12 修订版核检与发布 | [执行回读](../../reports/europe-live-optimization/12-focused-checked-guide/analysis.log) · [计量](../../reports/europe-live-optimization/12-focused-checked-guide/measurements.json) · [两次核检及 Astra 判定](../../reports/europe-live-optimization/12-focused-checked-guide/astra-judge/quality-scores.json) |
+| 13 保险与可行备选 | [执行回读](../../reports/europe-live-optimization/13-practical-checked-guide/analysis.log) · [计量](../../reports/europe-live-optimization/13-practical-checked-guide/measurements.json) · [两次核检及 Astra 判定](../../reports/europe-live-optimization/13-practical-checked-guide/astra-judge/quality-scores.json) |
+| 14 核检输出上限 | [执行回读](../../reports/europe-live-optimization/14-concise-verified-guide/analysis.log) · [计量](../../reports/europe-live-optimization/14-concise-verified-guide/measurements.json) · [状态轨迹](../../reports/europe-live-optimization/14-concise-verified-guide/phase.jsonl) |
 | 计量汇总 | [逐轮数据](../../reports/europe-live-optimization/rounds.json) · [性能复算](../../reports/europe-live-optimization/performance.json) |
 | 验收 | [真实状态机指纹](../../reports/europe-live-optimization/offline/task-machine.sha256) · [最终 Gherkin](../../reports/europe-live-optimization/offline/round10-affected-bdd.log) · [最终 Vitest](../../reports/europe-live-optimization/offline/round10-vitest.log) · [浏览器补验](../../reports/europe-live-optimization/offline/round10-browser.log) · [原生沙箱检查](../../reports/europe-live-optimization/offline/native-sandbox.log) |
 
