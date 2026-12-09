@@ -90,6 +90,12 @@ When('系统为下一页之后的决策组装请求', { timeout: 60_000 }, async
 Then('较早页面应变成含偏移、总长度、内容哈希和证据引用的窗口卡且不含页面正文', function (this: SpecWorld) { const c = result(this).older as { bodyIncluded: boolean; text?: string; offset: number; totalChars: number; contentHash: string; evidenceId: string }; assert.equal(c.bodyIncluded, false); assert.equal(c.text, undefined); assert.equal(c.offset, 0); assert.equal(c.totalChars, 'PAGE-A-UNIQUE-BODY'.length); assert.match(c.contentHash, /^[a-f0-9]{64}$/); assert(c.evidenceId); assert.equal(result(this).olderBodyAbsent, true); });
 Then('最近一页应保留有界原文', function (this: SpecWorld) { assert.equal(result(this).latestBody, 'PAGE-B-UNIQUE-BODY'); });
 Then('没有持久回执的网页搜索结果应保持原文', function (this: SpecWorld) { assert.equal(result(this).searchSnippetVisible, true); });
+Then('模型应收到仅为影响交付的缺口续页并妥善交接可选信息的指引', function (this: SpecWorld) {
+  const prompt = String(result(this).systemPrompt);
+  assert.match(prompt, /exact nextOffset/i);
+  assert.match(prompt, /optional detail remains uncertain after one targeted alternative/i);
+  assert.match(prompt, /continue reading when required by the user or when a material decision still depends on the evidence/i);
+});
 
 Given('已准备包含旧正文冲突的检查点和两条已保存命令回执', function (this: SpecWorld) {
   preparedFixtures.set(this, prepareProjectionHashScenario()); select(this, 'tampered');

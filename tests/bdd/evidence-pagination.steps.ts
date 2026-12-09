@@ -172,6 +172,11 @@ Given('负责人有一份超过两页的已保存正文', async function(this: S
 Given('负责人有一份超过两页的已保存正文且修正额度已耗尽', async function(this: SpecWorld) {
   runs.set(this, await LocalFixture.create('方案师', true, false, { ordinaryLimit: 40, retriesLimit: 0 }));
 });
+Given('制定行程的负责人有一份超过两页的已保存正文且修正额度已耗尽', async function(this: SpecWorld) {
+  runs.set(this, await LocalFixture.create('方案师', true, false, {
+    ordinaryLimit: 40, retriesLimit: 0, goalText: '制定一份三人 14 天的欧洲自由行攻略',
+  }));
+});
 When('模型在阅读中误传偏移、重读首页并在末页回传空游标', async function(this: SpecWorld) {
   await runPageSequence(runs.get(this)!, false, 4000);
 });
@@ -196,6 +201,39 @@ Then('工作应有界地报告阻塞，保留已读证据且不再执行命令',
   assert.equal(context.outcome, null);
   assert.equal(f.h.view().phase, 'coordinating');
   assert.equal(context.intents.filter(work => work.kind === 'facilitator' && work.status === 'pending').length, 1);
+});
+Then('主笔的最后收尾请求应提供交付口径和适用条件核对指引', function(this: SpecWorld) {
+  const f = runs.get(this)!;
+  const system = f.requests[0]!.messages[0]!.content;
+  const closeout = JSON.parse(f.requests.at(-1)!.messages.at(-1)!.content);
+  for (const prompt of [system, String(closeout.instruction)]) {
+    assert.match(prompt, /show the country-by-country night totals/i);
+    assert.match(prompt, /add the nights from every city in each country/i);
+    assert.match(prompt, /distinguish tickets included in a pass from fares that only receive a discount/i);
+    assert.match(prompt, /official lookup step when traveler details or currently applicable evidence are missing/i);
+  }
+});
+
+Then('行程交付和收尾指引均应优先呈现关键决策并核对路线、住宿和预算，正文不包含内部过程记录', function(this: SpecWorld) {
+  const { requests } = runs.get(this)!;
+  const closeout = JSON.parse(requests.at(-1)!.messages.at(-1)!.content);
+  for (const prompt of [requests[0]!.messages[0]!.content, String(closeout.instruction)]) {
+    assert.match(prompt, /put the route, group budget and time-sensitive booking decisions first/i);
+    assert.match(prompt, /one compact daily table/i);
+    assert.match(prompt, /keep agent work logs and tool receipts out of the traveler-facing artifact/i);
+    assert.match(prompt, /check the city order and night counts against the daily rows/i);
+    assert.match(prompt, /sum the low and high budget rows separately/i);
+  }
+});
+
+Then('单篇攻略的交付指引应只发布合成稿并给无法确定开放的景点提供同日替代', function(this: SpecWorld) {
+  const { requests } = runs.get(this)!;
+  const closeout = JSON.parse(requests.at(-1)!.messages.at(-1)!.content);
+  for (const prompt of [requests[0]!.messages[0]!.content, String(closeout.instruction)]) {
+    assert.match(prompt, /publish a single integrated guide/i);
+    assert.match(prompt, /same-day fallback in the same city/i);
+    assert.match(prompt, /work backward from the flight/i);
+  }
 });
 
 Given('目录已确认某个命令属于宿主环境', function(this: SpecWorld) { hostEntries.set(this, { ...hostInventoryEntry }); });

@@ -494,11 +494,13 @@ function interpretationPrompt(world: SpecWorld): string {
   assert(system, '模型请求应携带输入理解指引');
   return system.content;
 }
-Then('模型应收到区分前置取证依赖与最终归并的指引', function(this: SpecWorld) {
+Then('模型应收到各项取证单独归属且依赖其他分片的最终决定由主笔归并的指引', function(this: SpecWorld) {
   const prompt = interpretationPrompt(this);
   assert(/each start now from common facts.*?independently checkable evidence/i.test(prompt), '取证能独立开始的判据未传给模型');
   assert(/keep dependent tasks with the owner/i.test(prompt), '最终取舍的归并职责未传给模型');
   assert(/earlier concrete output.*?before it can start/i.test(prompt), '作为真正前置依赖的产物未在指引中明确');
+  assert.match(prompt, /assign each evidence item to one partition unless independent cross-checking is required/i);
+  assert.match(prompt, /shared assumption or provide conditional or per-unit inputs/i);
 });
 Then('解析应保存共同条件和可以独立核验的分片范围并把整体建议留给负责人', function(this: SpecWorld) {
   const f = state(this).f, parsed = f.context().inputAnalyses?.at(-1)?.spec;
@@ -560,11 +562,12 @@ Then('解析应保存参与者「{word}」并保留明确的指派限制', funct
   assert.deepEqual(parsed?.intentDetails?.participants, participant === '无' ? [] : [participant]);
   assert.deepEqual(parsed?.constraints, participant === '无' ? ['保留引语原意'] : [soleAssignment]);
 });
-Then('模型应收到保留角色称谓以及排除发话者和引文推测的指引', function(this: SpecWorld) {
+Then('模型应收到保留直接指派且将意图明细与分工结论分别填写的指引', function(this: SpecWorld) {
   const prompt = interpretationPrompt(this);
   assert(/in participants, copy every explicitly assigned.*?role title/i.test(prompt), '直接指派中的角色称谓未明确纳入结构化参与者');
   assert(/untagged role title counts even if it is the default owner/i.test(prompt), '未指示保留没有点名符号的默认负责人称谓');
   assert(/named no-delegation restriction/i.test(prompt), '未要求保留指派中的禁止转交限制');
   assert(/implied author.*?quoted actors.*?not (?:direct|explicit) assignments/i.test(prompt), '发话者和引文中的人物未明确排除');
+  assert.match(prompt, /spec\.collaboration contains only mode and reason.*sibling of spec\.intentDetails/i);
   assert(/no participant.*?participants as \[\]/i.test(prompt), '没有直接指派时未要求参与者为空');
 });

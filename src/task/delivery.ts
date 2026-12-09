@@ -9,6 +9,7 @@ import { deliveryVerificationEvidence, deliveryVerificationPlan, deliveryVerific
 import { resourceAcquisitionProblem } from '../resource-acquisition.js';
 import { webRecoveryExhausted } from './tool-recovery.js';
 import { stageSources } from './stages.js';
+import { awaitsPublicationReview, collaborationArtifacts, reviewsCollaborativePublication } from './publication-review.js';
 
 type Delivery = Extract<TaskEvent, { type: 'DELIVER' }>;
 type CheckResult = Extract<TaskEvent, { type: 'CHECK_RESULT' }>;
@@ -103,6 +104,12 @@ function includeCliArtifacts(c: TaskContext, e: Delivery): Delivery {
 }
 
 export function normalizeDeliveryArtifacts(c: TaskContext, e: Delivery): Delivery {
+  if (reviewsCollaborativePublication(c)) {
+    const internal = collaborationArtifacts(c);
+    const references = e.artifactIds.filter(id => internal.has(id));
+    if (references.length) e = { ...e, artifactIds: e.artifactIds.filter(id => !internal.has(id)),
+      backgroundArtifactIds: [...new Set([...(e.backgroundArtifactIds ?? []), ...references])] };
+  }
   if (c.config.deliveryReport !== 'summary') return includeCliArtifacts(c, e);
   const { artifacts, latest, base } = deliveryArtifactVersions(c);
   const canRevise = canReviseDeliveryArtifact(c, e);
@@ -132,7 +139,7 @@ export function currentDeliveryCheck(c: TaskContext): BoundedCheck | undefined {
     && (work.payload.candidate as Candidate | undefined)?.revision === revision);
 }
 
-type CheckDisposition = { kind: 'handoff' | 'complete' | 'finish' | 'retry'; code?: string; detail?: string; checked?: true; diagnostic?: CheckDiagnostic };
+type CheckDisposition = { kind: 'handoff' | 'complete' | 'finish' | 'retry' | 'revise'; code?: string; detail?: string; checked?: true; diagnostic?: CheckDiagnostic };
 
 export function saveCheckDiagnostic(c: TaskContext, work: Intent, diagnostic: CheckDiagnostic | undefined): void {
   if (!diagnostic
@@ -159,7 +166,13 @@ function checkedDelivery(c: TaskContext, e: CheckResult, work: Intent): CheckDis
     const verification = deliveryVerificationProblem(work, true);
     return { kind: 'complete', checked: true, ...(verification ? { code: 'CHECK_VERIFICATION_UNCONFIRMED', detail: `实际验证未完成：${verification}` } : {}) };
   }
-  return { kind: 'complete', checked: true, detail: findings.map(item => item.reason).join('；') };
+  const detail = findings.map(item => item.reason).join('；');
+  if (work.payload.publicationReview === true) {
+    const canRevise = hasOrdinary(c) && !deliveryCheckBudgetProblem(c) && !c.intents.some(intent => intent.kind === 'owner'
+      && intent.goalVersion === c.goalVersion && intent.payload.publicationRevision === true);
+    return { kind: canRevise ? 'revise' : 'finish', code: 'PUBLICATION_REVIEW_NOT_PASSED', checked: true, detail };
+  }
+  return { kind: 'complete', checked: true, detail };
 }
 
 export function checkDisposition(c: TaskContext, e: CheckResult, work: Intent): CheckDisposition {
@@ -174,6 +187,7 @@ export function checkDisposition(c: TaskContext, e: CheckResult, work: Intent): 
   const sources = checkCitationSources({ evidence, references, reviewRecords, rawInputs, ...(test ? { verification: test } : {}) });
   const diagnostic = e.passed !== undefined || e.gaps !== undefined ? { code: 'CHECK_INVALID_CRITERIA_RESULTS' }
     : e.repair && work.payload.manualCheck === true ? { code: 'CHECK_RETRY_CANNOT_REPLACE_DELIVERY' }
+    : e.repair && work.payload.publicationReview === true ? { code: 'PUBLICATION_REVIEW_CANNOT_REPLACE_DRAFT' }
     : judgmentsDiagnostic(c.candidate!.acceptance!.criteria, e.criteriaResults, sources);
   if (diagnostic) return { kind: canRetryDeliveryCheck(c, work, e.at, 'protocol') ? 'retry' : 'finish', code: diagnostic.code, diagnostic };
   return checkedDelivery(c, e, work);
@@ -194,6 +208,7 @@ export const documentIdentity = (artifact: Artifact) => artifact.documentId ?? a
 const lastFinal = (c: TaskContext) => c.messages.filter(message => message.kind === 'final').at(-1);
 
 export function publicationIds(c: TaskContext): string[] | undefined {
+  if (awaitsPublicationReview(c)) return [];
   if (c.resilience?.frozen?.goalVersion === c.goalVersion) return c.resilience.frozen.artifactIds;
   if (c.publishedDelivery) return c.publishedDelivery.goalVersion === c.goalVersion ? c.publishedDelivery.artifactIds : [];
   const selected = lastFinal(c)?.artifactIds ?? c.candidate?.artifactIds;

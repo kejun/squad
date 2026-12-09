@@ -100,6 +100,7 @@ def main():
         shutil.copyfile(SKILL / relative, destination)
     shutil.copyfile(HELPER, inputs / 'handoff-check-helper.py')
     composition_inputs = [*SKILL.glob('scripts/composition-*'), *SKILL.glob('scripts/Verification.*'), *SKILL.glob('scripts/Cycles.*'), *SKILL.glob('scripts/SourceLineage.*'),
+                          *composition.COLLABORATIVE_INPUTS,
                           ROOT / 'tests/delivery-composition-fixture.ts', ROOT / 'tests/source-lineage-formal-fixture.ts',
                           ROOT / 'features/40_delivery_composition.feature', ROOT / 'tests/bdd/delivery-composition.steps.ts',
                           SKILL / 'references/drift-review-kej-107-108.json', SKILL / 'references/drift-review-shared-agent-behavior.json']

@@ -14,6 +14,7 @@ import { resultAggregationHandoff } from './result-aggregation.js';
 import { stageOwnerContext } from './stages.js';
 import { resourceAcquisitionProblem } from '../resource-acquisition.js';
 import { inheritClosedReadScope } from './read-progress.js';
+import { awaitsPublicationReview, unpublishedCollaborationNotice } from './publication-review.js';
 
 export function message(c: TaskContext, e: TaskEvent, author: string, text: string, kind: TaskContext['messages'][number]['kind'], extra: Partial<TaskContext['messages'][number]> = {}, summary?: string) {
   const shown = kind === 'user' ? text : compactMessage(text, summary);
@@ -112,6 +113,11 @@ export function owner(c: TaskContext, e: TaskEvent, payload: Record<string, unkn
   const summaryPayload = top && (payload.summaryHandoff || onSummaryPath) ? summaryHandoffPayload(c, top) : undefined;
   if (!summaryPayload && onSummaryPath && corpusBodiesExceedPage(c)) return;
   const aggregatePayload = summaryPayload ?? (!c.discussion?.stage || payload.stageHandoff ? resultAggregationHandoff(c) : undefined);
+  const priorAssistance = c.config.reviewCollaborativeDelivery ? c.assists.filter(help => !help.reviewId && help.consumed
+    && help.goalVersion === c.goalVersion && (summaryPayload || help.id !== payload.requestId)
+    && (help.status === 'success' || help.status === 'partial'))
+    .map(help => ({ requestId: help.id, target: help.target, status: help.status, answer: help.answer, artifactIds: help.artifactIds ?? [] })) : [];
+  const assistanceInput = priorAssistance.length ? { priorAssistance } : {};
   const stage = stageOwnerContext(c);
   const artifacts = deliveryArtifacts(c, Array.isArray(payload.artifactIds) ? payload.artifactIds as string[] : []);
   if (stage.stageProgress) {
@@ -121,9 +127,9 @@ export function owner(c: TaskContext, e: TaskEvent, payload: Record<string, unkn
   // Pending instructions are superseded, not executed in parallel.
   for (const i of c.intents) if (i.kind === 'owner' && i.status === 'pending') i.status = 'cancelled';
   const work = intent(c, e.at, 'owner', c.owner, aggregatePayload
-    ? { ...(summaryPayload ? {} : payload), ...aggregatePayload, ...stage, inputs: c.inputs.filter(note => note.applied) }
+    ? { ...(summaryPayload ? {} : payload), ...aggregatePayload, ...stage, ...assistanceInput, inputs: c.inputs.filter(note => note.applied) }
     : { ...payload, goal: c.goal, inputs: c.inputs.filter(n => n.applied),
-      board: c.board, ...artifacts, ...stage, repeat: c.repeat, ...conversationInput(c),
+      board: c.board, ...artifacts, ...stage, ...assistanceInput, repeat: c.repeat, ...conversationInput(c),
       capabilities: capabilities(c), roster: c.config.bots.map(b => ({ id: b.id, name: b.name, instructions: b.instructions, tools: b.tools })) });
   c.nextCheckAt = e.at + c.config.limits.progressIntervalMs;
   return work;
@@ -180,6 +186,7 @@ export function finish(c: TaskContext, e: TaskEvent, outcome: TaskContext['outco
 
 export function publishDelivery(c: TaskContext, e: TaskEvent, outcome: 'complete' | 'partial', reason: string, retainPublication = false) {
   if (taskHumanGate(c)) return;
+  if (awaitsPublicationReview(c)) { freezeIncomplete(c, e, unpublishedCollaborationNotice(c)); return; }
   adoptCleanup(c, e.at);
   if (c.resilience?.cleanup.some(item => item.state === 'pending')) { freezeIncomplete(c, e, '存在未决物理效果，不能完整完成'); return; }
   c.hostSession = undefined;
@@ -213,6 +220,10 @@ export function finishDeliveryCheck(c: TaskContext, e: TaskEvent, detail?: strin
     return;
   }
   const candidate = c.candidate!;
+  if (work?.payload.publicationReview === true && (code || awaitsPublicationReview(c))) {
+    finishIncompleteDelivery(c, e, detail ?? unpublishedCollaborationNotice(c), code ?? 'PUBLICATION_REVIEW_NOT_PASSED');
+    return;
+  }
   if (code) candidate.deliveryIssue = { code, ...(detail ? { detail } : {}) };
   else delete candidate.deliveryIssue;
   const retained = work?.payload.manualCheck === true && c.publishedDelivery?.revision === candidate.revision;

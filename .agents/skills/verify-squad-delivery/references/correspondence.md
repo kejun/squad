@@ -13,9 +13,15 @@ Delivery、Verification、Cycles 和 SourceLineage 继续通过公开 TeamEngine
 - Verification：单检查、一次验证成功/失败、最多两次请求（含提前补救）、两个工作区版本、一次最终复核与回滚/重开。允许验证前请求模型；HonestVerification 要求缺失/失败/版本变化进入正文，OrderedPublication 保护停止及发布原子性。
 - Cycles：三个明确用户周期、四个文档修订、一次下游直接修正、一次回滚/重开。RetainedPublication、CurrentCandidate、OneFinalPerCycle 与 Progress 保留；不再经过作者自动修订。
 - SourceLineage：同群三个任务，A 两版，B 冻结 A1，C 只引用 B，包含停止/续办和一次重开。FrozenSource 与 DirectLineage 保留。
-- 主 check.py 自动运行三个组合切片；临时开发可单独运行 composition-check.py，不能据此宣称完整技能通过。
+- 主 check.py 自动运行四个组合切片，包含下述协作稿发布路径。临时开发可单独运行 composition-check.py，完整技能还须通过主入口和读回。
 
 实现连接仍是 TLC 全图与真实 TeamEngine 公开事务的一边一代表前缀对照；冻结原文、版本、授权、停止和未决效果保护分别保留。CHECK_RESULT 中直接修正、结论保存及 finish 是同一事务；工具请求/领取/启动/结果各自是独立事务。验证输出为信息，不能让 failed/unverified 自动变为 verified。
+
+## 协作稿的发布核检
+
+[`CollaborativePublication`](../../../../specs/tla/CollaborativePublication.tla) 从新任务已接收普通协助回执开始，启用摘要交付和协作稿核检。两个稿件版本、一次自动主笔修订、一次检查丢失或停止。`Submit` 包含主笔交稿、独立检查领取和调用准入。`Pass` 对应 `checkDisposition` 接受本版本后，由 `reducer` 保存许可并通过 `operations` 原子发布。`Fail` 在首稿返回主笔，第二稿进入未完成终态。
+
+以 TeamEngine 在 MemoryStore 与 SQLite 中重放同一事件顺序。`CurrentReview` 将发布绑定到当前候选和许可。`PrivateUntilApproved` 对照 `publicationIds`，覆盖核检丢失或停止后保存的稿件。`OneRevision` 限制自动返工次数。真实负对照分别去掉旧回执版本比较与未核检文件的投影守卫。`Progress` 依赖主笔最终提交，以及核检最终得到结论或被结算。模型不覆盖旧任务及其历史发布、工程验证凭证、模型答案质量和真实外部效果。分片组合、必需验证缺口与原请求重试由 BT_F96–F101 补充验收。
 
 ## 附件交付与任务排队审查
 

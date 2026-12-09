@@ -43,7 +43,10 @@ export async function startFixture(log) {
       const count = (counts.get(key) ?? 0) + 1;
       counts.set(key, count);
       const repair = request.messages.some(m => m.content.includes('model_output_validation_error'));
-      appendFileSync(log, JSON.stringify({ workId, goal, target, kind, count, repair, hasSupplement: JSON.stringify(context).includes('追加资料：验收必须保留来源') }) + '\n');
+      const receivedHelp = kind === 'owner' && context.status === 'success' && typeof context.requestId === 'string'
+        ? { requestId: context.requestId, answer: context.answer } : undefined;
+      appendFileSync(log, JSON.stringify({ workId, goal, target, kind, count, repair, receivedHelp,
+        hasSupplement: JSON.stringify(context).includes('追加资料：验收必须保留来源') }) + '\n');
       const respond = output => res.end(JSON.stringify({ choices: [{ finish_reason: 'stop', message: { content: JSON.stringify(output) } }] }));
       const hold = (name, output) => {
         pending.add(res);

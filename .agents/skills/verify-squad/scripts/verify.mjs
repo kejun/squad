@@ -424,7 +424,7 @@ async function assistance() {
     const after = await done(room, 'A');
     assert.equal(after.tasks.length, 1);
     assert.equal(after.tasks[0].id, before.tasks[0].id);
-    assert.equal(after.messages.filter(m => m.author === 'facilitator' && m.text.includes('核查结果已交给 A')).length, 1);
+    assertOwnerReceivedHelp(after, 'B 已核查完成');
     assert.deepEqual(after.works.filter(w => w.kind === 'assistance').map(w => w.agentId), ['B', 'B']);
     await capture(`assistance-${entry}-returned`);
   }
@@ -531,20 +531,24 @@ async function receiveStates() {
   await rememberRow('complete');
   observed.final = await snapshotProof('state-complete');
 }
+function assertOwnerReceivedHelp(snapshot, answer) {
+  const ownerWorks = new Set(snapshot.works.filter(work => work.kind === 'owner' && work.agentId === 'A').map(work => work.id));
+  const requests = readFileSync(join(evidence, 'model-http.jsonl'), 'utf8').trim().split('\n').map(JSON.parse);
+  assert(requests.some(request => ownerWorks.has(request.workId) && request.receivedHelp?.answer === answer),
+    'The actual assistance result must be passed to the original owner');
+  assert(!snapshot.messages.some(message => (message.detailText ?? message.text).includes(answer)),
+    'The original assistance answer must stay outside the timeline');
+}
 async function assertTimeline() {
   const snapshot = observed.final;
-  assert(snapshot.messages.some(m => m.kind === 'help' && m.author === 'A'));
-  assert(snapshot.messages.some(m => m.kind === 'answer' && m.author === 'B'));
-  assert(snapshot.messages.some(m => m.author === 'facilitator' && m.text.includes('已交给 A')));
+  assertOwnerReceivedHelp(snapshot, 'B 已核对原始来源');
   assert(snapshot.events.some(event => event.kind === 'tool-start'), 'A real local-tool invocation must precede detail assertions');
   assert(snapshot.events.some(event => event.kind === 'tool-result'));
   assert.deepEqual(snapshot.messages.map(message => [message.kind, message.author, message.text]), [
     ['user', 'user', 'VERIFY_STATE 连续状态与真实工具记录'],
-    ['help', 'A', '核对原始来源'],
-    ['answer', 'B', 'B 已核对原始来源'],
-    ['notice', 'facilitator', 'B 的核查结果已交给 A，已安排继续完善方案。'],
+    ['help', 'A', '已请求协作。'],
+    ['answer', 'B', '协作结果已保存在任务详情。'],
     ['final', 'A', '验证任务已完成，请查看报告。'],
-    ['notice', 'facilitator', '执行摘要。已交付正文及 1 个文件（verification-report.md）。'],
   ], 'State updates must not create extra persisted status messages');
   // Compare the displayed message identities with the persisted conversation;
   // status transitions must not produce extra synthetic messages.
@@ -650,8 +654,7 @@ async function retryFromHelp() {
   assert.equal(after.tasks.length, 1);
   assert.equal(after.tasks[0].id, before.tasks[0].id);
   assert.deepEqual(after.works.filter(w => w.kind === 'assistance').map(w => w.agentId), ['B', 'B']);
-  assert(after.messages.filter(m => m.author === 'facilitator' && m.text.includes('已交给 A')).length >= 1,
-    'Owner must receive the assistance retry outcome');
+  assertOwnerReceivedHelp(after, 'B 已核查完成');
   await snapshotProof('retry-complete');
 }
 async function prepareDetails() {

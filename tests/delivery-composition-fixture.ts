@@ -5,11 +5,15 @@ import type { TeamEngine, Intent, TaskEvent } from '../src/index.js';
 
 type EventBody = Record<string, unknown> & { type: string };
 export type DeliveryBackend = 'memory' | 'sqlite';
-export async function deliveryHost(root: string, backend: DeliveryBackend, directory: string, engineering = false) {
+export async function deliveryHost(root: string, backend: DeliveryBackend, directory: string, engineering = false, publicationReview = false) {
   const api = await import(pathToFileURL(join(root, 'src/index.ts')).href) as typeof import('../src/index.js');
   const { createTeamConfig } = await import(pathToFileURL(join(root, 'team.config.ts')).href) as typeof import('../team.config.js');
   const config = createTeamConfig({ SQUAD_INTENT_ANALYSIS_ENABLED: 'false' });
   config.limits = { ...config.limits, ordinary: 100, checks: 20 };
+  if (publicationReview) {
+    config.deliveryReport = 'summary';
+    config.reviewCollaborativeDelivery = true;
+  }
   const database = join(directory, 'state.sqlite');
   let store = backend === 'memory' ? new api.MemoryStore() : new api.SqliteStore(database);
   let engine: TeamEngine = new api.TeamEngine(store, config, () => 0);

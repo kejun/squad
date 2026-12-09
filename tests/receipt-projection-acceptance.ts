@@ -190,6 +190,7 @@ export async function webPagesProjectAndSearchStays(prepared?: PreparedWebReceip
       latestBody: latest.text,
       searchSnippetVisible: decision.messages.some(message => message.content.includes(snippet)),
       olderBodyAbsent: !JSON.stringify(decision.messages).includes(pageA),
+      systemPrompt: decision.messages[0]!.content,
     };
   } finally { if (ownsFixture) await f.close(); }
 }

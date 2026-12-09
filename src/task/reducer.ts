@@ -34,6 +34,7 @@ import { recordAcquisition, resourceAcquisitionProblem } from '../resource-acqui
 import { activateReadProgress, beginReadFinalization, observeReadAcquisition, observeSavedWebPage, observeSettledRead } from './read-progress.js';
 import { applyToolLoopEvent, retireToolLoopAdmission } from './tool-loop.js';
 import { savedEvidenceArtifactSource } from './evidence-artifact.js';
+import { awaitsPublicationReview, reviewsCollaborativePublication } from './publication-review.js';
 
 function saveCliArtifact(c: TaskContext, event: TaskEvent & LocalEvent, work: Intent): TaskEvent & LocalEvent {
   if (event.type !== 'LOCAL_RESULT' && event.type !== 'LOCAL_RECONCILE' || !event.artifact || !event.result) return event;
@@ -360,7 +361,8 @@ export function reduce(original: TaskContext, e: TaskEvent): TaskContext {
         reject(c, versionProblem.split(':')[0]!);
         break;
       }
-      const summaryOnly = c.config.deliveryReport === 'summary';
+      const publicationReview = reviewsCollaborativePublication(c);
+      const summaryOnly = c.config.deliveryReport === 'summary' && !publicationReview;
       const problem = summaryOnly ? null : deliverySubmissionProblem(c, e);
       const { acceptance, gaps: submissionGaps, missingRequestedFiles } = deliveryPreflight(c, delivery);
       const artifactIds = saveReports(c, e, c.sourceArtifact && !delivery.artifacts?.length ? '' : e.text, c.owner, delivery.artifacts);
@@ -413,6 +415,7 @@ export function reduce(original: TaskContext, e: TaskEvent): TaskContext {
       for (const item of c.messages) if (item.author === 'user' && inputIds.has(item.id) && !rawInputs.has(item.id)) rawInputs.set(item.id, item.text);
       const verification = deliveryVerificationPlan(c);
       const work = intent(c, e.at, 'check', 'facilitator', { deliveryProtocol: 'bounded', candidate: c.candidate, artifacts,
+        ...(publicationReview ? { publicationReview: true } : {}),
         ...(baselineCheckId ? { baselineCheckId } : {}),
         ...(c.sourceArtifact ? { sourceArtifact: artifactSourceMetadata(c.sourceArtifact) } : {}),
         rawInputs: [...rawInputs].map(([id, text]) => ({ id, text })), priorFindings, reviewRecords: checkReviewSources(c),
@@ -438,6 +441,13 @@ export function reduce(original: TaskContext, e: TaskEvent): TaskContext {
       release(c, work.id);
       if (outcome.kind === 'handoff') { deliveryCandidate(c); break; }
       if (outcome.checked) work.criteriaResults = e.criteriaResults!;
+      if (work.payload.publicationReview === true && outcome.kind === 'complete' && !outcome.code) work.payload.publicationApproved = true;
+      if (outcome.kind === 'revise') {
+        resetDeliveryMaterials(c);
+        ownerWithEvidenceHandoff(c, e, { publicationRevision: true, previousBlocker: outcome.detail,
+          reason: '根据发布核检意见修订当前稿件并重新提交。' });
+        break;
+      }
       const missingResources = outcome.code === 'RESOURCE_ACQUISITION_UNVERIFIED';
       if (e.repair && (outcome.kind === 'complete' || missingResources)) {
         const delivery = { ...e, type: 'DELIVER' as const, text: e.repair.text, artifactIds: [], artifacts: e.repair.artifacts };
@@ -477,6 +487,7 @@ export function reduce(original: TaskContext, e: TaskEvent): TaskContext {
       for (const h of c.assists) if (['pending', 'running', 'answered'].includes(h.status)) h.status = 'cancelled';
       adoptCleanup(c, e.at);
       if (c.resilience?.cleanup.some(item => item.state === 'pending')) freezeIncomplete(c, e, '用户停止；未决效果由独立清理接管', 'stopped');
+      else if (awaitsPublicationReview(c)) freezeIncomplete(c, e, c.reason, 'stopped');
       break;
     case 'SETTLE': {
       const work = c.intents.find(i => i.id === e.intentId);
@@ -610,12 +621,14 @@ export function reduce(original: TaskContext, e: TaskEvent): TaskContext {
       const work = c.intents.find(i => i.id === e.intentId);
       if (!work) { reject(c, 'UNKNOWN_WORK'); break; }
       const artifactIds = cliArtifactIds(work);
+      const help = work.kind === 'assistance' && !work.discussionId ? c.assists.find(h => h.id === work.payload.requestId) : undefined;
+      const backgroundHelp = help && c.config.reviewCollaborativeDelivery && !help.reviewId;
       saveCheckDiagnostic(c, work, e.checkDiagnostic);
       if (!c.stopped && c.outcome === null && windowExpired(c, e.at)) {
         if (work.replay === 'unsafe') adoptCleanup(c, e.at, work.id);
         release(c, work.id);
         requestNewWindow(c, e);
-        if (artifactIds.length) message(c, e, work.target, e.reason, 'notice', { artifactIds, workId: work.id });
+        if (artifactIds.length && !backgroundHelp) message(c, e, work.target, e.reason, 'notice', { artifactIds, workId: work.id });
         break;
       }
       if (ownerWebRecoveryExhausted(c, e)) {
@@ -665,7 +678,7 @@ export function reduce(original: TaskContext, e: TaskEvent): TaskContext {
         requeueSafeWork(c, work, e.at);
       } else {
         const failureReason = e.transient && c.usage.retries >= c.config.limits.retries ? `${e.reason}（重试额度已用尽）` : e.reason;
-        release(c, work.id); c.reason = failureReason;
+        release(c, work.id); c.reason = backgroundHelp ? '协作未完成。' : failureReason;
         if (requiredHumanFailure(c, e))
           openHumanGate(c, e, { kind: 'authorization', workId: work.id, question: `需要处理权限或配置：${failureReason}` });
         if (!c.stopped && !deliveryInterruptionPending(c)) {
@@ -680,16 +693,16 @@ export function reduce(original: TaskContext, e: TaskEvent): TaskContext {
           c.reason = `协调工作未能完成：${failureReason}。请重试或补充处理方式。`;
           message(c, e, 'facilitator', c.reason, 'notice');
         }
-        if (artifactIds.length) message(c, e, work.target, failureReason, 'notice', { artifactIds, workId: work.id });
+        if (artifactIds.length && !backgroundHelp) message(c, e, work.target, failureReason, 'notice', { artifactIds, workId: work.id });
         if (work.kind === 'interpretation') {
           const input = c.inputAnalyses!.find(input => input.workId === work.id)!;
           input.status = 'failed'; input.error = failureReason;
           message(c, e, 'facilitator', `输入意图解析失败：${failureReason}`, 'notice');
         }
-        if (work.kind === 'assistance') {
-          const h = c.assists.find(h => h.id === work.payload.requestId)!;
+        if (help) {
+          const h = help;
           h.status = 'failed'; h.answer = ''; h.artifactIds = []; h.reason = failureReason; h.consumed = true;
-          message(c, e, h.target, failureReason, 'notice', { requestId: h.id });
+          message(c, e, h.target, c.reason, 'notice', { requestId: h.id });
           if (h.reviewId && h.reviewId === c.review?.id) advanceReview(c, e, h);
           else if (!settleReplacedReviewHelp(c, e, h)) {
             for (const note of c.inputs) note.applied = true;
