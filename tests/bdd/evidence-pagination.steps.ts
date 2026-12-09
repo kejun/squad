@@ -295,6 +295,7 @@ Then('普通游览日应有简短时段和必要衔接，每段用时只出现�
   for (const prompt of [requests[0]!.messages[0]!.content, String(closeout.instruction)]) {
     assert.match(prompt, /use a short morning and afternoon sequence on full sightseeing days/i);
     assert.match(prompt, /give each journey time once, and omit routine service frequencies/i);
+    assert.match(prompt, /on a long transfer day, keep arrival activities to one nearby option/i);
     assert.match(prompt, /tie each specific reservation to its day in the schedule/i);
   }
 });
