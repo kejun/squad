@@ -22,6 +22,9 @@ const model = (world: SpecWorld) => models.get(world)!;
 const auditRequest = '请综合两名成员的意见，并在成稿附录列出两位成员的分工。';
 const auditContent = '核对结论\n\n## 分工\n\n- B 核对甲资料\n- 审查员核对乙资料';
 const supportAnswers = ['甲资料中的日期已经确认。', '乙资料中的金额已经确认。'];
+const travelRequest = '制定一份三人 14 天的欧洲自由行攻略';
+const travelDraft = '## 逐日行程\n' + '每天安排一项主要活动，并按所列地点办理入住。\n'.repeat(220) + '\n## 夜数自检\n晚数已复算。';
+const travelEdit = '## 逐日行程\n按所列地点安排三人的 14 天行程。';
 
 Given('启用协作成稿核检且主笔尚未提交候选稿', function (this: SpecWorld) {
   models.set(this, new CollaborativePublicationModel());
@@ -133,19 +136,57 @@ Then('发布应保留指定的分工说明，成员原始答复仍可在后台�
   assert.deepEqual(context.assists.map(item => item.answer), supportAnswers);
 });
 
-Given('启用协作成稿核检且两个成员已交回实际材料', async function (this: SpecWorld) {
+async function prepareContributions(world: SpecWorld, userInput: string, objective = mapIntent().objective) {
   const run = new InputIntentFixture({ ...intentConfig(), deliveryReport: 'summary', reviewCollaborativeDelivery: true }, true);
-  fixtures.set(this, run);
+  fixtures.set(world, run);
   run.response = ({ kind, messages }) => {
-    if (kind === 'interpretation') return modelResponse({ type: 'interpretation', spec: mapIntent() });
+    if (kind === 'interpretation') return modelResponse({ type: 'interpretation', spec: { ...mapIntent(), objective } });
     if (kind === 'discussionSummary') assert.match(messages[0]!.content, /leave comparisons of discarded options in the original materials/i);
     return modelResponse({ type: 'answer', text: privateNotes, status: 'success', artifacts: [{ name: 'notes.md', content: privateNotes }] });
   };
-  assert(run.submit('分别核对甲乙两份公开资料并汇总成稿').ok);
+  assert(run.submit(userInput).ok);
   for (const kind of ['interpretation', 'assistance', 'assistance', 'discussionSummary']) {
     assert(await run.run());
     assert.equal(run.requests.at(-1)?.kind, kind);
   }
+}
+
+Given('启用协作成稿核检且两个成员已交回实际材料', async function (this: SpecWorld) {
+  await prepareContributions(this, '分别核对甲乙两份公开资料并汇总成稿');
+});
+
+Given('三人旅行攻略已收到两名成员的实际材料', async function (this: SpecWorld) {
+  await prepareContributions(this, travelRequest, travelRequest);
+});
+
+When('主笔写成长攻略且编辑请求返回「{word}」', async function (this: SpecWorld, reply: string) {
+  const run = fixture(this);
+  run.response = ({ context }) => {
+    if (!('draft' in context)) return modelResponse({ type: 'deliver', text: '三人行程', artifactIds: [], artifacts: [{ name: 'guide.md', content: travelDraft }] });
+    assert.equal(run.context().candidate, null);
+    if (reply === '接口失败') return new Response('{"error":{"code":"service_unavailable"}}', { status: 503 });
+    return modelResponse(reply === '编辑稿'
+      ? { text: '三人行程', summary: '行程已列出。', content: travelEdit }
+      : { type: 'invokeSkill', name: 'system.readArtifact', inputs: { artifactId: 'notes.md' } });
+  };
+  assert(await run.run());
+});
+
+Then('编辑请求只带原始要求和待编辑稿，系统提交「{word}」等待独立核检', function (this: SpecWorld, expected: string) {
+  const run = fixture(this);
+  const owners = run.requests.filter(request => request.kind === 'owner');
+  assert.equal(owners.length, 2);
+  const edit = owners[1]!;
+  assert.equal(edit.messages.length, 2);
+  assert.deepEqual(Object.keys(edit.context).sort(), ['draft', 'userInputs']);
+  assert.deepEqual(edit.context.userInputs, [travelRequest]);
+  assert(!JSON.stringify(edit.messages).includes(privateNotes));
+  assert.equal(run.view().phase, 'checking');
+  assert(!run.context().intents.some(work => work.localOperations?.length));
+  assert.deepEqual(publicationIds(run.context()), []);
+  const candidate = run.context().candidate!;
+  assert.deepEqual(run.context().artifacts.filter(a => candidate.artifactIds.includes(a.id)).map(a => a.content),
+    [expected === '编辑稿' ? travelEdit : travelDraft]);
 });
 
 When('主笔提交带有中间材料引用的合成稿', async function (this: SpecWorld) {
