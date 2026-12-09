@@ -5,11 +5,12 @@ from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime
 import importlib.util
 import json
+import os
 from pathlib import Path
 
 
 REPORTS = Path(__file__).resolve().parents[1] / 'reports' / 'europe-live-optimization'
-MODEL = 'claude-opus-5-5'
+MODEL = 'qwen4-max'
 PROMPT = '制定一份三人 14 天的欧洲自由行攻略'
 COLLABORATION = '这项攻略要求多名 Squad 成员共同完成，负责人必须汇总成员各自的实际产出。'
 JUDGMENTS = ('a', 'b')
@@ -56,24 +57,27 @@ def parse_judgment(content):
     return result
 
 
-def previous_audit():
+def previous_audit(reviewer):
+    if reviewer not in ('claude-fable-5-2', MODEL):
+        raise ValueError('Expected a configured benchmark publication reviewer')
     path = REPORTS / 'astra-publication-grade.py'
     if not path.is_file():
         raise SystemExit(f'Requires the original benchmark audit and saved runs under {REPORTS}')
     spec = importlib.util.spec_from_file_location('publication_audit', path)
     audit = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(audit)
+    audit.REVIEWER = reviewer
     return audit
 
 
 def run_scores(trial, command):
-    audit = previous_audit()
-    judge = audit.JUDGE
-    run = audit.read(trial / 'run.json')
+    run = json.loads((trial / 'run.json').read_text(encoding='utf-8'))
     if run.get('outcome') != 'complete':
         raise SystemExit('This round has no completed publication to grade')
     if run['prompt'] != PROMPT or (run.get('collaboration') or {}).get('text') != COLLABORATION:
         raise ValueError('Expected the original benchmark and its collaboration supplement')
+    audit = previous_audit(run['checkModel'])
+    judge = audit.JUDGE
     draft, publication = audit.review_publication(trial)
     final, = (message for message in audit.read(trial / 'room.json')['messages']
               if message['kind'] == 'final' and publication['artifactId'] in (message.get('artifactIds') or []))
@@ -82,7 +86,7 @@ def run_scores(trial, command):
     material = json.dumps({'群聊正文': final.get('detailText', final['text']), '群聊摘要': final.get('summary'),
                            '成稿': draft.read_text(encoding='utf-8')}, ensure_ascii=False)
     binding = [judge.digest(value) for value in (RUBRIC, task, material)]
-    directory = trial / 'opus-completion-judge'
+    directory = trial / f'{MODEL}-completion-judge'
     directory.mkdir(mode=0o700, exist_ok=True)
     manifest = {'model': MODEL, 'revision': publication['revision'], 'artifactSha256': publication['artifactSha256'],
                 'inputSha256': binding, 'weights': WEIGHTS, 'memberCount': len(publication['members']),
@@ -120,6 +124,8 @@ def run_scores(trial, command):
     averages = {key: sum(judgment['scores'][key]['score'] for judgment in judgments) / len(judgments) for key in WEIGHTS}
     checks = [response for review in publication['prePublicationReviews']
               for response in audit.review_responses(trial, review['workId'])]
+    if {item['responseId'] for item in selected} & {item['responseId'] for item in checks}:
+        raise ValueError('A publication review response cannot serve as a judge response')
     check_ids = {review['workId'] for review in publication['prePublicationReviews']}
     transports = [entry for entry in audit.read(trial / 'measurements.json')['records']
                   if entry['observation']['phase'] == 'model.transport']
@@ -150,4 +156,10 @@ if __name__ == '__main__':
     args = parser.parse_args()
     if Path(args.round).name != args.round or args.round in ('', '.', '..'):
         parser.error('round must be a benchmark directory name')
+    if args.command == 'grade':
+        for name in ('BASE_URL', 'API_KEY'):
+            value = os.environ.get(f'MODEL_QWEN_{name}')
+            if not value:
+                parser.error(f'MODEL_QWEN_{name} is required to grade')
+            os.environ[f'MODEL_{name}'] = value
     raise SystemExit(run_scores(REPORTS / args.round, args.command))

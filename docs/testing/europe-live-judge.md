@@ -2,7 +2,9 @@
 
 ## 新量表与复跑
 
-第十六轮起，沿用原始欧洲行程题目与多人协作补充。发布前由 Claude Fable 5.2 确认交付范围、所用资料和版本，以及妨碍使用的缺口。只有明确要求或决定要求是否完成的细节才查读原文。发布后由 Claude Opus 5.5 分别在两个独立会话中评分，记录每项扣分理由和位置。评审接收原始任务、成员参与人数和实际发布内容。
+第十六轮起，沿用原始欧洲行程题目与多人协作补充。发布前确认交付范围、所用资料和版本，以及妨碍使用的缺口。只有明确要求或决定要求是否完成的细节才查读原文。发布后在两个独立会话中评分，记录每项扣分理由和位置。评审接收原始任务、成员参与人数和实际发布内容。
+
+第十七轮切换到 Qwen 接口。`deepseek-v4.1-flash` 执行任务，`qwen4-max` 核检成稿并在发布后独立评分。原先的 Claude Fable 5.2 核检请求仍受 OpenCode API 余额限制。核检与评分的响应分别保存并核对。
 
 | 维度 | 权重 | 判据 |
 | --- | ---: | --- |
@@ -14,18 +16,19 @@
 
 四项文本维度沿用 1–5 整数分，每项按两次评审取均分。五项均分全部至少 4.5 时才通过。记录提交至发布耗时、核检模型请求次数与累计耗时、评分请求次数、评分墙钟耗时和已计量 token。第十二、十三轮已发布样本可校验评分输入与对应的核检回执。此前各轮的准确性分保留在历史记录中。 [评分入口](../../scripts/europe-completion-judge.py)
 
-在原测试云工作区的仓库根目录运行以下命令。`audit` 读取已保存的成稿并核对发布绑定。`grade` 用于已正式发布的轮次，核对后执行两次 Opus 评分并生成结果。命令使用本地后台证据及现有评测驱动。
+在原测试云工作区的仓库根目录运行以下命令。`audit` 读取已保存的成稿并核对发布绑定。`grade` 用于已正式发布的轮次，核对后执行两次 Qwen4-Max 评分并生成结果。命令使用本地后台证据及现有评测驱动。
 
 ```bash
 python3 scripts/europe-completion-judge.py 12-focused-checked-guide audit
 ```
 
-服务恢复后，为复跑使用新的轮次目录。观察到正式发布后即可评分。
+复跑使用更新后的 Qwen 地址与密钥和新的轮次目录。观察到正式发布后即可评分。
 
 ```bash
-round=17-completion-review
-MODEL_ID=claude-opus-5-5 MODEL_MAX_TOKENS=12000 \
-  CHECK_MODEL_NAME=claude-fable-5-2 CHECK_MODEL_MAX_TOKENS=24000 \
+round=18-qwen-completion
+MODEL_BASE_URL="$MODEL_QWEN_BASE_URL" MODEL_API_KEY="$MODEL_QWEN_API_KEY" \
+  MODEL_ID=deepseek-v4.1-flash MODEL_MAX_TOKENS=12000 \
+  CHECK_MODEL_NAME=qwen4-max CHECK_MODEL_MAX_TOKENS=24000 \
   SQUAD_TRIAL_WALL_LIMIT_SECONDS=1080 \
   python3 reports/europe-live-optimization/run.py "$round" --collaboration
 python3 scripts/europe-completion-judge.py "$round" grade
