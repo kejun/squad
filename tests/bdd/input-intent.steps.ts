@@ -519,6 +519,11 @@ Then('解析应按原始要求交付「{word}」，可调整的偏好作为规�
   assert.match(prompt, /recheck earlier inferred requirements against the actual user inputs/i);
 });
 
+Then('意图解析应将可选建议留在必需输出和验收之外', function(this: SpecWorld) {
+  assert.match(interpretationPrompt(this), /expectedOutputs and acceptanceCriteria contain required items only/);
+  assert.match(interpretationPrompt(this), /omit items labeled optional or 可选/i);
+});
+
 Then('模型应收到各项取证单独归属且依赖其他分片的最终决定由主笔归并的指引', function(this: SpecWorld) {
   const prompt = interpretationPrompt(this);
   assert(/each start now from common facts.*?independently checkable evidence/i.test(prompt), '取证能独立开始的判据未传给模型');

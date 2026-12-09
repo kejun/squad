@@ -197,6 +197,14 @@ Then('核检应确认成员成果、方向和关键交付，次要问题不阻�
   assert(!JSON.stringify(request.context).includes(privateNotes), '核检先收到可确认成员的索引');
 });
 
+Then('核检应以原始目标判断判据，可选建议的细节留给评分', function (this: SpecWorld) {
+  const check = fixture(this).requests.find(entry => entry.kind === 'check');
+  assert(check);
+  const prompt = check.messages[0]!.content;
+  assert.match(prompt, /apply an inferred criterion as a publication requirement only when/i);
+  assert.match(prompt, /let issues confined to unrequested alternatives pass/i);
+});
+
 Then('群聊只发布该版本的合成稿，原始成员材料与执行过程仍可追溯', function (this: SpecWorld) {
   const run = fixture(this);
   const context = run.context();
