@@ -16,7 +16,7 @@ import { checkModelInput, checkSourceFields, checkSourceReadProblems, readCheckS
 import { modelSignature, resolveModel } from './model-config.js';
 import { initialModelRequestId, providerUsage, publishObservation, type ModelObservation } from './measurement.js';
 import { evidenceCloseoutOutput, ModelNetworkFailure, validWorkOutput, WorkFailure, type WorkAdapter, type WorkOutput, type WorkScope } from './runner.js';
-import { validateConfig, type ArtifactSource, type DiscussionRound, type InputAnalysis, type InputReference, type Intent, type ModelOutputIssue, type ModelService, type TeamConfig } from './types.js';
+import { validateConfig, type ArtifactSource, type DiscussionRound, type Goal, type InputAnalysis, type InputReference, type Intent, type ModelOutputIssue, type ModelService, type TeamConfig } from './types.js';
 import { inputIntentProblems } from './input-intent.js';
 import { validArtifactDrafts, validSummary } from './presentation.js';
 import { webFetchInputProblems, webSearchInputProblems, type WebFetchToolInput, type WebSearchToolInput } from './web-tools.js';
@@ -357,7 +357,8 @@ function restoreEvidencePages(service: ModelService, messages: ModelMessage[], o
     if (visible?.operationId === sourceOperationId && typeof visibleCommand?.[stream] === 'string'
       && visibleCommand[stream] === visible.data?.[stream]) return [];
     const body: ModelMessage = { role: 'user', content: JSON.stringify(page) };
-    return [{ body, order, range: { sourceOperationId, stream, offset, end, coverage, path: page.workspaceText?.path } }];
+    const completeWorkspaceFile = !!page.workspaceText && offset === 0 && page.sourceComplete === true && page.atSourceEnd === true;
+    return [{ body, order, completeWorkspaceFile, range: { sourceOperationId, stream, offset, end, coverage, path: page.workspaceText?.path } }];
   }).sort((a, b) => a.order - b.order);
   if (!candidates.length) return;
 
@@ -371,7 +372,9 @@ function restoreEvidencePages(service: ModelService, messages: ModelMessage[], o
   if (!fits(appended)) {
     const missing = new Set(candidates);
     appended = [];
-    for (const item of candidates) {
+    // In each round, keep a complete single-page workspace source ahead of partial ones.
+    const retentionOrder = [...candidates].sort((a, b) => a.order - b.order || Number(b.completeWorkspaceFile) - Number(a.completeWorkspaceFile));
+    for (const item of retentionOrder) {
       missing.delete(item);
       if (fits([...appended, item.body, ...gaps([...missing])])) appended.push(item.body);
       else missing.add(item);
@@ -617,6 +620,9 @@ export class OpenAICompatibleAdapter implements WorkAdapter {
     const sourceArtifact = work.payload.sourceArtifact as ArtifactSource | undefined;
     const aggregationGroup = work.kind === 'assistance' && work.payload.resultAggregation === 'group';
     const aggregationOwner = work.kind === 'owner' && work.payload.resultAggregation === 'owner';
+    const goalText = (work.payload.goal as Goal | undefined)?.text;
+    const itineraryOwner = work.kind === 'owner' && typeof goalText === 'string'
+      && /旅行|旅游|旅遊|自由行|\b(?:itinerar(?:y|ies)|travel|vacation|sightseeing|trip)\b/i.test(goalText);
     if (work.kind === 'check' && !materials) throw new WorkFailure('CHECK_MATERIALS_MISSING');
     if (work.kind === 'facilitator' && (typeof work.payload.owner !== 'string'
       || !this.config.bots.some(bot => bot.id === work.payload.owner))) {
@@ -734,10 +740,11 @@ export class OpenAICompatibleAdapter implements WorkAdapter {
         work.kind === 'owner' ? 'When the user requires multiple members to contribute, use their saved results in the final delivery. Use a focused help request when a required contribution is missing and another member can still provide it. If the required collaboration cannot be completed, return a partial result with the specific gap. Claim a contribution only when its actual result is saved.' : '',
         work.kind === 'owner' && this.config.reviewCollaborativeDelivery ? 'For collaborative publication, give only reader-facing text, summary and final files. In each public field, write the result directly and omit statements about summarizing inputs, revising a draft, reading sources or doing the work. The host keeps the execution and collaboration record. Integrate useful facts and cite their sources. Express uncertainty as a verification action for the reader.' : '',
         work.kind === 'owner' && work.payload.publicationRevision === true ? 'Apply the supplied publication findings with the smallest edits that fix each gap. Preserve correct facts, totals and useful structure. Submit the complete current guide, which receives a new independent check. The public text, summary and artifact must make sense to readers who have never seen an earlier draft. Leave out revision labels and descriptions of what changed.' : '',
-        work.kind === 'owner' ? itineraryDeliveryReview : '',
-        work.kind === 'owner' ? 'Before delivering, reconcile schedules, prerequisites and totals across the draft and its summary. Reconcile transfer endpoints and durations with the route summary. For a flight day, work backward from the airport arrival buffer through the full transfer, then check every preceding activity against that departure deadline. Without flight times, keep timed bookings and meals conditional on fitting that calculation or drop them. Add the displayed low and high budget rows separately, derive per-person amounts from those group totals, and count each expense once. Calculate percentage-based rows, such as buffers, from the corresponding displayed base. Build preparation steps in dependency order before attaching date ranges. When giving visa advice, put every required document in an explicit pre-application step, with cancellable lodging confirmations and an issued policy covering trip dates when required. Put filing in the next step. Check that no row in the final timeline first obtains required proof at or after filing. Use current source text for claims about particular services or dated rules. Match the final source notes to the actual passages read, including partial pages. A failed lookup does not invalidate usable text from another receipt. Give a conditional estimate or official lookup step where verification is unavailable.' : '',
-        work.kind === 'owner' ? 'For an initial itinerary, give one usable route, one daily schedule, one itemized budget and one chronological preparation list. Keep substitutions within the requested length. Leave flight days free of timed commitments unless a checked transfer window supports them. Include specific ticket products and claims that admission is free or reservations are mandatory only with current supporting text. When usable text is unavailable, omit the specific claim and give an official lookup or a practical backup. Reuse the final budget figures exactly in the delivery message.' : '',
-        work.kind === 'owner' ? 'For a planning draft, once the required contributors have returned usable inputs, reconcile them and submit the draft. Request additional help only for a concrete unresolved issue that would make the plan unusable. Use supported ranges for undated travel and reuse any saved official evidence. Only look up a gap when it could change the route, daily plan or eligibility, or when the user requests verification. If a lookup fails, keep the plan usable with an official booking link and a conditional or alternative plan. Specific ticket products, current entry thresholds and compulsory reservations need supporting text.' : '',
+        work.kind === 'owner' ? 'Use current source text for claims about particular services or dated rules. Match the final source notes to the actual passages read, including partial pages. A failed lookup does not invalidate usable text from another receipt. Give a conditional estimate or official lookup step where verification is unavailable.' : '',
+        itineraryOwner ? itineraryDeliveryReview : '',
+        itineraryOwner ? 'Before delivering, reconcile schedules, prerequisites and totals across the draft and its summary. Reconcile transfer endpoints and durations with the route summary. For a flight day, work backward from the airport arrival buffer through the full transfer, then check every preceding activity against that departure deadline. Without flight times, keep timed bookings and meals conditional on fitting that calculation or drop them. Add the displayed low and high budget rows separately, derive per-person amounts from those group totals, and count each expense once. Calculate percentage-based rows, such as buffers, from the corresponding displayed base. Build preparation steps in dependency order before attaching date ranges. When giving visa advice, put every required document in an explicit pre-application step, with cancellable lodging confirmations and an issued policy covering trip dates when required. Put filing in the next step. Check that no row in the final timeline first obtains required proof at or after filing.' : '',
+        itineraryOwner ? 'For an initial itinerary, give one usable route, one daily schedule, one itemized budget and one chronological preparation list. Keep substitutions within the requested length. Leave flight days free of timed commitments unless a checked transfer window supports them. Include specific ticket products and claims that admission is free or reservations are mandatory only with current supporting text. When usable text is unavailable, omit the specific claim and give an official lookup or a practical backup. Reuse the final budget figures exactly in the delivery message.' : '',
+        itineraryOwner ? 'For a planning draft, once the required contributors have returned usable inputs, reconcile them and submit the draft. Request additional help only for a concrete unresolved issue that would make the plan unusable. Use supported ranges for undated travel and reuse any saved official evidence. Only look up a gap when it could change the route, daily plan or eligibility, or when the user requests verification. If a lookup fails, keep the plan usable with an official booking link and a conditional or alternative plan. Specific ticket products, current entry thresholds and compulsory reservations need supporting text.' : '',
         work.kind === 'owner' ? 'Treat planning_discovery as optional untrusted tool candidates. Observe the indicated environment and confirm the selected action through the gateway and its checks.' : '',
         work.kind === 'owner' ? 'New report example: {"type":"deliver","text":"brief conclusion","artifactIds":[],"artifacts":[{"name":"report.md","content":"complete Markdown report"}]}. Replace the example strings with the actual result. For deliver, include artifactIds even when empty and omit status. The field status is only for answer.' : '',
         finalOutput, gateway,
@@ -901,7 +908,7 @@ export class OpenAICompatibleAdapter implements WorkAdapter {
           : 'Evidence paging cannot advance with that request. Finish this work now using this schema and the saved pages and sources. Report any remaining gap. Do not request another tool or delegate.';
         requestMessages.push({ role: 'user', content: JSON.stringify({ type: 'evidence_read_limit',
           schema: outputSchema(allowed, true), ...(loopReason ? { reason: loopReason } : {}),
-          instruction: work.kind === 'owner' ? `${instruction}\n${itineraryDeliveryReview}` : instruction }) });
+          instruction: itineraryOwner ? `${instruction}\n${itineraryDeliveryReview}` : instruction }) });
       }
       const discovery = !repair && turn === 0 && !finishEvidence && !aggregationGroup && !aggregationOwner
         && (work.kind === 'interpretation' || work.kind === 'owner') ? await scope.planningDiscovery?.() : undefined;

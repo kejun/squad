@@ -172,6 +172,11 @@ Given('负责人有一份超过两页的已保存正文', async function(this: S
 Given('负责人有一份超过两页的已保存正文且修正额度已耗尽', async function(this: SpecWorld) {
   runs.set(this, await LocalFixture.create('方案师', true, false, { ordinaryLimit: 40, retriesLimit: 0 }));
 });
+Given('制定行程的负责人有一份超过两页的已保存正文且修正额度已耗尽', async function(this: SpecWorld) {
+  runs.set(this, await LocalFixture.create('方案师', true, false, {
+    ordinaryLimit: 40, retriesLimit: 0, goalText: '制定一份三人 14 天的欧洲自由行攻略',
+  }));
+});
 When('模型在阅读中误传偏移、重读首页并在末页回传空游标', async function(this: SpecWorld) {
   await runPageSequence(runs.get(this)!, false, 4000);
 });
