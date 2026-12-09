@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
+import { deliveryCheckMaterials } from '../src/delivery-check-delta.js';
 import { OpenAICompatibleAdapter } from '../src/model-adapter.js';
 import type { HostAcquisition } from '../src/resource-acquisition.js';
 import { observeResourceAcquisition, savedAcquisitions } from '../src/resource-acquisition.js';
@@ -302,17 +303,19 @@ export function prepareCheckMaterialsScenario(): PreparedReceiptRequest {
   const config = localConfig();
   const h = new Harness(config);
   const owner = h.claim('owner');
-  assert(h.event({ type: 'DELIVER', workId: owner.id, fence: owner, text: 'CANDIDATE-FULL-TEXT', artifactIds: [] }).ok);
+  const evidenceId = saveEvidence(h, owner, 'EVIDENCE-FULL-BODY');
+  assert(h.event({ type: 'DELIVER', workId: owner.id, fence: owner, text: 'CANDIDATE-FULL-TEXT', artifactIds: [],
+    artifacts: [{ name: 'report.md', content: 'CANDIDATE-ARTIFACT-CONTENT' }] }).ok);
   const check = h.claim('check');
+  const materials = deliveryCheckMaterials(h.context(), check);
+  assert(materials?.evidence.some(source => source.id === evidenceId && source.stdout === 'EVIDENCE-FULL-BODY'));
+  check.payload.checkMaterials = materials;
   const oldId = 'check-old-command';
   const latestId = 'check-latest-command';
   const operations = [oldId, latestId].map((id, index): LocalOperation => ({ id, namespace: 'c'.repeat(64), requestHash: index === 0 ? 'a'.repeat(64) : 'b'.repeat(64),
     action: { type: 'runCli', executable: 'node', args: ['check.js'] }, status: index === 0 ? 'failed' : 'succeeded', parentAttempt: check.attempt, attempt: 1, createdAt: 1,
     result: index === 0 ? { ok: false, code: 'EVIDENCE_CONTENT_MISSING', data: {} }
       : { ok: true, code: 'succeeded', data: { stdout: 'CHECK-LATEST-STDOUT', truncated: false, exitCode: 0 } } }));
-  check.payload.checkMaterials = { requirements: [{ id: 'need-complete', text: '候选完整' }],
-    artifacts: [{ id: 'artifact:candidate', name: 'report.md', content: 'CANDIDATE-FULL-TEXT' }],
-    evidence: [{ id: 'evidence:bound', stdout: 'EVIDENCE-FULL-BODY' }] } as never;
   const scope = scriptedScope({
     catalog: { catalogVersion: '0', skills: [], nextCursor: null, diagnostics: [], complete: true },
     checkpoint: { nextOperation: 3, messages: [
@@ -328,9 +331,13 @@ export async function executeCheckMaterialsScenario(prepared: PreparedReceiptReq
   const body = JSON.stringify(request);
   const card = toolMessage(request.messages, 'check-old-command');
   const latestVisible = request.messages.some(message => message.content.includes('CHECK-LATEST-STDOUT'));
-  assert(body.includes('CANDIDATE-FULL-TEXT'));
+  const { context } = JSON.parse(request.messages[1]!.content);
+  const boundEvidence = prepared.h.context().deliveryCycle?.evidence?.[0];
+  assert(boundEvidence);
+  assert.equal(context.candidate.text, 'CANDIDATE-FULL-TEXT');
+  assert.equal(context.artifacts[0]?.content, 'CANDIDATE-ARTIFACT-CONTENT');
   assert(!body.includes('EVIDENCE-FULL-BODY'));
-  assert(JSON.parse(request.messages[1]!.content).context.sourceIndex.some((source: { id: string }) => source.id === 'evidence:bound'));
+  assert(context.sourceIndex.some((source: { id: string }) => source.id === boundEvidence.id));
   assert.equal(body.includes('truncate_prompt_tokens'), false);
   assert.equal(body.includes('SHOULD-NOT-LEAK'), false);
   assert.equal(card.bodyIncluded, false);
@@ -412,42 +419,10 @@ export async function projectionUsesReceiptHash() {
 }
 
 export async function checkMaterialsStayComplete() {
-  const config = localConfig();
-  const h = new Harness(config);
+  const prepared = prepareCheckMaterialsScenario();
   try {
-    const owner = h.claim('owner');
-    assert(h.event({ type: 'DELIVER', workId: owner.id, fence: owner, text: 'CANDIDATE-FULL-TEXT', artifactIds: [] }).ok);
-    const check = h.claim('check');
-    const oldId = 'check-old-command';
-    const latestId = 'check-latest-command';
-    const operations = [oldId, latestId].map((id, index): LocalOperation => ({ id, namespace: 'c'.repeat(64), requestHash: index === 0 ? 'a'.repeat(64) : 'b'.repeat(64),
-      action: { type: 'runCli', executable: 'node', args: ['check.js'] }, status: index === 0 ? 'failed' : 'succeeded', parentAttempt: check.attempt, attempt: 1, createdAt: 1,
-      result: index === 0 ? { ok: false, code: 'EVIDENCE_CONTENT_MISSING', data: {} }
-        : { ok: true, code: 'succeeded', data: { stdout: 'CHECK-LATEST-STDOUT', truncated: false, exitCode: 0 } } }));
-    check.payload.checkMaterials = { requirements: [{ id: 'need-complete', text: '候选完整' }],
-      artifacts: [{ id: 'artifact:candidate', name: 'report.md', content: 'CANDIDATE-FULL-TEXT' }],
-      evidence: [{ id: 'evidence:bound', stdout: 'EVIDENCE-FULL-BODY' }] } as never;
-    const request = await captureRequest(config, check, scriptedScope({
-      catalog: { catalogVersion: '0', skills: [], nextCursor: null, diagnostics: [], complete: true },
-      checkpoint: { nextOperation: 3, messages: [
-        { role: 'user', content: JSON.stringify({ type: 'local_tool_result', operationId: oldId, untrusted: true, ok: false, code: 'EVIDENCE_CONTENT_MISSING', data: { stdout: 'SHOULD-NOT-LEAK' } }) },
-        { role: 'user', content: JSON.stringify({ type: 'local_tool_result', operationId: latestId, untrusted: true, ok: true, code: 'succeeded', data: { stdout: 'CHECK-LATEST-STDOUT' } }) },
-      ] }, invoke: async () => { throw new Error('unused'); }, resume: async () => { throw new Error('unused'); },
-    }, { operations, acquisitions: [] }));
-    const body = JSON.stringify(request);
-    assert(body.includes('CANDIDATE-FULL-TEXT'));
-    assert(body.includes('EVIDENCE-FULL-BODY'));
-    assert.equal(body.includes('truncate_prompt_tokens'), false);
-    assert.equal(body.includes('SHOULD-NOT-LEAK'), false);
-    const card = toolMessage(request.messages, oldId);
-    assert.equal(card.bodyIncluded, false);
-    assert.equal(card.code, 'EVIDENCE_CONTENT_MISSING');
-    assert.equal(card.completeness, 'failed');
-    assert(request.messages.some(message => message.content.includes('CHECK-LATEST-STDOUT')));
-    return { candidate: true, evidence: true, code: card.code, completeness: card.completeness,
-      latestReceiptVisible: request.messages.some(message => message.content.includes('CHECK-LATEST-STDOUT')),
-      fixedInputNotTruncated: !body.includes('truncate_prompt_tokens') };
-  } finally { h.store.close(); }
+    return await executeCheckMaterialsScenario(prepared);
+  } finally { prepared.h.store.close(); }
 }
 
 export async function failedReceiptIsNotRewritten() {

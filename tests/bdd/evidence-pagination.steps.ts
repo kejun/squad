@@ -236,6 +236,70 @@ Then('单篇攻略的交付指引应只发布合成稿并给无法确定开放�
   }
 });
 
+Then('行动提醒只在一处完整说明，其他位置可指向对应日次或章节', function(this: SpecWorld) {
+  const { requests } = runs.get(this)!;
+  const closeout = JSON.parse(requests.at(-1)!.messages.at(-1)!.content);
+  for (const prompt of [requests[0]!.messages[0]!.content, String(closeout.instruction)]) {
+    assert.match(prompt, /give each actionable reminder a single location/i);
+    assert.match(prompt, /point to the relevant day or section/i);
+  }
+});
+
+Then('初版攻略只在确有需要时提供改线或预算档次，预订和核实合用一条时间线', function(this: SpecWorld) {
+  const { requests } = runs.get(this)!;
+  const closeout = JSON.parse(requests.at(-1)!.messages.at(-1)!.content);
+  for (const prompt of [requests[0]!.messages[0]!.content, String(closeout.instruction)]) {
+    assert.match(prompt, /add an alternative route or budget tier only when the user requests it or an established constraint requires it/i);
+    assert.match(prompt, /use one chronological preparation list for booking and verification steps/i);
+    assert.match(prompt, /keep generic price and availability caveats in one short assumptions note/i);
+    assert.match(prompt, /omit empty sourceItems and null replacesArtifactId/i);
+  }
+});
+
+Then('初版攻略保留旅客所需的结论与行动，费用依据放在对应表格行', function(this: SpecWorld) {
+  const { requests } = runs.get(this)!;
+  const closeout = JSON.parse(requests.at(-1)!.messages.at(-1)!.content);
+  for (const prompt of [requests[0]!.messages[0]!.content, String(closeout.instruction)]) {
+    assert.match(prompt, /write follow-up actions for the traveler, never directions to edit the guide/i);
+    assert.match(prompt, /keep self-check notes private/i);
+    assert.match(prompt, /put each useful unit price or estimate basis in its budget row/i);
+    assert.match(prompt, /show the country-by-country night totals when they help a visa or entry decision/i);
+  }
+});
+
+Then('已选定的方案直接交付，准备步骤内消化待确认事项并按依赖和时序排列', function(this: SpecWorld) {
+  const { requests } = runs.get(this)!;
+  const closeout = JSON.parse(requests.at(-1)!.messages.at(-1)!.content);
+  for (const prompt of [requests[0]!.messages[0]!.content, String(closeout.instruction)]) {
+    assert.match(prompt, /leave discarded options in the source material/i);
+    assert.match(prompt, /put each outstanding confirmation at the first preparation step that needs it/i);
+    assert.match(prompt, /order independent steps by when to start/i);
+  }
+});
+
+Then('普通成稿只收到一套行程编排指引，预算使用一张表和同口径的正文摘要', function(this: SpecWorld) {
+  const { requests } = runs.get(this)!;
+  const system = requests[0]!.messages[0]!.content;
+  const closeout = JSON.parse(requests.at(-1)!.messages.at(-1)!.content);
+  for (const prompt of [system, String(closeout.instruction)]) {
+    assert.match(prompt, /one budget table with item, group range and basis/i);
+    assert.match(prompt, /copy any budget figures in text and summary from the final artifact/i);
+    assert.equal(prompt.match(/one compact daily table/gi)?.length, 1);
+  }
+  assert.doesNotMatch(system, /before delivering, reconcile schedules, prerequisites and totals across the draft and its summary/i);
+});
+
+Then('普通游览日应有简短时段和必要衔接，每段用时只出现一次，预约事项对应实际安排日', function(this: SpecWorld) {
+  const { requests } = runs.get(this)!;
+  const closeout = JSON.parse(requests.at(-1)!.messages.at(-1)!.content);
+  for (const prompt of [requests[0]!.messages[0]!.content, String(closeout.instruction)]) {
+    assert.match(prompt, /use a short morning and afternoon sequence on full sightseeing days/i);
+    assert.match(prompt, /give each journey time once, and omit routine service frequencies/i);
+    assert.match(prompt, /on a long transfer day, keep arrival activities to one nearby option/i);
+    assert.match(prompt, /tie each specific reservation to its day in the schedule/i);
+  }
+});
+
 Given('目录已确认某个命令属于宿主环境', function(this: SpecWorld) { hostEntries.set(this, { ...hostInventoryEntry }); });
 When('模型以「{word}」申请该命令且用户「{word}」', { timeout: 15000 }, async function(this: SpecWorld, selection: string, decision: string) {
   hostRuns.set(this, await directHostInventoryAcceptance(decision === '批准' ? '明确批准' : '明确拒绝', selection === '省略环境' ? 'omitted' : 'sandbox', hostEntries.get(this)!));

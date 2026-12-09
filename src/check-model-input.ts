@@ -12,20 +12,25 @@ export const checkSourceConstraints = {
 type CheckSourceRead = { sourceId: string; stream?: typeof checkSourceConstraints.streams[number]; cursor?: string };
 export const checkSourceFields = ['sourceId', 'stream', 'cursor'] as const;
 
-export function checkModelInput(materials: CheckMaterials) {
+export function checkModelInput(materials: CheckMaterials, publicationReview = false) {
   const { requirements, candidate, artifacts, rawInputs, evidence, references, reviewRecords, verification,
     sourceArtifact, missingResources, retryDiagnostic } = materials;
+  const directInputIds = new Set(rawInputs.map(input => input.id));
+  const modelRequirements = publicationReview ? requirements.map(item =>
+    item.sources.length && item.sources.every(source => source.kind === 'input' && directInputIds.has(source.id))
+      ? { ...item, text: '' } : item) : requirements;
   const sourceIndex = [
     ...evidence.map(({ id, metadata }) => ({ id, kind: metadata?.command?.type ?? 'evidence',
       resourceId: metadata?.resourceId, completeness: metadata?.completeness,
       ...(metadata?.command?.type === 'runCli' ? { stderrCompleteness: metadata.stderrCompleteness } : {}),
       ...(metadata?.acquisitions?.length ? { acquisitionIds: metadata.acquisitions.map(item => item.id) } : {}) })),
     ...(references ?? []).map(({ id, kind, unavailable }) => ({ id, kind, ...(unavailable ? { unavailable } : {}) })),
-    ...(reviewRecords ?? []).map(({ id }) => ({ id, kind: 'review' })),
+    ...(reviewRecords ?? []).map(({ id, contribution }) => ({ id, kind: 'review',
+      ...(publicationReview && contribution ? { contribution } : {}) })),
     ...artifacts.filter(item => item.background).map(({ id, name }) => ({ id, kind: 'backgroundArtifact', name })),
     ...(verification ? [{ id: verification.id, kind: 'verification', status: verification.status, code: verification.code }] : []),
   ];
-  return { requirements, candidate, artifacts: artifacts.filter(item => !item.background), rawInputs, sourceIndex,
+  return { requirements: modelRequirements, candidate, artifacts: artifacts.filter(item => !item.background), rawInputs, sourceIndex,
     ...(sourceArtifact ? { sourceArtifact } : {}), ...(missingResources?.length ? { missingResources } : {}),
     ...(retryDiagnostic ? { retryDiagnostic } : {}) };
 }
