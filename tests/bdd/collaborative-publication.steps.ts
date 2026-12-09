@@ -207,7 +207,7 @@ Then('群聊只发布该版本的合成稿，原始成员材料与执行过程�
   assert(!context.messages.some(message => (message.detailText ?? message.text).includes(privateNotes)));
 });
 
-When('首稿被核检退回且主笔修订回复在正文和摘要写入处理过程', async function (this: SpecWorld) {
+When('首稿被核检退回且主笔以「{word}」在正文和摘要写入处理过程', async function (this: SpecWorld, prefix: string) {
   const run = fixture(this);
   const deliver = { type: 'deliver', text: combined, summary: '已整理甲乙发现。', artifactIds: [], artifacts: [guide] };
   run.response = () => modelResponse({ ...deliver, artifacts: [{ ...guide, content: `${privateNotes}\n\n${guide.content}` }] });
@@ -224,8 +224,10 @@ When('首稿被核检退回且主笔修订回复在正文和摘要写入处理�
   run.response = request => {
     assert.equal(request.context.publicationRevision, true);
     const repair = request.messages.some(message => message.role === 'user' && message.content.includes('"type":"model_output_validation_error"'));
-    return modelResponse(repair ? deliver : { ...deliver,
-      text: '已按核检意见修订并重新提交攻略。', summary: '已删除开头那句合稿过程记录。' });
+    const publicFields = prefix === '核检回复'
+      ? { text: '已按核检意见修订并重新提交攻略。', summary: '已删除开头那句合稿过程记录。' }
+      : { text: '修订稿已按发布核检意见改好。', summary: '内部执行记录已从正文和摘要中删除。' };
+    return modelResponse(repair ? deliver : { ...deliver, ...publicFields });
   };
   assert(await run.run());
 });
