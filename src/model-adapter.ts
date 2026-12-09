@@ -621,6 +621,7 @@ export class OpenAICompatibleAdapter implements WorkAdapter {
     const sourceArtifact = work.payload.sourceArtifact as ArtifactSource | undefined;
     const aggregationGroup = work.kind === 'assistance' && work.payload.resultAggregation === 'group';
     const aggregationOwner = work.kind === 'owner' && work.payload.resultAggregation === 'owner';
+    const publicationRevision = work.kind === 'owner' && work.payload.publicationRevision === true;
     const goalText = (work.payload.goal as Goal | undefined)?.text;
     const itineraryOwner = work.kind === 'owner' && typeof goalText === 'string'
       && /旅行|旅游|旅遊|自由行|\b(?:itinerar(?:y|ies)|travel|vacation|sightseeing|trip)\b/i.test(goalText);
@@ -740,7 +741,7 @@ export class OpenAICompatibleAdapter implements WorkAdapter {
         'Earlier claims that no proposal was supplied may be stale. Prefer the actual proposal present in the supplied messages or candidate over those earlier claims.',
         work.kind === 'owner' ? 'When the user requires multiple members to contribute, use their saved results in the final delivery. Use a focused help request when a required contribution is missing and another member can still provide it. If the required collaboration cannot be completed, return a partial result with the specific gap. Claim a contribution only when its actual result is saved.' : '',
         work.kind === 'owner' && this.config.reviewCollaborativeDelivery ? 'For collaborative publication, give reader-facing text, summary and final files. Write the result directly, using any priorAssistance alongside the latest saved answer as source material. The host keeps the execution and collaboration record. Include audit evidence only when explicitly requested by the user. Omit other process commentary. Integrate useful facts, cite their sources and express uncertainty as a verification action for the reader.' : '',
-        work.kind === 'owner' && work.payload.publicationRevision === true ? 'Apply the supplied publication findings with the smallest edits that fix each gap. Reconcile the findings using the original contribution artifacts already in context.artifacts before seeking new evidence. Include only user-requested audit material in the result. Preserve correct facts, totals and useful structure. Submit the complete current guide, which receives a new independent check. The public text, summary and artifact must make sense to readers who have never seen an earlier draft. Leave out revision labels and descriptions of what changed.' : '',
+        publicationRevision ? 'Apply the supplied publication findings with the smallest edits that fix each gap. Reconcile the findings using the original contribution artifacts already in context.artifacts before seeking new evidence. Include only user-requested audit material in the result. Preserve correct facts, totals and useful structure. Submit the complete current deliverable for an independent check. Write text and summary as if giving the result to the reader for the first time. Lead with the result and the reader’s next decision, such as the route, budget or a condition to confirm. Leave review acknowledgments, revision labels and descriptions of changes out of text, summary and files.' : '',
         work.kind === 'owner' ? 'Use current source text for claims about particular services or dated rules. Match the final source notes to the actual passages read, including partial pages. A failed lookup does not invalidate usable text from another receipt. Give a conditional estimate or official lookup step where verification is unavailable.' : '',
         itineraryOwner ? itineraryDeliveryReview : '',
         itineraryOwner ? 'Before delivering, reconcile schedules, prerequisites and totals across the draft and its summary. Reconcile transfer endpoints and durations with the route summary. For a flight day, work backward from the airport arrival buffer through the full transfer, then check every preceding activity against that departure deadline. Without flight times, keep timed bookings and meals conditional on fitting that calculation or drop them. Add the displayed low and high budget rows separately, derive per-person amounts from those group totals, and count each expense once. Calculate percentage-based rows, such as buffers, from the corresponding displayed base. Build preparation steps in dependency order before attaching date ranges. When giving visa advice, put every required document in an explicit pre-application step, with cancellable lodging confirmations and an issued policy covering trip dates when required. Put filing in the next step. Check that no row in the final timeline first obtains required proof at or after filing.' : '',
@@ -1313,6 +1314,15 @@ export class OpenAICompatibleAdapter implements WorkAdapter {
         if (!allowed.includes(output.type as WorkOutput['type']))
           throw new OutputValidationError('invalid_type', allowedTypeRequirements(allowed));
         const fields = outputFieldRequirements(output, work.target, this.config.bots);
+        if (publicationRevision && output.type === 'deliver') {
+          const reviewAcknowledgment = /^(?:已(?:按|按照|根据)(?:发布)?核检意见|已(?:删除|删去|去掉)[^\n。；]{0,24}合稿过程)/;
+          for (const field of ['text', 'summary']) {
+            const value = output[field];
+            if (typeof value === 'string' && reviewAcknowledgment.test(value.trimStart())) {
+              fields[field] = 'Start with the actual result the reader needs. Omit acknowledgments of the publication check and descriptions of drafting changes. Keep the complete corrected deliverable.';
+            }
+          }
+        }
         if (Object.keys(fields).length || !validWorkOutput(output)) throw new OutputValidationError('invalid_work_output', fields);
         const decisionFields = decisionFieldRequirements(output, { owner: work.payload.owner, bots: this.config.bots });
         if (Object.keys(decisionFields).length) throw new OutputValidationError('invalid_decision', decisionFields);

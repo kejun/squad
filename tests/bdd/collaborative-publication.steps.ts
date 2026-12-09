@@ -199,6 +199,42 @@ Then('群聊只发布该版本的合成稿，原始成员材料与执行过程�
   assert(!context.messages.some(message => (message.detailText ?? message.text).includes(privateNotes)));
 });
 
+When('首稿被核检退回且主笔修订回复在正文和摘要写入处理过程', async function (this: SpecWorld) {
+  const run = fixture(this);
+  const deliver = { type: 'deliver', text: combined, summary: '已整理甲乙发现。', artifactIds: [], artifacts: [guide] };
+  run.response = () => modelResponse({ ...deliver, artifacts: [{ ...guide, content: `${privateNotes}\n\n${guide.content}` }] });
+  assert(await run.run());
+  run.response = request => {
+    assert.equal(request.kind, 'check');
+    return modelResponse({ type: 'check', criteriaResults: (request.context.requirements as { id: string }[])
+      .map(({ id }) => id.endsWith(':publication')
+        ? { criterionId: id, status: 'failed', reason: '附件开头含有内部执行过程。' }
+        : { criterionId: id, status: 'passed' }) });
+  };
+  assert(await run.run());
+  assert.equal(run.view().phase, 'running');
+  run.response = request => {
+    assert.equal(request.context.publicationRevision, true);
+    const repair = request.messages.some(message => message.role === 'user' && message.content.includes('"type":"model_output_validation_error"'));
+    return modelResponse(repair ? deliver : { ...deliver,
+      text: '已按核检意见修订并重新提交攻略。', summary: '已删除开头那句合稿过程记录。' });
+  };
+  assert(await run.run());
+});
+
+Then('主笔应按字段重写公开正文和摘要，改好的完整稿仍待核检', function (this: SpecWorld) {
+  const run = fixture(this);
+  const last = run.requests.at(-1)!;
+  const repair = last.messages.find(message => message.role === 'user' && message.content.includes('"type":"model_output_validation_error"'));
+  assert(repair, '重新生成请求应包含出错字段');
+  assert.deepEqual(JSON.parse(repair.content).invalidFields, ['text', 'summary']);
+  assert.equal(run.view().phase, 'checking');
+  assert.deepEqual(publicationIds(run.context()), []);
+  assert.equal(run.context().candidate?.text, combined);
+  assert.equal(run.context().candidate?.summary, '已整理甲乙发现。');
+  assert.equal(run.context().usage.retries, 1);
+});
+
 Given('启用协作成稿核检且当前候选正文含成员分工和执行记录', function (this: SpecWorld) {
   const run = new CollaborativePublicationModel();
   models.set(this, run);
