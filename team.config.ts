@@ -32,4 +32,4 @@ export function createTeamConfig(env: ModelEnvironment = process.env): TeamConfi
   }, env);
 }
 
-export const config: TeamConfig = { ...createTeamConfig(), deliveryReport: 'summary' };
+export const config: TeamConfig = { ...createTeamConfig(), deliveryReport: 'summary', reviewCollaborativeDelivery: true };

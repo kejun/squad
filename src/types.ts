@@ -37,6 +37,7 @@ export interface TeamConfig {
   webTools?: { enabled: boolean };
   inputAnalysis?: { enabled: boolean };
   deliveryReport?: 'summary';
+  reviewCollaborativeDelivery?: boolean;
   executionMemory?: boolean;
   resilience?: ResiliencePolicy;
   models?: ModelConfiguration;
@@ -320,6 +321,7 @@ export function validateConfig(config: TeamConfig): void {
   if (config.skillSearch !== undefined && (!config.skillSearch || typeof config.skillSearch.enabled !== 'boolean')) throw new Error('Invalid skill search configuration');
   if (config.webTools !== undefined && (!config.webTools || typeof config.webTools.enabled !== 'boolean')) throw new Error('Invalid web tools configuration');
   if (config.deliveryReport !== undefined && config.deliveryReport !== 'summary') throw new Error('Invalid delivery report configuration');
+  if (config.reviewCollaborativeDelivery !== undefined && typeof config.reviewCollaborativeDelivery !== 'boolean') throw new Error('Invalid collaborative publication review configuration');
   if (config.inputAnalysis !== undefined && (!config.inputAnalysis || typeof config.inputAnalysis.enabled !== 'boolean')) throw new Error('Invalid input analysis configuration');
   if (config.localTools !== undefined && typeof config.localTools.enabled !== 'boolean') throw new Error('Invalid local tools configuration');
   if (config.resilience !== undefined) {

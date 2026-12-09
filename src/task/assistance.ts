@@ -33,8 +33,10 @@ function queueHelp(c: TaskContext, e: TaskEvent, id: string, target: string, que
   if (work.evidenceRefs?.length) inheritEvidencePages(c, work, previousEvidenceOwner(c),
     c.intents.find(predecessor => predecessor.id === e.workId),
     c.intents.find(predecessor => retryOf !== undefined && predecessor.payload.requestId === retryOf));
-  message(c, e, system ? 'facilitator' : c.owner, system ? `已为 ${c.owner} 安排 ${target} 协助：${question}` : question, system ? 'notice' : 'help', { requestId: id, recipient: target });
-  c.reason = `Waiting for ${target}: ${id}`;
+  const background = c.config.reviewCollaborativeDelivery && !reviewId;
+  if (!background) message(c, e, system ? 'facilitator' : c.owner, system ? `已为 ${c.owner} 安排 ${target} 协助：${question}` : question,
+    system ? 'notice' : 'help', { requestId: id, recipient: target });
+  c.reason = background ? '等待协作结果' : `Waiting for ${target}: ${id}`;
 }
 
 export function savedHelpResult(c: TaskContext, requestId: string) {
@@ -205,7 +207,8 @@ export function acceptHelpResult(c: TaskContext, e: Extract<TaskEvent, { type: '
   c.consumedResults.push(e.resultId);
   if (recorded) recorded.consumed = true;
   for (const i of c.intents.filter(i => i.payload.requestId === h.id)) release(c, i.id);
-  message(c, e, h.target, failed ? `子 Agent ${e.status}：${h.reason}` : answer, failed ? 'notice' : 'answer', { requestId: h.id, artifactIds, ...(recorded?.workId ? { workId: recorded.workId } : {}) }, summary);
+  if (!c.config.reviewCollaborativeDelivery || h.reviewId) message(c, e, h.target, failed ? `子 Agent ${e.status}：${h.reason}` : answer,
+    failed ? 'notice' : 'answer', { requestId: h.id, artifactIds, ...(recorded?.workId ? { workId: recorded.workId } : {}) }, summary);
   if (settleReplacedReviewHelp(c, e, h)) return;
   if (h.reviewId && h.reviewId === c.review?.id && c.review.parallel) {
     advanceReview(c, e, h);
@@ -221,6 +224,6 @@ export function acceptHelpResult(c: TaskContext, e: Extract<TaskEvent, { type: '
     const predecessor = c.intents.find(work => work.id === (recorded?.workId ?? e.workId));
     ownerWithEvidenceHandoff(c, e, { requestId: h.id, resultId: e.resultId, status: e.status, answer, artifactIds,
       ...(h.reason ? { reason: h.reason } : {}) }, predecessor);
-    message(c, e, 'facilitator', `${h.target} 的核查结果已交给 ${c.owner}，已安排继续完善方案。`, 'notice', { requestId: h.id, recipient: c.owner });
+    if (!c.config.reviewCollaborativeDelivery) message(c, e, 'facilitator', `${h.target} 的核查结果已交给 ${c.owner}，已安排继续完善方案。`, 'notice', { requestId: h.id, recipient: c.owner });
   }
 }

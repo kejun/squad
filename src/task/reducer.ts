@@ -31,6 +31,7 @@ import { recordAcquisition, resourceAcquisitionProblem } from '../resource-acqui
 import { activateReadProgress, beginReadFinalization, observeReadAcquisition, observeSavedWebPage, observeSettledRead } from './read-progress.js';
 import { applyToolLoopEvent, retireToolLoopAdmission } from './tool-loop.js';
 import { savedEvidenceArtifactSource } from './evidence-artifact.js';
+import { awaitsPublicationReview, reviewsCollaborativePublication } from './publication-review.js';
 
 function saveCliArtifact(c: TaskContext, event: TaskEvent & LocalEvent, work: Intent): TaskEvent & LocalEvent {
   if (event.type !== 'LOCAL_RESULT' && event.type !== 'LOCAL_RECONCILE' || !event.artifact || !event.result) return event;
@@ -347,7 +348,8 @@ export function reduce(original: TaskContext, e: TaskEvent): TaskContext {
         reject(c, versionProblem.split(':')[0]!);
         break;
       }
-      const summaryOnly = c.config.deliveryReport === 'summary';
+      const publicationReview = reviewsCollaborativePublication(c);
+      const summaryOnly = c.config.deliveryReport === 'summary' && !publicationReview;
       const problem = summaryOnly ? null : deliverySubmissionProblem(c, e);
       const { acceptance, gaps: submissionGaps, missingRequestedFiles } = deliveryPreflight(c, delivery);
       const artifactIds = saveReports(c, e, c.sourceArtifact && !delivery.artifacts?.length ? '' : e.text, c.owner, delivery.artifacts);
@@ -400,6 +402,7 @@ export function reduce(original: TaskContext, e: TaskEvent): TaskContext {
       for (const item of c.messages) if (item.author === 'user' && inputIds.has(item.id) && !rawInputs.has(item.id)) rawInputs.set(item.id, item.text);
       const verification = deliveryVerificationPlan(c);
       const work = intent(c, e.at, 'check', 'facilitator', { deliveryProtocol: 'bounded', candidate: c.candidate, artifacts,
+        ...(publicationReview ? { publicationReview: true } : {}),
         ...(baselineCheckId ? { baselineCheckId } : {}),
         ...(c.sourceArtifact ? { sourceArtifact: artifactSourceMetadata(c.sourceArtifact) } : {}),
         rawInputs: [...rawInputs].map(([id, text]) => ({ id, text })), priorFindings, reviewRecords: checkReviewSources(c),
@@ -425,6 +428,12 @@ export function reduce(original: TaskContext, e: TaskEvent): TaskContext {
       release(c, work.id);
       if (outcome.kind === 'handoff') { deliveryCandidate(c); break; }
       if (outcome.checked) work.criteriaResults = e.criteriaResults!;
+      if (outcome.kind === 'revise') {
+        resetDeliveryMaterials(c);
+        ownerWithEvidenceHandoff(c, e, { publicationRevision: true, previousBlocker: outcome.detail,
+          reason: '根据发布核检意见修订当前稿件并重新提交。' });
+        break;
+      }
       const missingResources = outcome.code === 'RESOURCE_ACQUISITION_UNVERIFIED';
       if (e.repair && (outcome.kind === 'complete' || missingResources)) {
         const delivery = { ...e, type: 'DELIVER' as const, text: e.repair.text, artifactIds: [], artifacts: e.repair.artifacts };
@@ -464,6 +473,7 @@ export function reduce(original: TaskContext, e: TaskEvent): TaskContext {
       for (const h of c.assists) if (['pending', 'running', 'answered'].includes(h.status)) h.status = 'cancelled';
       adoptCleanup(c, e.at);
       if (c.resilience?.cleanup.some(item => item.state === 'pending')) freezeIncomplete(c, e, '用户停止；未决效果由独立清理接管', 'stopped');
+      else if (awaitsPublicationReview(c)) freezeIncomplete(c, e, c.reason, 'stopped');
       break;
     case 'SETTLE': {
       const work = c.intents.find(i => i.id === e.intentId);

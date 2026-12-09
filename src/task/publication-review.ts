@@ -1,0 +1,27 @@
+import type { Candidate, TaskContext } from '../types.js';
+
+export const publicationCriterion = '发布正文、摘要和附件只保留面向读者的成稿、必要来源和使用限制。执行日志、工具回执细节、成员分工与合稿过程留在后台。';
+
+export function reviewsCollaborativePublication(c: TaskContext): boolean {
+  if (!c.config.reviewCollaborativeDelivery) return false;
+  return !!c.discussion?.mapReduce && c.discussion.goalVersion === c.goalVersion
+    || c.assists.some(assist => !assist.reviewId && assist.goalVersion === c.goalVersion);
+}
+
+export function awaitsPublicationReview(c: TaskContext): boolean {
+  if (!reviewsCollaborativePublication(c)) return false;
+  const revision = c.candidate?.revision;
+  return !revision || !c.intents.some(work => work.kind === 'check' && work.payload.publicationReview === true
+    && work.goalVersion === c.goalVersion && work.status === 'done'
+    && (work.payload.candidate as Candidate | undefined)?.revision === revision
+    && work.criteriaResults?.length && work.criteriaResults.every(result => result.status === 'passed'));
+}
+
+export function collaborationArtifacts(c: TaskContext): Set<string> {
+  const workIds = new Set(c.intents.filter(work => work.goalVersion === c.goalVersion
+    && (work.kind === 'assistance' || work.kind === 'discussionSummary')).map(work => work.id));
+  const assigned = c.discussion?.goalVersion === c.goalVersion ? c.discussion.results.flatMap(result => result.artifactIds) : [];
+  return new Set([...assigned, ...c.artifacts.filter(a => a.workId && workIds.has(a.workId)).map(a => a.id)]);
+}
+
+export const unpublishedCollaborationNotice = '协作稿尚未通过发布核检，候选和执行记录已保存在任务详情。';

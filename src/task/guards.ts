@@ -9,6 +9,7 @@ import { ownerWebRecoveryExhausted } from './tool-recovery.js';
 import { helpResultContinuesReview, nextReviewer, reviewCanDispatch, savedHelpResult } from './assistance.js';
 import { canCoordinateIncompleteDelivery, checkDisposition, deliveryInterruptionPending, deliverySubmissionProblem, hasDeliveryRetryPermit, isBoundedCheck, recoveryCheckExhausted, settlingDeliveryCheck } from './delivery.js';
 import { canRetryDeliveryCheck, canRetryWork } from './budget.js';
+import { reviewsCollaborativePublication } from './publication-review.js';
 
 type TaskGuardArgs = { context: TaskContext; event: TaskEvent };
 const handoffReady = (context: TaskContext) => context.discussion?.status === 'ready' && !context.stopped && !incompatibleExecution(context)
@@ -163,10 +164,11 @@ export const taskGuards = {
     decisionFinish: args => valid(args) && d(args.event)?.action === 'finish',
     decisionRun: args => valid(args) && ['continue', 'replan'].includes(d(args.event)?.action ?? ''),
     deliveryNeedsCoordination: args => args.event.type === 'DELIVER' && valid(args) && canCoordinateIncompleteDelivery(args.context, args.event),
-    deliveryReady: ({ context, event }) => event.type === 'DELIVER' && !event.incomplete && context.config.deliveryReport !== 'summary'
+    deliveryReady: ({ context, event }) => event.type === 'DELIVER' && !event.incomplete
+      && (context.config.deliveryReport !== 'summary' || reviewsCollaborativePublication(context))
       && valid({ context, event }) && !deliverySubmissionProblem(context, event),
     checkCanRetry: args => resultKind(args) === 'retry',
-    checkContinues: args => resultKind(args) === 'handoff',
+    checkContinues: args => ['handoff', 'revise'].includes(resultKind(args) ?? ''),
     settlingCheck,
     settlingCheckHandoff: args => settlingCheck(args) && deliveryInterruptionPending(args.context),
     checkFailureHandoff: ({ context, event }) => event.type === 'WORK_FAILED' && !event.resultUncertain && valid({ context, event })

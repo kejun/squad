@@ -14,6 +14,7 @@ import { resultAggregationHandoff } from './result-aggregation.js';
 import { stageOwnerContext } from './stages.js';
 import { resourceAcquisitionProblem } from '../resource-acquisition.js';
 import { inheritClosedReadScope } from './read-progress.js';
+import { awaitsPublicationReview, unpublishedCollaborationNotice } from './publication-review.js';
 
 export function message(c: TaskContext, e: TaskEvent, author: string, text: string, kind: TaskContext['messages'][number]['kind'], extra: Partial<TaskContext['messages'][number]> = {}, summary?: string) {
   const shown = kind === 'user' ? text : compactMessage(text, summary);
@@ -180,6 +181,7 @@ export function finish(c: TaskContext, e: TaskEvent, outcome: TaskContext['outco
 
 export function publishDelivery(c: TaskContext, e: TaskEvent, outcome: 'complete' | 'partial', reason: string, retainPublication = false) {
   if (taskHumanGate(c)) return;
+  if (awaitsPublicationReview(c)) { freezeIncomplete(c, e, unpublishedCollaborationNotice); return; }
   adoptCleanup(c, e.at);
   if (c.resilience?.cleanup.some(item => item.state === 'pending')) { freezeIncomplete(c, e, '存在未决物理效果，不能完整完成'); return; }
   c.hostSession = undefined;
@@ -213,6 +215,10 @@ export function finishDeliveryCheck(c: TaskContext, e: TaskEvent, detail?: strin
     return;
   }
   const candidate = c.candidate!;
+  if (work?.payload.publicationReview === true && (code || awaitsPublicationReview(c))) {
+    finishIncompleteDelivery(c, e, detail ?? unpublishedCollaborationNotice, code ?? 'PUBLICATION_REVIEW_NOT_PASSED');
+    return;
+  }
   if (code) candidate.deliveryIssue = { code, ...(detail ? { detail } : {}) };
   else delete candidate.deliveryIssue;
   const retained = work?.payload.manualCheck === true && c.publishedDelivery?.revision === candidate.revision;

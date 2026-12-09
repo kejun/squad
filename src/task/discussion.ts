@@ -154,6 +154,7 @@ function stopHierarchicalSummary(c: TaskContext, e: TaskEvent, reason: string) {
 
 export function acceptDiscussion(c: TaskContext, e: Extract<TaskEvent, { type: 'DISCUSSION_RESULT' }>) {
   const work = c.intents.find(item => item.id === e.workId)!;
+  const background = c.config.reviewCollaborativeDelivery && c.discussion?.mapReduce;
   if (work.payload.resultAggregation === 'group') {
     release(c, work.id);
     const accepted = e.status !== 'failed' && validGroupResult(e.text);
@@ -162,7 +163,7 @@ export function acceptDiscussion(c: TaskContext, e: Extract<TaskEvent, { type: '
       : accepted ? '本组仅部分完成' : e.status === 'failed' ? e.summary ?? compactMessage(e.text) : '组成果为空或超出交接预算';
     recordMapResult(c, e, work, { target: work.target, status: accepted ? e.status : 'failed', answer: '', artifactIds,
       ...(reason ? { reason } : {}) });
-    message(c, e, work.target, reason || '已保存组内归并成果', accepted ? 'answer' : 'notice', { artifactIds });
+    if (!background) message(c, e, work.target, reason || '已保存组内归并成果', accepted ? 'answer' : 'notice', { artifactIds });
     return;
   }
   const sourceIds = work.payload.sourceIds as string[] | undefined;
@@ -172,7 +173,7 @@ export function acceptDiscussion(c: TaskContext, e: Extract<TaskEvent, { type: '
     const ids = fits ? saveReports(c, e, e.text, work.target, [{ name: 'summary.md', content: e.text }]) : [];
     const reason = fits ? undefined : codePointLength(e.text) > savedPageCodePoints ? 'SUMMARY_PAGE_EXCEEDED' : e.text || '短产物未保留直接来源与要点';
     const result = { target: work.target, status: fits ? 'success' as const : 'failed' as const, answer: '', artifactIds: ids, ...(reason ? { reason } : {}) };
-    message(c, e, work.target, fits ? '本批已收成一条短产物' : `分片失败：${reason}`, fits ? 'answer' : 'notice', { artifactIds: ids });
+    if (!background) message(c, e, work.target, fits ? '本批已收成一条短产物' : `分片失败：${reason}`, fits ? 'answer' : 'notice', { artifactIds: ids });
     recordMapResult(c, e, work, result);
     return;
   }
@@ -188,7 +189,7 @@ export function acceptDiscussion(c: TaskContext, e: Extract<TaskEvent, { type: '
   const reason = failed ? e.text || e.summary || '子 Agent 报告执行失败' : undefined;
   const result = { target: work.target, status: e.status, answer: text, artifactIds: ids, ...(reason ? { reason } : {}) };
   if (e.status !== 'success') c.discussion!.incomplete = '部分讨论工作未完整完成，详见执行状态。';
-  message(c, e, work.target, failed ? `子 Agent 执行失败：${reason}` : text,
+  if (!background) message(c, e, work.target, failed ? `子 Agent 执行失败：${reason}` : text,
     work.kind === 'discussionSummary' || failed ? 'notice' : 'answer', { artifactIds: ids }, failed ? undefined : e.summary);
   if (work.kind === 'discussionSummary') discussionReady(c, e, text);
   else if (c.discussion!.mapReduce?.queue) {

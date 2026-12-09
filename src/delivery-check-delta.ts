@@ -21,7 +21,8 @@ function completeMaterials(c: TaskContext, work: Intent): CheckMaterials | undef
   const executionNotes = [...((work.payload.executionNotes as string[] | undefined) ?? []),
     ...(validation?.result?.ok === false ? [`实际命令未成功：${validation.result.code}`] : [])];
   const retryDiagnostic = work.checkDiagnostics?.filter(record => record.candidateRevision === candidate.revision && record.attempt < work.attempt).at(-1)?.diagnostic;
-  return { requirements: candidate.acceptance.criteria, candidate: { revision: candidate.revision, text: candidate.text }, artifacts,
+  return { requirements: candidate.acceptance.criteria, candidate: { revision: candidate.revision, text: candidate.text,
+    ...(work.payload.publicationReview === true && candidate.summary !== undefined ? { summary: candidate.summary } : {}) }, artifacts,
     ...(executionNotes.length ? { executionNotes } : {}),
     ...(work.payload.sourceArtifact ? { sourceArtifact: work.payload.sourceArtifact as NonNullable<CheckMaterials['sourceArtifact']> } : {}),
     evidence, rawInputs: work.payload.rawInputs as CheckMaterials['rawInputs'], previousResults,

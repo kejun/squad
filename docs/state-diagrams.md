@@ -1771,6 +1771,20 @@ stateDiagram-v2
 
 类型：真实 `taskMachine` 交付转移与任务上下文投影。`delivery` 校验检查判据，`reducer` 结算，`operations` 发布和记录核检消息。对应 BT_F85–BT_F87。
 
+### 协作成稿的发布核检（BT_F96–BT_F98）
+
+类型：真实 `taskMachine` 转移，沿用 `running`、`checking`、`ended`。适用范围为配置了协作成稿核检、已接收本轮成员产出后生成的交付。成员原稿、查证失败与分工结论留在已保存的讨论、协助结果和操作回执。可供下游核检查读的成员附件不进入正式附件指针。
+
+```mermaid
+stateDiagram-v2
+    running --> checking: DELIVER [候选有效且可核检] / 固定待发布正文、摘要、文件和要求
+    checking --> running: CHECK_RESULT [当前稿件未通过且可自动修订] / 记录核检意见，安排主笔修订一次
+    checking --> ended: CHECK_RESULT [当前版本通过] / 发布绑定的正文和文件
+    checking --> ended: 核检结束 [未通过或不可继续] / 保留后台草稿与核检记录
+```
+
+主笔修订仍走已有 `DELIVER` 入口，为新版本建立独立核检。核检回执使用现有工作及版本围栏。停止、额度耗尽、运行失败及恢复结算不会把尚未通过的候选纳入正式附件；群聊仅提示发布尚未完成。既有用户可选择的建议性核检和执行摘要在未启用上述规则时沿用原路径。
+
 ```mermaid
 stateDiagram-v2
     checking --> checking: WORK_FAILED [仍有技术补试许可] / 保留候选和诊断

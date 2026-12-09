@@ -15,6 +15,7 @@ import { artifactVerification, savedResourceAcquisitions } from '../resource-acq
 import { unconfinedEffectsKey } from '../local-resource-policy.js';
 import { advanceMapQueue, skipCurrentPartition } from './map-queue.js';
 import { revokeHostSession } from '../host-session.js';
+import { awaitsPublicationReview, unpublishedCollaborationNotice } from './publication-review.js';
 
 export interface ResiliencePolicy {
   automaticTimeoutMs?: number;
@@ -296,6 +297,7 @@ export function freezeIncomplete(c: TaskContext, e: Pick<TaskEvent, 'id' | 'at'>
   if (r.frozen) { settleCleanup(c, e.at); return; }
   if (taskHumanGate(c) && forced !== 'stopped') { r.nextSupervisionAt = null; return; }
   adoptCleanup(c, e.at);
+  const unpublished = awaitsPublicationReview(c);
   const selection = c.candidate?.goalVersion === c.goalVersion ? new Set(c.candidate.artifactIds) : undefined;
   const hostReports = new Set((r.frozenHistory ?? []).map(publication => publication.reportArtifactId));
   const drafts = c.artifacts.filter(a => a.goalVersion === c.goalVersion && a.content.trim()
@@ -329,13 +331,14 @@ export function freezeIncomplete(c: TaskContext, e: Pick<TaskEvent, 'id' | 'at'>
     cleanupIds: r.cleanup.filter(i => i.state === 'pending').map(i => i.id), sourceReceiptIds: acquisitions.map(a => a.id), epoch: c.epoch, goalVersion: c.goalVersion };
   c.artifacts = [...c.artifacts, { id: reportId, name: 'task-report.md', content: text, goalVersion: c.goalVersion }];
   cancelWork(c, { type: 'STOP', ...e }, true); cancelHostRetries(c, reason);
-  c.outcome = outcome; c.stopped = forced === 'stopped'; c.reason = reason; c.hostSession = undefined;
+  c.outcome = outcome; c.stopped = forced === 'stopped'; c.reason = unpublished ? unpublishedCollaborationNotice : reason; c.hostSession = undefined;
   settleDeliveryCycle(c, outcome, reason);
   for (const input of c.inputAnalyses ?? []) if (['pending', 'inflight', 'clarification', 'failed'].includes(input.status)) input.status = 'cancelled';
   for (const help of c.assists) if (['pending', 'running', 'answered'].includes(help.status)) help.status = 'cancelled';
   if (c.review) c.review.status = forced === 'stopped' ? 'cancelled' : 'complete';
   for (const gate of r.gates.filter(g => g.scope === 'task' && g.status === 'open')) { gate.status = 'cancelled'; gate.resolvedAt = e.at; }
-  message(c, { type: 'STOP', ...e }, 'facilitator', text, 'final', { artifactIds: [...r.frozen.artifactIds] });
+  if (unpublished) message(c, { type: 'STOP', ...e }, 'facilitator', unpublishedCollaborationNotice, 'final');
+  else message(c, { type: 'STOP', ...e }, 'facilitator', text, 'final', { artifactIds: [...r.frozen.artifactIds] });
   r.nextSupervisionAt = r.cleanup.some(item => item.state === 'pending') ? e.at + resiliencePolicy(c).cancelGraceMs : null;
 }
 export function humanGateProblem(c: TaskContext, e: Extract<TaskEvent, { type: 'HUMAN_GATE_DECISION' }>): string | null {

@@ -6,8 +6,9 @@ import type { ArtifactSourceMetadata, Candidate, InputAnalysis, InputReference, 
 import type { SourceItem } from './source-items.js';
 import type { ResourceRequirement } from './resource-acquisition.js';
 import { stageSources } from './task/stages.js';
+import { publicationCriterion, reviewsCollaborativePublication } from './task/publication-review.js';
 
-export type CriterionSource = { kind: 'goal' | 'input'; id: string };
+export type CriterionSource = { kind: 'goal' | 'input' | 'publication'; id: string };
 export type AcceptanceCriterion = { id: string; text: string; goalVersion: number; sources: CriterionSource[] };
 export type CriterionJudgment = { criterionId: string; source?: { id: string; quote: string } } & (
   | { status: 'passed'; reason?: string }
@@ -79,7 +80,7 @@ export interface CheckMaterials {
   missingResources?: ResourceRequirement[];
   sourceArtifact?: ArtifactSourceMetadata;
   requirements: AcceptanceCriterion[];
-  candidate: { revision: string; text: string };
+  candidate: { revision: string; text: string; summary?: string };
   artifacts: { id: string; name: string; content: string; sourceItems?: SourceItem[]; background?: boolean }[];
   evidence: DeliveryEvidenceSource[];
   references?: CheckReferenceSource[];
@@ -146,6 +147,7 @@ export function acceptanceCriteria(c: TaskContext): AcceptanceCriterion[] {
   if (c.sourceArtifact?.purpose === 'extract') add(sourceExtractionRequirement, goalSource, 'goal:source-extraction');
   else if (c.sourceArtifact) add(sourceRevisionRequirement, goalSource, 'goal:source-revision');
   for (const input of inputs) addInputCriteria(add, input, initial);
+  if (reviewsCollaborativePublication(c)) add(publicationCriterion, { kind: 'publication', id: c.taskId }, 'publication');
   return [...criteria.values()];
 }
 
