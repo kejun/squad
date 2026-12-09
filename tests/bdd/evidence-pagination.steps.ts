@@ -236,6 +236,15 @@ Then('单篇攻略的交付指引应只发布合成稿并给无法确定开放�
   }
 });
 
+Then('行动提醒只在一处完整说明，其他位置可指向对应日次或章节', function(this: SpecWorld) {
+  const { requests } = runs.get(this)!;
+  const closeout = JSON.parse(requests.at(-1)!.messages.at(-1)!.content);
+  for (const prompt of [requests[0]!.messages[0]!.content, String(closeout.instruction)]) {
+    assert.match(prompt, /give each actionable reminder a single location/i);
+    assert.match(prompt, /point to the relevant day or section/i);
+  }
+});
+
 Given('目录已确认某个命令属于宿主环境', function(this: SpecWorld) { hostEntries.set(this, { ...hostInventoryEntry }); });
 When('模型以「{word}」申请该命令且用户「{word}」', { timeout: 15000 }, async function(this: SpecWorld, selection: string, decision: string) {
   hostRuns.set(this, await directHostInventoryAcceptance(decision === '批准' ? '明确批准' : '明确拒绝', selection === '省略环境' ? 'omitted' : 'sandbox', hostEntries.get(this)!));
