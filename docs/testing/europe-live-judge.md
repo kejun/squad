@@ -29,7 +29,7 @@ python3 scripts/europe-completion-judge.py 12-focused-checked-guide audit
 ```bash
 round="repro-qwen-advisory-$(date -u +%Y%m%dT%H%M%S)"
 MODEL_BASE_URL="$MODEL_QWEN_BASE_URL" MODEL_API_KEY="$MODEL_QWEN_API_KEY" \
-  MODEL_ID=deepseek-v4.1-flash MODEL_MAX_TOKENS=24000 A_MODEL_MAX_TOKENS=32768 \
+  MODEL_ID=deepseek-v4.1-flash MODEL_MAX_TOKENS=24000 A_MODEL_MAX_TOKENS=32768 A_MODEL_TEMPERATURE=0.2 \
   CHECK_MODEL_NAME=qwen4-max CHECK_MODEL_MAX_TOKENS=24000 \
   SQUAD_WEB_TOOLS_ENABLED=false SQUAD_TRIAL_WALL_LIMIT_SECONDS=1080 \
   python3 reports/europe-live-optimization/run.py "$round" --collaboration
@@ -52,6 +52,7 @@ python3 scripts/europe-completion-judge.py "$round" grade
 | 24 | 3 | 9／5 | 378,409 | 发布 581.280 秒 | 新评分中重点突出、简洁易读均为 4.0，其余三项 5.0 |
 | 25 | 2 | 8／6 | 427,592 | 发布 698.256 秒 | 重点突出 4.0，简洁易读 3.5，其余三项 5.0 |
 | 26 | 3 | 8／5 | 321,000 | 发布 494.278 秒 | 干净度和简洁易读 4.0，其余三项 5.0 |
+| 27 | 4 | 11／4 | 385,896 | 发布 464.724 秒 | 完成率 5.0，干净度和重点 4.0，简洁易读 3.5，可执行性 4.5 |
 
 第 20 轮两次 Qwen4-Max 评分耗时 19.899 秒，计 12,846 token。两位评审均指出早班车、离境日和保险前置提醒重复出现，部分表格单格偏密。 [评分和扣分理由](../../reports/europe-live-optimization/20-qwen-advisory/qwen4-max-completion-judge/quality-scores.json)
 
@@ -60,6 +61,8 @@ python3 scripts/europe-completion-judge.py "$round" grade
 第 25 轮核检累计 208.493 秒，两次评分耗时 22.614 秒，计 18,885 token。两位均指出可裁去替换城市和落选住宿地的比价，进出点、转场与预约提醒在多处重复。 [评分和扣分理由](../../reports/europe-live-optimization/25-qwen-advisory/qwen4-max-intent-v2-judge/quality-scores.json)
 
 第 26 轮核检累计 148.433 秒，两次评分耗时 34.766 秒，计 14,947 token。两位都指出「夜数自检」、编辑备注和密集的费用依据可以精简，必要的估算条件有助于使用。 [评分和扣分理由](../../reports/europe-live-optimization/26-qwen-advisory/qwen4-max-intent-v2-judge/quality-scores.json)
+
+第 27 轮核检累计 132.654 秒，两次评分耗时 27.588 秒，计 14,603 token。两位指出替代税费口径属于合稿遗留，未采用的选项可裁去。签证、住宿、机票和日期提醒在部分段落过密或重复。 [评分和扣分理由](../../reports/europe-live-optimization/27-qwen-advisory/qwen4-max-intent-v2-judge/quality-scores.json)
 
 ## 样本与评分办法
 

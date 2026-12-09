@@ -136,8 +136,11 @@ Then('发布应保留指定的分工说明，成员原始答复仍可在后台�
 Given('启用协作成稿核检且两个成员已交回实际材料', async function (this: SpecWorld) {
   const run = new InputIntentFixture({ ...intentConfig(), deliveryReport: 'summary', reviewCollaborativeDelivery: true }, true);
   fixtures.set(this, run);
-  run.response = ({ kind }) => kind === 'interpretation' ? modelResponse({ type: 'interpretation', spec: mapIntent() })
-    : modelResponse({ type: 'answer', text: privateNotes, status: 'success', artifacts: [{ name: 'notes.md', content: privateNotes }] });
+  run.response = ({ kind, messages }) => {
+    if (kind === 'interpretation') return modelResponse({ type: 'interpretation', spec: mapIntent() });
+    if (kind === 'discussionSummary') assert.match(messages[0]!.content, /leave comparisons of discarded options in the original materials/i);
+    return modelResponse({ type: 'answer', text: privateNotes, status: 'success', artifacts: [{ name: 'notes.md', content: privateNotes }] });
+  };
   assert(run.submit('分别核对甲乙两份公开资料并汇总成稿').ok);
   for (const kind of ['interpretation', 'assistance', 'assistance', 'discussionSummary']) {
     assert(await run.run());

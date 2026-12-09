@@ -267,6 +267,16 @@ Then('初版攻略保留旅客所需的结论与行动，费用依据放在对�
   }
 });
 
+Then('已选定的方案直接交付，准备步骤内消化待确认事项并按依赖和时序排列', function(this: SpecWorld) {
+  const { requests } = runs.get(this)!;
+  const closeout = JSON.parse(requests.at(-1)!.messages.at(-1)!.content);
+  for (const prompt of [requests[0]!.messages[0]!.content, String(closeout.instruction)]) {
+    assert.match(prompt, /leave discarded options in the source material/i);
+    assert.match(prompt, /put each outstanding confirmation at the first preparation step that needs it/i);
+    assert.match(prompt, /order independent steps by when to start/i);
+  }
+});
+
 Given('目录已确认某个命令属于宿主环境', function(this: SpecWorld) { hostEntries.set(this, { ...hostInventoryEntry }); });
 When('模型以「{word}」申请该命令且用户「{word}」', { timeout: 15000 }, async function(this: SpecWorld, selection: string, decision: string) {
   hostRuns.set(this, await directHostInventoryAcceptance(decision === '批准' ? '明确批准' : '明确拒绝', selection === '省略环境' ? 'omitted' : 'sandbox', hostEntries.get(this)!));
