@@ -2,7 +2,7 @@
 
 ## 样本与评分办法
 
-2026-12-09，在 Codex Cloud 对欧洲自由行任务的四份已发布 Markdown 原稿做模型评审。共同题目为「制定一份三人 14 天的欧洲自由行攻略」。第八轮另要求多名 Squad 成员协作并由负责人归并。评审只给原始题目、同一份有限事实材料及单份原稿，每次独立调用且无对话历史。评审模型不知道轮次、成本或耗时。稿件中的正文、结构及成员归属原样保留。第一、二、四、七轮中途停止，没有正式发布稿。 [原始八轮报告](europe-live-optimization.md)
+2026-12-09，在 Codex Cloud 对欧洲自由行任务已发布的 Markdown 原稿做模型评审。共同题目为「制定一份三人 14 天的欧洲自由行攻略」。第七轮起另要求多名 Squad 成员协作并由负责人归并。评审只给原始题目、同一份有限事实材料及单份原稿，每次独立调用且无对话历史。评审模型不知道轮次、成本或耗时。稿件中的正文、结构及成员归属原样保留。第一、二、四、七轮中途停止，没有正式发布稿。 [十轮执行记录](europe-live-optimization.md)
 
 两名评审分别是 GLM-5.3 和 Qwen3.6-Plus，均通过真实 OpenCode 接口调用。原稿由 DeepSeek V4.1 Flash 生成。评分按每维 1–5 的整数，两名评审等权，综合分为各维平均分乘权重再除以 5，换算到 100 分。初评对部分错账或遗漏给分偏宽，两名评审遂根据同一份已核对的事实、原文摘录与计算对四份稿件再判准确性，呈现顺序相反。综合分使用复裁后的准确性分，其他四维沿用原稿独立评审。排版分来自原始 Markdown 的标题、表格与信息密度评审。 [准确性复裁材料](../../reports/europe-live-optimization/judge-2026-12-09/accuracy-evidence.md)
 
@@ -16,6 +16,8 @@
 
 5 表示可直接采用，4 表示有轻微问题，3 表示可用但存在明显缺陷，2 表示有关键缺陷，1 表示基本未满足。核对资料覆盖申根申请、卢浮宫开放与票价及 Interrail 订座条件，具体出行日期和旅客资格未知。第八轮的协作成果使用情况另由任务日志验证。 [完整评审规则](../../reports/europe-live-optimization/judge-2026-12-09/rubric.md) · [两名评审收到的参考事实](../../reports/europe-live-optimization/judge-2026-12-09/references.md)
 
+第九轮起，达到预期的标准为五项均分分别至少 4.5/5，并通过多人协作验收。沿用两名模型、量表、基础参考、盲评与事实复裁流程。逐轮向评审提交一份已发布攻略的原始 Markdown，准确性复裁另提交该稿的独立计算和关键事实核对。第九轮的成员汇总附录单独回读协作和过程噪声，模型评分以旅行攻略为对象。 [第九轮原稿绑定](../../reports/europe-live-optimization/09-traveler-facing/judge/manifest.json)
+
 ## 内容评分
 
 | 发布轮次 | 准确性 | 内容干净度 | 重点突出 | 排版易读 | 可执行性 | 原稿盲评分／100 | 复裁后综合分／100 |
@@ -24,15 +26,21 @@
 | 5 主笔 | 4.0 | 5.0 | 4.5 | 4.5 | 4.5 | 91.5 | 88.0 |
 | 6 主笔 | 2.5 | 4.5 | 5.0 | 4.5 | 4.5 | 88.5 | 78.0 |
 | **8 多人** | **3.5** | **3.0** | **4.0** | **4.5** | **5.0** | **85.0** | **78.0** |
+| **9 多人** | **4.0** | **3.0** | **4.5** | **4.0** | **4.5** | **84.0** | **80.5** |
+| **10 多人** | **4.0** | **3.0** | **4.5** | **4.5** | **5.0** | **87.0** | **83.5** |
 
-第八轮是唯一正式发布的协作稿。与第六轮综合分相同，准确性和可执行性更高，内容干净度与主线的突出程度更低。两名评审给第八轮综合分分别为 73 和 83。两者都指出正文中的错误码、内容哈希和抓取过程影响扫读，干净度分别给 2 和 4，重点突出分别给 3 和 5。两者均给可执行性 5，认可速览、条件式航班日和按依赖排序的备件与预订步骤。第八轮原文约 12,629 个字符、12 个二级章节，第五轮约 7,274 个字符、10 个二级章节。长度作为阅读负担的线索，评分来自具体内容和信息组织。 [逐维、逐模型评分](../../reports/europe-live-optimization/judge-2026-12-09/quality-scores.json) · [第八轮发布稿](../../reports/europe-live-optimization/08-bounded-collaboration/published-4.md)
+第八轮是首次正式发布的协作稿。与第六轮综合分相同，准确性和可执行性更高，内容干净度与主线的突出程度更低。两名评审给第八轮综合分分别为 73 和 83。两者都指出正文中的错误码、内容哈希和抓取过程影响扫读，干净度分别给 2 和 4，重点突出分别给 3 和 5。两者均给可执行性 5，认可速览、条件式航班日和按依赖排序的备件与预订步骤。第八轮原文约 12,600 个字符、12 个二级章节，第五轮约 7,300 个字符、10 个二级章节。长度作为阅读负担的线索，评分来自具体内容和信息组织。 [逐维、逐模型评分](../../reports/europe-live-optimization/judge-2026-12-09/quality-scores.json) · [第八轮发布稿](../../reports/europe-live-optimization/08-bounded-collaboration/published-4.md)
 
 - **第三轮**。实际意大利 6 晚、法国 4 晚，稿件按最长停留原则却指向法国。还把瑞士半价卡写成该段已含车票。两项均影响旅行准备。 [原稿签证段](../../reports/europe-live-optimization/03-owner-draft/published-0.md:149) · [瑞士国家旅游局半价卡说明](https://www.myswitzerland.com/en/planning/transport-accommodation/tickets-public-transport/swiss-half-fare-card/)
 - **第五轮**。两名评审均将其内容干净度评为 5，签证目的国和总额加总可复算，包含卢浮宫周二闭馆的换日条件。罗马斗兽场联票和梵蒂冈博物馆缺在门票预算明细中，事实复裁将准确性定为 4.0。 [原稿门票预算](../../reports/europe-live-optimization/05-explicit-delivery/published-0.md:124)
 - **第六轮**。文件将 €150–450、€120–360 和 €90–240 加总为 €390–810，正确分项和为 €360–1,050。错值进入总预算，两名评审初评都漏掉这项跨表错误。准确性均值从 4.0 降至 2.5。 [原稿交通分项](../../reports/europe-live-optimization/06-replication/published-0.md:63) · [预算复算](../../reports/europe-live-optimization/06-replication/quality-readback.json)
 - **第八轮**。行程天数、各国夜数和 €8,283–16,233 的总额可复算。通票订座费资料无法支持各段点对点票均含座位，德意并列最长情况下的受理国也未得到独立确认。备用路线删日游后仍是五个住宿城市，稿件写成四城。已有待核对提醒可以保留，准确性均值由 4.5 调至 3.5。 [原稿订座决定](../../reports/europe-live-optimization/08-bounded-collaboration/published-4.md:100) · [德国铁路订座说明](https://www.bahn.de/angebot/zusatzticket/sitzplatzreservierung)
+- **第九轮**。两位评审均认为第 6 节抓取细节和内部材料影响阅读，干净度同为 3、排版同为 4。3 人、14 天、13 晚和 €7,905–13,480 可复算。两位评审初评均漏过佩加蒙馆的大修闭馆，事实复裁将准确性均值从 4.5 调至 4.0。四次评审请求共 24,371 个已计量 token，从首个评审启动到最后一个返回为 122.9 秒，含两阶段之间准备事实复裁材料的间隔。 [两名评审详情](../../reports/europe-live-optimization/09-traveler-facing/judge/quality-scores.json) · [独立事实核对](../../reports/europe-live-optimization/09-traveler-facing/judge/accuracy-evidence.md)
+- **第十轮**。两位评审均把附录中的成员分工、失败次数与 HTTP 报错视为干扰，干净度仍为 3。独立复算确认 14 天、13 晚和 €5,745–9,205 的地面预算。复裁后准确性为 4.0，剩余问题包括巴黎同日闭馆备选、布拉格抵达晚时的错误对调与签证适用条件。重点突出、排版和可执行性达到目标线。 [两名评审详情](../../reports/europe-live-optimization/10-verified-single-guide/judge/quality-scores.json) · [独立事实核对](../../reports/europe-live-optimization/10-verified-single-guide/judge/accuracy-evidence.md) · [官方网页摘录](../../reports/europe-live-optimization/10-verified-single-guide/independent-official/closures-and-visa-excerpts.json)
 
-独立回查了评审引用，25 段中 22 段在忽略空白差异时能在稿件中定位。最终结论使用复核过的事实。GLM 的首次请求达到输出上限，后续关闭思考模式并对仍需重试的样本请求 JSON。本次得到 8 份完整原稿评审和 2 份准确性复裁，留存 22 次评分请求（含截断及格式重试）和 235,992 个已报告评分 token。预检两次未计入。此用量独立于下表的攻略生成。 [GLM 的第八轮原始评审](../../reports/europe-live-optimization/judge-2026-12-09/responses/G7-glm-5.3.json) · [Qwen 的第八轮原始评审](../../reports/europe-live-optimization/judge-2026-12-09/responses/G7-qwen3.6-plus.json)
+对最初四份送评稿的引用做了回查，25 段中 22 段在忽略空白差异时能在稿件中定位。最终结论使用复核过的事实。GLM 的首次请求达到输出上限，后续关闭思考模式并对仍需重试的样本请求 JSON。最初批次得到 8 份完整原稿评审和 2 份准确性复裁，留存 22 次评分请求（含截断及格式重试）和 235,992 个已报告评分 token。预检两次未计入。此用量独立于下表的攻略生成。 [GLM 的第八轮原始评审](../../reports/europe-live-optimization/judge-2026-12-09/responses/G7-glm-5.3.json) · [Qwen 的第八轮原始评审](../../reports/europe-live-optimization/judge-2026-12-09/responses/G7-qwen3.6-plus.json)
+
+第十轮评审阶段有 5 次 HTTP 200 请求，计 26,285 个 token，跨两个阶段的观察耗时 133.8 秒。GLM 单稿复裁首次返回了无稿件编号外层的完整 JSON，格式检查引发一次重试，分数相同。最终按单稿标识归档首次实际返回的分数，原始两次响应和时间仍可核对。 [GLM 复裁响应](../../reports/europe-live-optimization/10-verified-single-guide/judge/accuracy-glm-5.3.json) · [Qwen 复裁响应](../../reports/europe-live-optimization/10-verified-single-guide/judge/accuracy-qwen3.6-plus.json)
 
 ## 性能复算
 
@@ -48,27 +56,36 @@
 | 6 | 主笔发布 | 6 分 24 秒 | 3／3 | 0／1／0 | 4 | 57,168 |
 | 7 | 多人分片结算，停在归并 | 13 分 40 秒 | 64／63 | 11／29／16 | 120 | 1,340,101 |
 | 8 | 多人协作发布 | 16 分 33 秒 | 38／38 | 3／17／11 | 67 | 1,106,049 |
+| 9 | 多人协作发布 | 10 分 01 秒 | 39／39 | 8／9／12 | 67 | 944,128 |
+| 10 | 多人协作发布单稿 | 8 分 04 秒 | 18／18 | 6／5／0 | 29 | 414,226 |
 
 第八轮的发布事件发生在 992.3 秒，观察器在 993.4 秒收到终态。单轮观察窗口由 13 分钟延至 18 分钟。本轮 38 次响应的传输至完整响应体的中位数为 9.9 秒，经验 P95 为 181.8 秒，后者采用最近秩计算。这组分位数只描述单轮各请求，模型、工具和成员之间存在并行。第八轮消耗 1,012,923 输入 token 和 93,126 输出 token，输入中 781,824 来自缓存读取。没有供应商实付账单。 [逐轮可复算数据](../../reports/europe-live-optimization/judge-2026-12-09/performance.json)
 
-| 多人路径的阶段 | 第七轮 | 第八轮 |
-| --- | ---: | ---: |
-| 两次意图解析 | 194.4 秒 | 68.3 秒 |
-| 并行成员首启至最后一份结果 | 602.7 秒 | 385.9 秒 |
-| 归并 | 调用后停止，无已接受结果 | 138.4 秒 |
-| 主笔首启至发布 | 未启动 | 399.5 秒 |
+| 多人路径的阶段 | 第七轮 | 第八轮 | 第九轮 | 第十轮 |
+| --- | ---: | ---: | ---: | ---: |
+| 两次意图解析 | 194.4 秒 | 68.3 秒 | 116.5 秒 | 117.1 秒 |
+| 并行成员首启至最后一份结果 | 602.7 秒 | 385.9 秒 | 209.5 秒 | 164.9 秒 |
+| 归并 | 调用后停止，无已接受结果 | 138.4 秒 | 69.3 秒 | 75.3 秒 |
+| 主笔首启至发布 | 未启动 | 399.5 秒 | 204.9 秒 | 125.1 秒 |
 
 相同协作补充下，第八轮比第七轮少 26 次模型请求（40.6%）、20 次搜索及抓取（50.0%）、53 个普通额度（44.2%）和 234,052 个已计量 token（17.5%）。成员执行段缩短 216.8 秒。第八轮耗时主要在成员执行与主笔合稿，两段合计约占到发布时间的 79%。第七轮停在归并，第八轮走到了发布，停止轮次无可用的完整任务时延。 [第七轮原始计量](../../reports/europe-live-optimization/07-collaborative/measurements.json) · [第八轮原始计量](../../reports/europe-live-optimization/08-bounded-collaboration/measurements.json)
 
+第九轮总耗时下降 39.5%，39 次模型响应的中位数为 7.0 秒、经验 P95 为 92.6 秒。绝对用量减少 161,921 个 token（14.6%），普通额度同为 67，模型传输增加一次。两轮实际的请求时延、题内路线和模型执行动作均有变化。 [第九轮原始计量](../../reports/europe-live-optimization/09-traveler-facing/measurements.json) · [更新后的性能复算](../../reports/europe-live-optimization/performance.json)
+
+第十轮在 483.0 秒发布，观察到终态为 484.0 秒。相对第八轮节省 509.4 秒（51.3%）。输入 345,491、输出 68,735 个 token，输入中 203,264 来自缓存，计量总量少 62.5%。18 次响应的中位数 36.0 秒、经验 P95 98.2 秒。请求数和总耗时下降，单次响应中位数较第九轮上升。以上统计来自单个任务中的请求与阶段。 [第十轮原始计量](../../reports/europe-live-optimization/10-verified-single-guide/measurements.json) · [十轮性能复算](../../reports/europe-live-optimization/performance.json)
+
 ## 复验入口与范围
 
-每份稿件取每名评审首份可解析的完整结果，准确性由每名评审复裁一次。该任务的样本有限，只有一次真实多人发布。五个维度是本次约定，四份样本的差异同时涉及路线、协作要求和版本。排版查看 Markdown 原文，未测浏览器的视觉呈现。事实只查证高影响点，未核验未来出行日期的班次、报价和全部规则。 [四份稿件和评审绑定](../../reports/europe-live-optimization/judge-2026-12-09/judge-manifest.json) · [独立官方查证](../../reports/europe-live-optimization/judge-2026-12-09/independent-fact-checks.json) · [GLM 准确性复裁](../../reports/europe-live-optimization/judge-2026-12-09/accuracy-glm-5.3.json) · [Qwen 准确性复裁](../../reports/europe-live-optimization/judge-2026-12-09/accuracy-qwen3.6-plus.json)
+每份稿件取每名评审首份可解析的完整结果，准确性由每名评审复裁一次。样本均来自同一个旅行任务，差异同时涉及路线、协作要求、模型响应时延和版本。排版查看 Markdown 原文，未测浏览器中的攻略呈现。事实查证覆盖高影响点，具体班次、报价和规则仍依赖出行日期和证件。 [首次四份稿件和评审绑定](../../reports/europe-live-optimization/judge-2026-12-09/judge-manifest.json) · [独立官方查证](../../reports/europe-live-optimization/judge-2026-12-09/independent-fact-checks.json) · [GLM 准确性复裁](../../reports/europe-live-optimization/judge-2026-12-09/accuracy-glm-5.3.json) · [Qwen 准确性复裁](../../reports/europe-live-optimization/judge-2026-12-09/accuracy-qwen3.6-plus.json)
 
-以下命令在仓库根目录运行。性能复算只读取历史记录。两条模型评审在已有结果有效时重用记录，新目录中的请求会使用实际模型服务。
+以下命令在仓库根目录运行。性能复算仅读取历史记录。模型评审在已有结果有效时重用记录，新目录中的请求会使用实际模型服务。
 
 ```sh
-python3 reports/europe-live-optimization/judge-2026-12-09/performance.py
+python3 reports/europe-live-optimization/metrics-followup.py
 python3 reports/europe-live-optimization/judge-2026-12-09/evaluate.py
 python3 reports/europe-live-optimization/judge-2026-12-09/score_accuracy.py
 python3 reports/europe-live-optimization/judge-2026-12-09/summarize.py
+python3 reports/europe-live-optimization/judge-followup.py 10-verified-single-guide V8 primary
+python3 reports/europe-live-optimization/judge-followup.py 10-verified-single-guide V8 accuracy
+python3 reports/europe-live-optimization/judge-followup.py 10-verified-single-guide V8 summarize
 ```

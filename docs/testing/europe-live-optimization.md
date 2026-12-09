@@ -1,8 +1,8 @@
 # Squad 真实模型迭代测试与效果评估
 
-八轮云端实测后，第八轮通过多人协作验收。B、Builder 1、Builder 2 分别交回路线、交通住宿、预算与行前材料，经协调员归并后由负责人 A 实际采用并正式发布。全程 16 分 33 秒，三人 14 天的主线、13 晚住宿和预算加总通过独立复核。与同样要求多人完成的第七轮相比，普通额度由 120 降至 67，真实模型请求由 64 降至 38。第五、六轮记录单人路径的效果，分别单独保存。代码留在本地 `codex/squad-live-optimization` 分支，未推送或创建 PR。 [第八轮发布稿](../../reports/europe-live-optimization/08-bounded-collaboration/published-4.md) · [协作与成稿复核](../../reports/europe-live-optimization/08-bounded-collaboration/collaboration-readback.json)
+十轮云端实测已结束。第十轮的三名成员均有实际产出经协调员交给负责人 A，最终发布一份攻略。两名独立评审的加权综合分为 83.5／100。重点突出 4.5、排版易读 4.5、可执行性 5.0，准确性 4.0、内容干净度 3.0，五项均分未全部达到 4.5。依原定十轮上限结束。代码及本报告仅提交到本地 `codex/squad-live-optimization` 分支。 [第十轮发布稿](../../reports/europe-live-optimization/10-verified-single-guide/published-4.md) · [两名评审结果](../../reports/europe-live-optimization/10-verified-single-guide/judge/quality-scores.json)
 
-四份已发布稿后来由两名独立模型评审，并按原始日志对八轮耗时和资源消耗逐项复算。 [成稿质量评审与性能复算](europe-live-judge.md)
+第十轮耗时 8 分 04 秒，比首次多人发布的第八轮缩短 51.3%。真实模型请求由 38 减至 18，普通额度由 67 减至 29，已计量 token 由 1,106,049 降至 414,226。 [成稿质量评审与性能复算](europe-live-judge.md)
 
 ## 原始要求与核查
 
@@ -31,7 +31,7 @@
 - 2026-12-08，Codex Cloud，Node.js 24.22.1。各角色使用 OpenCode Go 上实际部署的 `deepseek-v4.1-flash`，启用真实 Cloudflare 搜索和网页抓取。通过云环境变量绑定模型与账号令牌。
 - 使用生产宿主 `scripts/web.ts`、群聊的创建与消息 HTTP 接口、真实 SQLite 和 XState。每轮独立进程、群聊、任务和本地数据目录，发送原提示词一次。第七轮起在同一任务追加协作说明。按实际发布结果及原始产物评分。调用量、token 和检查结果取自宿主持久的执行测量，耗时从提交到观察到终态，含模型、工具、协调和检查。自动重试视为同一测试轮内的请求。
 - 每轮合并回读模型请求与可用响应、宿主事件、工具回执、状态轨迹与产物。前两轮的实时调试流受 4 MiB 环形缓存限制，有跳号，以 SQLite 中持久的任务事件、工作回执和执行测量回读补足事件顺序。从第二轮恢复起关闭调试流轮询，继续采集持久化数据和模型请求。未返回响应体的请求保留传输结算记录。
-- 基线在持续重复查证后，以 120 普通额度作为测评观察上限并经正式停止入口结束，实际结算 121。后续脚本使用同一上限及默认 13 分钟的单轮外部超时。第八轮在已完成分片归并且仍有额度时，将本地观察窗口延至 18 分钟，以保存同一任务的最终合稿。产品状态机、工具和任务额度未随观察窗口修改。
+- 基线在持续重复查证后，以 120 普通额度作为测评观察上限并经正式停止入口结束，实际结算 121。后续脚本使用同一上限及默认 13 分钟的单轮外部超时。第八轮在已完成分片归并且仍有额度时，将本地观察窗口延至 18 分钟，以保存同一任务的最终合稿。第九、十轮从实验开始采用 18 分钟窗口，并在测试驱动观察到首条理解工作已领取后发送同一份协作补充。实际提交、领取与补充时间均记录在 `run.json`，计时起点仍是首条任务。产品状态机、工具和任务额度沿用原配置。
 - 独立审阅发布报告是否符合三人和 14 天，日程与住宿夜数是否对齐，转场是否留足时间，估算分项能否复算，是否有三人房型和预约、交通、证件的后续操作。费用核对采用人均和三人合计两个口径，容许可解释的取整。出行日期和国籍未知时，先审阅适用条件与来源说明，再判断交付是否可作为规划稿使用。
 
 ## 逐轮结果
@@ -46,6 +46,8 @@
 | 6 同版本复测 `7d6e5b4` | 主笔独自发布攻略，城际费用小计需重算 | 6 分 24 秒 | 4 | 3 / 3 | 0 | 57,168 |
 | 7 显式协作 `314b099` | 三名成员交回材料，归并未返回即停止 | 13 分 40 秒 | 120 | 64 / 63 | 1 | 1,340,101 |
 | 8 收敛协作取证 `8ca7329` | 三名成员的材料经归并并进入最终交付 | 16 分 33 秒 | 67 | 38 / 38 | 0 | 1,106,049 |
+| 9 旅行者成稿 `8ae7c89` | 多人发布，三项质量分低于 4.5 | 10 分 01 秒 | 67 | 39 / 39 | 3 | 944,128 |
+| 10 单篇与开放核对 `a7d26c2` | 多人发布单稿，准确性与内容干净度低于 4.5 | 8 分 04 秒 | 29 | 18 / 18 | 0 | 414,226 |
 
 普通额度同时涵盖模型、工具和资料续读。已计量 token 为供应商在成功读取的响应中报告的总量。第二轮墙钟时间含恢复间隔，停止轮次的时间只表示测评边界内的观察。
 
@@ -150,11 +152,37 @@
 
 第八轮启动 3 次网页搜索、17 次网页读取、11 次执行证据查读。在三份分片已交回并已进入主笔流程时，另用 SQLite 观察至多 18 分钟，标准采集器随后恢复并导出完整证据。结束时消耗 67 个普通额度，约 993.4 秒。 [观察窗口与状态记录](../../reports/europe-live-optimization/08-bounded-collaboration/observer-extension.jsonl) · [独立复核结果](../../reports/europe-live-optimization/08-bounded-collaboration/collaboration-readback.json)
 
+## 第九轮发布与质量门槛
+
+第九轮把巴黎、阿姆斯特丹、柏林、布拉格和 4／3／3／3 晚写入共同条件。B 交逐日骨架、Builder 1 交住宿交通、Builder 2 交预算和准备。三份结果均由宿主接受并传给负责人 A，经协调员归并，实际用于正式攻略中的 D5／D8／D11 转场、三人房选择、预算表和签证备件。发布了攻略及一份成员交接说明。攻略按国家合计 13 晚，三人预算 €7,905–13,480、人均 €2,635–4,493 可从金额逐项复算，预订及材料顺序核对通过。多数车程量级也被后续的运营方资料证实。 [任务回读](../../reports/europe-live-optimization/09-traveler-facing/collaboration-evidence.json) · [发布攻略](../../reports/europe-live-optimization/09-traveler-facing/published-4.md) · [成员交接说明](../../reports/europe-live-optimization/09-traveler-facing/published-5.md)
+
+- **EL-P17 正文混入内部查证记录**。原稿把预算和预约提到开头，正文从第八轮的 12,631 字符降为 8,111，但仍写入前稿金额、成员编号、网页抓取失败、正文字符数、另附汇总说明和重复准备事项。两名评审均将干净度给为 3、易读性给为 4。第十轮将「只发布一份合成攻略」和过程记录边界放到交付指引前部，保留必要出处与简短贡献说明。 [第九轮盲评与复裁](../../reports/europe-live-optimization/09-traveler-facing/judge/quality-scores.json)
+- **EL-P18 关键景点缺少开放条件**。普通观光路线的法国最长停留判断成立，但个别文字过度归因于开口机票。同一订单并不保证相邻座位。D2 的卢浮宫未标周二闭馆或换日，D9 又把闭馆装修中的佩加蒙博物馆写成可凭预约参观。某个替代路线少分配一晚，主线天数正确。准确性复裁均分 4.0。第十轮要求开放依赖、同城同日替代、返程倒推和适用条件进入相应行。 [原文与事实复核](../../reports/europe-live-optimization/09-traveler-facing/judge/accuracy-evidence.md)
+- **EL-P19 重叠取证与格式重写**。路线和交通分片重复查询铁路耗时，B 的两次工具输出格式无效，Builder 1 的 Markdown 产物含无效 `sourceItems` 并被要求重写。第十轮将同一段票务及耗时交给一个分片，其余用共同估计做规划；普通 Markdown 仅用 `name`、`content`。保留适用的工具校验。 [逐请求回读](../../reports/europe-live-optimization/09-traveler-facing/analysis.log)
+
+端到端观察为 600.8 秒，比第八轮缩短 39.5%。普通额度同为 67，HTTP 200 从 38 增至 39，已计量 token 降 14.6%。分片执行从 385.9 秒降至 209.5 秒，协调员归并从 138.4 秒降至 69.3 秒，主笔阶段从 399.5 秒降至 204.9 秒。第九轮独立评审 80.5／100，重点突出和可执行性为 4.5，准确性 4.0、干净度 3.0、排版 4.0。按新门槛继续第十轮。 [阶段与请求耗时](../../reports/europe-live-optimization/performance.json)
+
+## 第十轮实测与仍未解决的问题
+
+分工基于巴黎 3、阿姆斯特丹 2、柏林 3、布拉格 2、维也纳 3 晚。路线分片交 D1 至 D14 日程及 D4／D6／D9／D11 四段转场，住宿预算分片交 €2,030–3,140 的房费等估算，准备分片交签证、保险和应急材料。三份 `DISCUSSION_RESULT` 均被宿主接受，协调员完成归并，负责人的模型请求携带三份保存结果。发布稿中可定位到实际采用的四段转场、同一组房费估计和签证保险核对步骤。SQLite 的发布对象、负责人返回的内容与评审原稿字节一致。 [协作与发布回读](../../reports/europe-live-optimization/10-verified-single-guide/collaboration-evidence.json) · [评审绑定](../../reports/europe-live-optimization/10-verified-single-guide/judge/manifest.json)
+
+| 问题 | 第十轮样本状态 |
+| --- | --- |
+| EL-P11 费用跨表、EL-P15 共享前提 | D1 至 D14、13 晚及五国住宿数相符。地面费用 €5,745–9,205、人均 €1,915–3,068 可复算，国际机票和签证费明确另计。共享路线成功对齐三个分片。 |
+| EL-P16 出行规则 | 普通票同一订单不再承诺连座。签证仍把三国夜数并列直接关联首入国，虽提示按受理方核对，目的地和既往 90／180 天停留条件说明仍不足。 |
+| EL-P17 发布清理 | 产物由两份合为一份，正文缩短到 7,074 字符。两名评审仍在附录看到成员编号、HTTP 错误、超时与核验失败过程，干净度均给 3。预算移到第 4 节，首屏仍未给总额。 |
+| EL-P18 场馆与日程 | 避免把大修中的佩加蒙馆列为预约项，给出各城替代。卢浮宫与橘园同为周二闭馆，替代还需按开放日选择。晚到布拉格时对调安排的建议把城堡活动推到已经缩短的当天；布拉格往维也纳的方向也有一处自相矛盾。 |
+| EL-P19 重叠取证与格式 | 四段交通集中交路线分片处理，另两份分片分别处理费用和准备。18 次传输均成功，协议不合规从 3 次降为 0，证据续读从 12 次降为 0。预算分片与主笔仍曾各自尝试查询阿姆斯特丹住宿税。 |
+
+第十轮独立复算得到准确性 4.0、干净度 3.0、重点突出 4.5、排版 4.5、可执行性 5.0。相对第九轮，端到端快 19.4%、模型请求少 53.8%、已计量 token 少 56.1%。存在发布过程噪声和事实边界的实质缺口，五项质量验收未通过。 [复裁材料](../../reports/europe-live-optimization/10-verified-single-guide/judge/accuracy-evidence.md) · [完整执行回读](../../reports/europe-live-optimization/10-verified-single-guide/analysis.log) · [性能数据](../../reports/europe-live-optimization/performance.json)
+
 ## 效果与停止依据
 
 基线到第五轮，普通额度下降 95.9%，模型传输下降 93.8%，可计量 token 下降 92.6%。第三轮第一次交付后，后两轮解决了主线按国家汇总及交付结构被拒这两个问题。第五轮无格式重写，最后一个模型请求用时约 201 秒，整轮仍比第三轮多 2 分 42 秒。第六轮比第五轮少一次模型请求，快 1 分 49 秒，token 再降 34.1%。少一次请求来自该次模型直接提交，生产代码相同。提前终止的耗时仅记录判定停止前的观察窗口，现有样本不足以估计平均时延、实际账单或成功率。
 
-第五、六轮的低调用量属于主笔独自完成的路径。第七、八轮使用了相同的协作补充。第八轮相对第七轮普通额度下降 44.2%，传输请求下降 40.6%，已计量 token 下降 17.5%，并完成了多人交付。第七轮在归并未返回时停止，第八轮延长观察到交付，两轮耗时对应不同的完成阶段。第八轮通过多人参与、材料采用和规划稿交付三项检查，循环在本轮停止。重复补查及实际订票规则仍有改进空间；结果来自一个模型、一个任务的一次完整协作交付。
+第五、六轮的低调用量属于主笔独自完成的路径。第七、八轮使用了相同的协作补充。第八轮相对第七轮普通额度下降 44.2%，传输请求下降 40.6%，已计量 token 下降 17.5%，并完成了多人交付。第七轮在归并未返回时停止，第八轮延长观察到交付，两轮耗时对应不同的完成阶段。第八轮通过最初的多人参与、材料采用和规划稿交付验收。独立模型评审给出更细的质量基线，随后按五项均分 4.5 的门槛复测。
+
+第十轮正式发布后，复算性能和分项评分，并按 EL-04 停在十轮上限。保留第九、十轮的生产提示小改和各自的证据，方便按提交复验。EL-06 在第八、九、十轮均通过，EL-07 在第九、十轮均未通过。三个成功样本同题但路线不同，性能提升是观测值，跨任务成功率、旅行日期确定后的实例准确性和稳定时延仍需更多样本支持。
 
 ## 确定性回归
 
@@ -168,6 +196,8 @@
 - 对九份受影响形式化覆盖清单更新适配器源码指纹，复核 1,107 个登记项。本轮未复跑 TLC。本次配置下的真实模型交付效果由上述实测及独立产物复核给出。
 - 第六轮沿用 `d53434c` 的生产代码及上述回归记录，补验范围为云端真实模型路径与发布产物。
 - 第七、八轮均通过同范围的 590 个 Vitest 和 407 个定向 Gherkin 场景（44,667 步），三份 TypeScript 配置通过。第七轮默认隔离曾拒绝回环监听，有回环网络权限后复跑通过。真实状态机指纹与前六轮一致，九份覆盖清单的 1,107 个登记项均与源码指纹匹配。 [第八轮 Vitest](../../reports/europe-live-optimization/offline/round08-vitest.log) · [第八轮 Gherkin](../../reports/europe-live-optimization/offline/round08-affected-bdd.log)
+- 第九、十轮先复验真实 XState 的分片、补充、交接和有界收尾，再补生产请求断言。BT_Q62、BT_L127 在小改前各轮均有 4 例按预期报红，完成后通过；第十轮另带 BT_Q71 共通过 5 例、555 步。主状态机 SHA-256 仍为 `9f343108abf9bb14c647e63ca6549ecddf7eec575b0d500d565ff2f6c76fe2ee`。定向验收通过 152 例、16,630 步，590 个 Vitest 及三份 TypeScript 检查通过；九份覆盖清单共 1,107 个条目与源码指纹一致。 [定向 Gherkin](../../reports/europe-live-optimization/offline/round10-affected-bdd.log) · [Vitest](../../reports/europe-live-optimization/offline/round10-vitest.log)
+- 第九轮全量 Gherkin 有 2,566 例通过、11 例未通过。其中 9 例因默认 Playwright 二进制缺失而未启动，指定 `/usr/bin/chromium` 后在第十轮代码上全部通过。另 2 例依赖当前云容器不可用的原生 OS 命名空间，仍无法验收。此次未运行 TLC。 [全量检查日志](../../reports/europe-live-optimization/offline/round09-project-tests.log) · [Chromium 补验](../../reports/europe-live-optimization/offline/round10-browser.log)
 
 ## 原始证据与复算
 
@@ -183,18 +213,19 @@
 | 6 同版本复测 | [执行摘要](../../reports/europe-live-optimization/06-replication/analysis.log) · [模型记录](../../reports/europe-live-optimization/06-replication/model.jsonl) · [计量](../../reports/europe-live-optimization/06-replication/measurements.json) · [发布样本](../../reports/europe-live-optimization/06-replication/published-0.md) · [复核结果](../../reports/europe-live-optimization/06-replication/quality-readback.json) |
 | 7 显式协作 | [执行摘要](../../reports/europe-live-optimization/07-collaborative/analysis.log) · [模型记录](../../reports/europe-live-optimization/07-collaborative/model.jsonl) · [计量](../../reports/europe-live-optimization/07-collaborative/measurements.json) · [分片结果核对](../../reports/europe-live-optimization/07-collaborative/collaboration-readback.json) |
 | 8 收敛协作取证 | [执行摘要](../../reports/europe-live-optimization/08-bounded-collaboration/analysis.log) · [模型记录](../../reports/europe-live-optimization/08-bounded-collaboration/model.jsonl) · [计量](../../reports/europe-live-optimization/08-bounded-collaboration/measurements.json) · [发布样本](../../reports/europe-live-optimization/08-bounded-collaboration/published-4.md) · [复核结果](../../reports/europe-live-optimization/08-bounded-collaboration/collaboration-readback.json) |
-| 计量汇总 | [八轮数据](../../reports/europe-live-optimization/rounds.json) |
-| 验收 | [真实状态机指纹](../../reports/europe-live-optimization/offline/task-machine.sha256) · [最终 Gherkin](../../reports/europe-live-optimization/offline/round05-affected-bdd.log) · [最终 Vitest](../../reports/europe-live-optimization/offline/round05-vitest.log) · [浏览器补验](../../reports/europe-live-optimization/offline/round04-browser.log) · [原生沙箱检查](../../reports/europe-live-optimization/offline/native-sandbox.log) |
+| 9 旅行者成稿 | [执行摘要](../../reports/europe-live-optimization/09-traveler-facing/analysis.log) · [模型记录](../../reports/europe-live-optimization/09-traveler-facing/model.jsonl) · [计量](../../reports/europe-live-optimization/09-traveler-facing/measurements.json) · [发布稿](../../reports/europe-live-optimization/09-traveler-facing/published-4.md) · [分项评分](../../reports/europe-live-optimization/09-traveler-facing/judge/quality-scores.json) |
+| 10 单篇与开放核对 | [执行摘要](../../reports/europe-live-optimization/10-verified-single-guide/analysis.log) · [模型记录](../../reports/europe-live-optimization/10-verified-single-guide/model.jsonl) · [计量](../../reports/europe-live-optimization/10-verified-single-guide/measurements.json) · [发布稿](../../reports/europe-live-optimization/10-verified-single-guide/published-4.md) · [分项评分](../../reports/europe-live-optimization/10-verified-single-guide/judge/quality-scores.json) |
+| 计量汇总 | [逐轮数据](../../reports/europe-live-optimization/rounds.json) · [性能复算](../../reports/europe-live-optimization/performance.json) |
+| 验收 | [真实状态机指纹](../../reports/europe-live-optimization/offline/task-machine.sha256) · [最终 Gherkin](../../reports/europe-live-optimization/offline/round10-affected-bdd.log) · [最终 Vitest](../../reports/europe-live-optimization/offline/round10-vitest.log) · [浏览器补验](../../reports/europe-live-optimization/offline/round10-browser.log) · [原生沙箱检查](../../reports/europe-live-optimization/offline/native-sandbox.log) |
 
 在仓库根目录运行以下命令。复算命令仅读取已保存的数据。
 
 ```sh
-python3 reports/europe-live-optimization/metrics.py \
-  01-baseline 02-bounded-research 03-owner-draft 04-delivery-review \
-  05-explicit-delivery 06-replication 07-collaborative 08-bounded-collaboration
+python3 reports/europe-live-optimization/metrics-followup.py
+python3 reports/europe-live-optimization/readback-followup.py 10-verified-single-guide
 node --import tsx scripts/execution-measurement.ts \
-  task:fc1c2704-3be9-4696-8198-8b7366217c6b \
-  reports/europe-live-optimization/08-bounded-collaboration/task.sqlite
+  task:22b6177b-f57b-489b-859a-885416a4acfb \
+  reports/europe-live-optimization/10-verified-single-guide/task.sqlite
 ```
 
-同一云环境复跑时，以相关源码提交为起点，使用 [测评驱动](../../reports/europe-live-optimization/run.py)。驱动每次创建新群聊和 SQLite，仅提交一次固定原句。复测多人版本时，以 `--collaboration` 发送同任务协作说明，并以 `SQUAD_TRIAL_WALL_LIMIT_SECONDS=1080` 设置第八轮的观察上限。复跑会产生真实模型调用。
+同一云环境复跑时，以相关源码提交为起点。驱动每次创建新群聊和 SQLite，仅提交一次固定原句。用 `--collaboration` 发送同任务协作说明，使用 `SQUAD_TRIAL_WALL_LIMIT_SECONDS=1080` 复用最后两轮的观察窗口。复跑会产生真实模型调用。 [测评驱动](../../reports/europe-live-optimization/run.py)
