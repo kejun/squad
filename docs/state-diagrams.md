@@ -1779,7 +1779,7 @@ stateDiagram-v2
 stateDiagram-v2
     running --> checking: DELIVER [候选有效且可核检] / 固定待发布正文、摘要、文件和要求
     running --> ended: STOP [协作中且无当前候选] / 保存现有执行记录，提示尚无成稿
-    checking --> running: CHECK_RESULT [当前稿件未通过且可自动修订] / 记录核检意见，安排主笔修订一次
+    checking --> running: CHECK_RESULT [当前稿件未通过且可自动修订] / 传递候选、核检意见和当前目标的成员原件
     checking --> ended: CHECK_RESULT [当前版本通过且必需验证无缺口] / 记录发布许可，发布绑定的正文和文件
     checking --> ended: 核检结束 [未通过或不可继续] / 保留后台草稿与核检记录
 ```

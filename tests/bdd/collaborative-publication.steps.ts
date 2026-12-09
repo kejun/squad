@@ -181,6 +181,7 @@ Then('核检应根据索引确认成员成果，核对交付范围和所用来�
   assert.match(prompt, /check whether the requested deliverables are complete/i);
   assert.match(prompt, /intended source and version/i);
   assert.match(prompt, /inspect individual figures, values, or excerpts only if explicitly requested/i);
+  assert.match(prompt, /require public attribution only when the raw user inputs explicitly request/i);
   assert.doesNotMatch(prompt, /recompute nights and disclosed budget totals/i);
   const sources = request.context.sourceIndex as { kind: string; contribution?: { member: string; usable: boolean } }[];
   assert.deepEqual(sources.filter(source => source.kind === 'review').map(source => source.contribution),
@@ -213,6 +214,10 @@ Then('原稿和核检意见应保留在后台并安排主笔修订', function (t
   const run = model(this);
   run.assertPrivate();
   assert.match(String(run.pending('owner')[0]!.payload.previousBlocker), /删除后台执行记录/);
+});
+
+Then('修订请求应包含当前候选和已保存的成员原件', function (this: SpecWorld) {
+  model(this).assertRevisionHasMaterials();
 });
 
 When('主笔交回修订稿且旧核检结果迟到', function (this: SpecWorld) {

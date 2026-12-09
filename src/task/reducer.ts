@@ -34,7 +34,7 @@ import { recordAcquisition, resourceAcquisitionProblem } from '../resource-acqui
 import { activateReadProgress, beginReadFinalization, observeReadAcquisition, observeSavedWebPage, observeSettledRead } from './read-progress.js';
 import { applyToolLoopEvent, retireToolLoopAdmission } from './tool-loop.js';
 import { savedEvidenceArtifactSource } from './evidence-artifact.js';
-import { awaitsPublicationReview, reviewsCollaborativePublication } from './publication-review.js';
+import { awaitsPublicationReview, collaborationArtifacts, reviewsCollaborativePublication } from './publication-review.js';
 
 function saveCliArtifact(c: TaskContext, event: TaskEvent & LocalEvent, work: Intent): TaskEvent & LocalEvent {
   if (event.type !== 'LOCAL_RESULT' && event.type !== 'LOCAL_RECONCILE' || !event.artifact || !event.result) return event;
@@ -445,7 +445,7 @@ export function reduce(original: TaskContext, e: TaskEvent): TaskContext {
       if (outcome.kind === 'revise') {
         resetDeliveryMaterials(c);
         ownerWithEvidenceHandoff(c, e, { publicationRevision: true, previousBlocker: outcome.detail,
-          reason: '根据发布核检意见修订当前稿件并重新提交。' });
+          artifactIds: [...collaborationArtifacts(c)], reason: '根据发布核检意见修订当前稿件并重新提交。' });
         break;
       }
       const missingResources = outcome.code === 'RESOURCE_ACQUISITION_UNVERIFIED';

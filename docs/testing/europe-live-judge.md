@@ -25,9 +25,9 @@ python3 scripts/europe-completion-judge.py 12-focused-checked-guide audit
 复跑使用更新后的 Qwen 地址与密钥和新的轮次目录。观察到正式发布后即可评分。
 
 ```bash
-round=18-qwen-completion
+round=19-qwen-completion
 MODEL_BASE_URL="$MODEL_QWEN_BASE_URL" MODEL_API_KEY="$MODEL_QWEN_API_KEY" \
-  MODEL_ID=deepseek-v4.1-flash MODEL_MAX_TOKENS=12000 \
+  MODEL_ID=deepseek-v4.1-flash MODEL_MAX_TOKENS=18000 \
   CHECK_MODEL_NAME=qwen4-max CHECK_MODEL_MAX_TOKENS=24000 \
   SQUAD_TRIAL_WALL_LIMIT_SECONDS=1080 \
   python3 reports/europe-live-optimization/run.py "$round" --collaboration
@@ -148,6 +148,8 @@ python3 scripts/europe-completion-judge.py "$round" grade
 | 14 | 核检达到输出上限，保留后台稿件 | 7 分 07 秒 | 20／20 | 0／0／0 | 23 | 473,841 |
 | 15 | 核检因余额返回 402，保留后台稿件 | 5 分 53 秒 | 20／19 | 0／0／0 | 22 | 431,125 |
 | 16 | 首次意图解析因余额返回 402，等待处理 | 1.293 秒 | 1／0 | 0／0／0 | 1 | — |
+| 17 | 人员材料已回交，主笔输出截断 | 12 分 42 秒 | 51／51 | 2／17／17 | 88 | 1,273,938 |
+| 18 | 首稿核检退回，修订达到观察时限 | 18 分 02 秒 | 51／50 | 2／6／15 | 76 | 1,300,919 |
 
 第八轮的发布事件发生在 992.3 秒，观察器在 993.4 秒收到终态。单轮观察窗口由 13 分钟延至 18 分钟。本轮 38 次响应的传输至完整响应体的中位数为 9.9 秒，经验 P95 为 181.8 秒，后者采用最近秩计算。这组分位数只描述单轮各请求，模型、工具和成员之间存在并行。第八轮消耗 1,012,923 输入 token 和 93,126 输出 token，输入中 781,824 来自缓存读取。没有供应商实付账单。 [逐轮可复算数据](../../reports/europe-live-optimization/judge-2026-12-09/performance.json)
 

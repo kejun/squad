@@ -56,6 +56,16 @@ export class CollaborativePublicationModel extends MapModel {
     assert(this.context.artifacts.some(artifact => artifact.content === internalText));
   }
 
+  assertRevisionHasMaterials() {
+    const revision = this.pending('owner')[0];
+    assert(revision?.payload.publicationRevision);
+    const ids = new Set([...this.context.candidate!.artifactIds,
+      ...this.context.discussion!.results.flatMap(result => result.artifactIds)]);
+    const originals = this.context.artifacts.filter(item => ids.has(item.id));
+    assert.equal(originals.length, ids.size);
+    assert.deepEqual(revision.payload.artifacts, originals);
+  }
+
   assertStoppedWithoutDraft() {
     assert.equal(this.context.outcome, 'stopped');
     assert.equal(this.context.candidate, null);
@@ -110,6 +120,7 @@ export function collaborativePublicationModelGate() {
   const dirtyReview = revised.claimCheck();
   assert(revised.review(dirtyReview, false).ok);
   revised.assertPrivate();
+  revised.assertRevisionHasMaterials();
   assert.match(String(revised.pending('owner')[0]!.payload.previousBlocker), /删除后台执行记录/);
   revised.submit(cleanText);
   assert(!revised.review(dirtyReview, true).ok);
