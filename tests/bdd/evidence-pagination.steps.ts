@@ -207,6 +207,18 @@ Then('主笔的最后收尾请求应提供交付口径和适用条件核对指�
   }
 });
 
+Then('行程交付和收尾指引均应优先呈现关键决策并核对路线、住宿和预算，正文不包含内部过程记录', function(this: SpecWorld) {
+  const { requests } = runs.get(this)!;
+  const closeout = JSON.parse(requests.at(-1)!.messages.at(-1)!.content);
+  for (const prompt of [requests[0]!.messages[0]!.content, String(closeout.instruction)]) {
+    assert.match(prompt, /put the route, group budget and time-sensitive booking decisions first/i);
+    assert.match(prompt, /one compact daily table/i);
+    assert.match(prompt, /keep agent work logs and tool receipts out of the traveler-facing artifact/i);
+    assert.match(prompt, /check the city order and night counts against the daily rows/i);
+    assert.match(prompt, /sum the low and high budget rows separately/i);
+  }
+});
+
 Given('目录已确认某个命令属于宿主环境', function(this: SpecWorld) { hostEntries.set(this, { ...hostInventoryEntry }); });
 When('模型以「{word}」申请该命令且用户「{word}」', { timeout: 15000 }, async function(this: SpecWorld, selection: string, decision: string) {
   hostRuns.set(this, await directHostInventoryAcceptance(decision === '批准' ? '明确批准' : '明确拒绝', selection === '省略环境' ? 'omitted' : 'sandbox', hostEntries.get(this)!));
