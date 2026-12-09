@@ -159,13 +159,33 @@ Given('三人旅行攻略已收到两名成员的实际材料', async function (
   await prepareContributions(this, travelRequest, travelRequest);
 });
 
+async function rejectPublication(run: InputIntentFixture, reason: string) {
+  run.response = request => {
+    assert.equal(request.kind, 'check');
+    return modelResponse({ type: 'check', criteriaResults: (request.context.requirements as { id: string }[])
+      .map(({ id }) => id.endsWith(':publication')
+        ? { criterionId: id, status: 'failed', reason }
+        : { criterionId: id, status: 'passed' }) });
+  };
+  assert(await run.run());
+  assert.equal(run.view().phase, 'running');
+}
+
 When('主笔写成长攻略且编辑请求返回「{word}」', async function (this: SpecWorld, reply: string) {
   const run = fixture(this);
+  if (reply === '修订替换') {
+    run.response = () => modelResponse({ type: 'deliver', text: privateNotes, artifactIds: [], artifacts: [{ name: 'guide.md', content: privateNotes }] });
+    assert(await run.run());
+    await rejectPublication(run, '请用面向旅客的攻略替换内部草稿。');
+  }
+  const previous = run.context().candidate;
   run.response = ({ context }) => {
-    if (!('draft' in context)) return modelResponse({ type: 'deliver', text: '三人行程', artifactIds: [], artifacts: [{ name: 'guide.md', content: travelDraft }] });
-    assert.equal(run.context().candidate, null);
+    if (!('draft' in context)) return modelResponse({ type: 'deliver', text: '三人行程', artifactIds: [], artifacts: [{ name: 'guide.md', content: travelDraft,
+      ...(previous ? { replacesArtifactId: previous.artifactIds[0] } : {}) }] });
+    assert.equal(run.context().candidate?.revision, previous?.revision);
     if (reply === '接口失败') return new Response('{"error":{"code":"service_unavailable"}}', { status: 503 });
-    return modelResponse(reply === '编辑稿'
+    if (reply === '新增审计') return modelResponse({ text: '三人行程', summary: '行程已列出。', content: '## 公开审计\n汇总了成员工作。' });
+    return modelResponse(reply === '编辑稿' || reply === '修订替换'
       ? { text: '三人行程', summary: '行程已列出。', content: travelEdit }
       : { type: 'invokeSkill', name: 'system.readArtifact', inputs: { artifactId: 'notes.md' } });
   };
@@ -175,8 +195,9 @@ When('主笔写成长攻略且编辑请求返回「{word}」', async function (t
 Then('编辑请求只带原始要求和待编辑稿，系统提交「{word}」等待独立核检', function (this: SpecWorld, expected: string) {
   const run = fixture(this);
   const owners = run.requests.filter(request => request.kind === 'owner');
-  assert.equal(owners.length, 2);
-  const edit = owners[1]!;
+  const replacing = expected === '替换稿';
+  assert.equal(owners.length, replacing ? 3 : 2);
+  const edit = owners.at(-1)!;
   assert.equal(edit.messages.length, 2);
   assert.deepEqual(Object.keys(edit.context).sort(), ['draft', 'userInputs']);
   assert.deepEqual(edit.context.userInputs, [travelRequest]);
@@ -185,8 +206,9 @@ Then('编辑请求只带原始要求和待编辑稿，系统提交「{word}」�
   assert(!run.context().intents.some(work => work.localOperations?.length));
   assert.deepEqual(publicationIds(run.context()), []);
   const candidate = run.context().candidate!;
-  assert.deepEqual(run.context().artifacts.filter(a => candidate.artifactIds.includes(a.id)).map(a => a.content),
-    [expected === '编辑稿' ? travelEdit : travelDraft]);
+  const selected = run.context().artifacts.filter(a => candidate.artifactIds.includes(a.id));
+  assert.deepEqual(selected.map(a => a.content), [expected === '原稿' ? travelDraft : travelEdit]);
+  if (replacing) assert.equal(run.context().artifacts.find(a => a.id === selected[0]!.replacesArtifactId)?.content, privateNotes);
 });
 
 When('主笔提交带有中间材料引用的合成稿', async function (this: SpecWorld) {
@@ -261,15 +283,7 @@ When('首稿被核检退回且主笔以「{word}」在正文和摘要写入处�
   const deliver = { type: 'deliver', text: combined, summary: '已整理甲乙发现。', artifactIds: [], artifacts: [guide] };
   run.response = () => modelResponse({ ...deliver, artifacts: [{ ...guide, content: `${privateNotes}\n\n${guide.content}` }] });
   assert(await run.run());
-  run.response = request => {
-    assert.equal(request.kind, 'check');
-    return modelResponse({ type: 'check', criteriaResults: (request.context.requirements as { id: string }[])
-      .map(({ id }) => id.endsWith(':publication')
-        ? { criterionId: id, status: 'failed', reason: '附件开头含有内部执行过程。' }
-        : { criterionId: id, status: 'passed' }) });
-  };
-  assert(await run.run());
-  assert.equal(run.view().phase, 'running');
+  await rejectPublication(run, '附件开头含有内部执行过程。');
   run.response = request => {
     assert.equal(request.context.publicationRevision, true);
     const repair = request.messages.some(message => message.role === 'user' && message.content.includes('"type":"model_output_validation_error"'));
