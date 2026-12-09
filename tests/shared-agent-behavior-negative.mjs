@@ -15,7 +15,7 @@ const runtimeRoot = join(scratch, 'owned-runtime'); mkdirSync(runtimeRoot);
 const before = captureSource(root), sha = value => createHash('sha256').update(value).digest('hex');
 const env = { ...process.env, TMPDIR: runtimeRoot, TSX_DISABLE_CACHE: '1' }; delete env.MODEL_API_KEY;
 const normal = "        sharedAgentBehavior,\n        work.kind === 'interpretation'";
-const checker = "      sharedAgentBehavior,\n      'Check the complete deliverable";
+const checker = '\n      sharedAgentBehavior,\n';
 const followUpAuthorization = '      else if (turn > 0) scope.authorizeAdditionalRequest(requestId);';
 const cases = [
   { id: 'ordinary-work-loses-shared-policy', role: 'owner', mode: 'normal', from: normal, to: "        '',\n        work.kind === 'interpretation'" },
