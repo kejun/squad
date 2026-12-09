@@ -33,6 +33,8 @@ const itineraryFixtureTable = [
 ].join('\n');
 const travelDraftWithTable = travelDraft.replace(travelTransfer, itineraryFixtureTable);
 const travelDraftWithOverview = `## 转场概览\n| 日期 | 用时 |\n| --- | --- |\n| D5 | 火车约 2 小时 |\n\n${travelDraftWithTable}`;
+const numericItineraryTable = itineraryFixtureTable.replace('| 日次 |', '| 天 |').replace(/^\| D(\d+) /gm, '| $1 ');
+const shortNumericDraft = `## 逐日行程\n${numericItineraryTable}\n` + '按所列时段安排活动。\n'.repeat(75);
 const itineraryEdit = {
   text: '三人行程', summary: '同一条路线。', title: '三人攻略',
   headings: ['路线', '逐日行程', '住宿与预算', '行前准备'], route: '巴黎进，布鲁塞尔出。', assumptions: '价格随出行日期确认。',
@@ -159,13 +161,14 @@ Then('发布应保留指定的分工说明，成员原始答复仍可在后台�
   assert.deepEqual(context.assists.map(item => item.answer), supportAnswers);
 });
 
-async function prepareContributions(world: SpecWorld, userInput: string, objective = mapIntent().objective) {
+async function prepareContributions(world: SpecWorld, userInput: string, objective = mapIntent().objective, emptyMetadata = false) {
   const run = new InputIntentFixture({ ...intentConfig(), deliveryReport: 'summary', reviewCollaborativeDelivery: true }, true);
   fixtures.set(world, run);
   run.response = ({ kind, messages }) => {
     if (kind === 'interpretation') return modelResponse({ type: 'interpretation', spec: { ...mapIntent(), objective } });
     if (kind === 'discussionSummary') assert.match(messages[0]!.content, /leave comparisons of discarded options in the original materials/i);
-    return modelResponse({ type: 'answer', text: privateNotes, status: 'success', artifacts: [{ name: 'notes.md', content: privateNotes }] });
+    const unused = !emptyMetadata ? {} : kind === 'discussionSummary' ? { replacesArtifactId: null } : { sourceItems: [] };
+    return modelResponse({ type: 'answer', text: privateNotes, status: 'success', artifacts: [{ name: 'notes.md', content: privateNotes, ...unused }] });
   };
   assert(run.submit(userInput).ok);
   for (const kind of ['interpretation', 'assistance', 'assistance', 'discussionSummary']) {
@@ -182,6 +185,19 @@ Given('三人旅行攻略已收到两名成员的实际材料', async function (
   await prepareContributions(this, travelRequest, travelRequest);
 });
 
+Given('分片和汇总的新附件带有空出处列表或空替换标识', async function (this: SpecWorld) {
+  await prepareContributions(this, travelRequest, travelRequest, true);
+});
+
+Then('应保存实际附件，并直接将成果交给主笔', function (this: SpecWorld) {
+  const run = fixture(this);
+  assert.deepEqual(run.requests.map(request => request.kind), ['interpretation', 'assistance', 'assistance', 'discussionSummary']);
+  const context = run.context();
+  assert.deepEqual(context.artifacts.map(item => [item.name, item.content]), Array.from({ length: 3 }, () => ['notes.md', privateNotes]));
+  assert(context.artifacts.every(item => !Object.hasOwn(item, 'sourceItems') && !Object.hasOwn(item, 'replacesArtifactId')));
+  assert(run.engine.pending(run.room, run.task).some(work => work.kind === 'owner' && JSON.stringify(work.payload).includes(privateNotes)));
+});
+
 async function rejectPublication(run: InputIntentFixture, reason: string) {
   run.response = request => {
     assert.equal(request.kind, 'check');
@@ -196,7 +212,7 @@ async function rejectPublication(run: InputIntentFixture, reason: string) {
 
 When('主笔写成长攻略且编辑请求返回「{word}」', async function (this: SpecWorld, reply: string) {
   const run = fixture(this);
-  const draftBody = reply === '转场概览' ? travelDraftWithOverview
+  const draftBody = reply === '转场概览' ? travelDraftWithOverview : reply === '短数字日程表' ? shortNumericDraft
     : ['固定日程', '丢失日程', '行前错站'].includes(reply) ? travelDraftWithTable : travelDraft;
   if (reply === '修订替换') {
     run.response = () => modelResponse({ type: 'deliver', text: privateNotes, artifactIds: [], artifacts: [{ name: 'guide.md', content: privateNotes }] });
@@ -211,7 +227,7 @@ When('主笔写成长攻略且编辑请求返回「{word}」', async function (t
     if (reply === '接口失败') return new Response('{"error":{"code":"service_unavailable"}}', { status: 503 });
     if (reply === '新增审计') return modelResponse({ text: '三人行程', summary: '行程已列出。', content: '## 公开审计\n汇总了成员工作。' });
     if (reply === '缺转场时间') return modelResponse({ text: '三人行程', summary: '同一条路线。', content: travelEdit.replace('约 2 小时', '') });
-    if (['固定日程', '转场概览'].includes(reply)) return modelResponse(itineraryEdit);
+    if (['固定日程', '转场概览', '短数字日程表'].includes(reply)) return modelResponse(itineraryEdit);
     if (reply === '行前错站') return modelResponse({ ...itineraryEdit, preparation: [{ ...itineraryEdit.preparation[0], anchors: [{ day: 5, item: '戴高乐机场' }] }] });
     if (reply === '丢失日程') return modelResponse({ text: '三人行程', summary: '同一条路线。', content: itineraryFixtureTable.replace('上午参观景点', '上午在酒店') });
     return modelResponse(reply === '编辑稿' || reply === '修订替换'
@@ -239,12 +255,12 @@ Then('编辑请求只带原始要求和待编辑稿，系统提交「{word}」�
   const selected = run.context().artifacts.filter(a => candidate.artifactIds.includes(a.id));
   const expectedContent: Record<string, string> = {
     原稿: travelDraft, 编辑稿: travelEdit, 替换稿: travelEdit,
-    固定稿: renderedItinerary, 保留日程稿: travelDraftWithTable,
+    固定稿: renderedItinerary, 保留日程稿: travelDraftWithTable, 数字日程稿: renderedItinerary.replace(itineraryFixtureTable, numericItineraryTable),
   };
   assert.deepEqual(selected.map(a => a.content), [expectedContent[expected]]);
-  if (['固定稿', '保留日程稿'].includes(expected)) {
+  if (['固定稿', '保留日程稿', '数字日程稿'].includes(expected)) {
     const draft = edit.context.draft as { content: string; dailySchedule: string };
-    assert.equal(draft.dailySchedule, itineraryFixtureTable);
+    assert.equal(draft.dailySchedule, expected === '数字日程稿' ? numericItineraryTable : itineraryFixtureTable);
     assert(draft.content.includes('[[SQUAD_DAILY_SCHEDULE]]'));
   }
   if (replacing) assert.equal(run.context().artifacts.find(a => a.id === selected[0]!.replacesArtifactId)?.content, privateNotes);

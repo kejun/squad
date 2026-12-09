@@ -234,10 +234,21 @@ function normalizeUnusedSkillId(output: Record<string, unknown>): Record<string,
   return candidate;
 }
 
+function omitEmptyCollaborationDraftFields(output: Record<string, unknown>): void {
+  if (output.type !== 'answer' || !Array.isArray(output.artifacts)) return;
+  for (const draft of output.artifacts) {
+    if (!draft || typeof draft !== 'object' || Array.isArray(draft)) continue;
+    if (draft.replacesArtifactId === null) delete draft.replacesArtifactId;
+    if (Array.isArray(draft.sourceItems) && draft.sourceItems.length === 0) delete draft.sourceItems;
+  }
+}
+
 type ModelMessage = { role: 'system' | 'user' | 'assistant'; content: string };
 type DeliveryOutput = Extract<WorkOutput, { type: 'deliver' }>;
 const itineraryDuration = /\d+(?:[.,]\d+)?\s*(?:小时|分钟|hours?\b|hrs?\b|minutes?\b|mins?\b|h(?=\b|\d))/i;
 const dailySchedulePlaceholder = '[[SQUAD_DAILY_SCHEDULE]]';
+const tableDivider = /^\s*\|\s*:?-{3,}/;
+const dayColumn = /^\s*\|\s*(?:天|日|日次|行程日|Day)\s*\|/i;
 const itineraryLine = z.string().trim().min(1).regex(/^[^|\r\n]+$/);
 const headingLine = itineraryLine.max(60);
 const compactItineraryEdit = z.strictObject({
@@ -253,9 +264,22 @@ const compactItineraryEdit = z.strictObject({
     anchors: z.array(z.strictObject({ day: z.number().int().min(1), item: headingLine })).max(12) })).min(1).max(12),
 });
 
+function itineraryDayRow(line: string, numeric: boolean) {
+  return /^[\t ]*\|\s*(?:\*\*)?(?:D(?:ay)?\s*|第\s*)(\d{1,3})(?!\d)[^|\n]*\|([^\n]*)/i.exec(line)
+    ?? (numeric ? /^\s*\|\s*(?:\*\*)?(\d{1,3})(?:\*\*)?\s*\|([^\n]*)/.exec(line) : null);
+}
+
 function itineraryDayRows(content: string) {
-  return new Map([...content.matchAll(/^[\t ]*\|\s*(?:\*\*)?(?:D(?:ay)?\s*|第\s*)(\d{1,3})(?!\d)[^|\n]*\|([^\n]*)/gim)]
-    .map(match => [Number(match[1]), match[2]!] as const));
+  const rows = new Map<number, string>();
+  const lines = content.split('\n');
+  let numeric = false;
+  for (const [index, line] of lines.entries()) {
+    if (!line.trimStart().startsWith('|')) numeric = false;
+    else if (tableDivider.test(lines[index + 1] ?? '')) numeric = dayColumn.test(line);
+    const row = itineraryDayRow(line, numeric);
+    if (row) rows.set(Number(row[1]), row[2]!);
+  }
+  return rows;
 }
 
 function hasTransferDuration(row: string): boolean {
@@ -269,12 +293,14 @@ function fixedDailySchedule(content: string): string | undefined {
   const lines = content.split('\n');
   let schedule: string | undefined;
   for (let header = 0; header + dayCount + 2 <= lines.length; header++) {
-    if (!lines[header]!.trimStart().startsWith('|') || !/^\s*\|\s*:?-{3,}/.test(lines[header + 1]!)) continue;
+    if (!lines[header]!.trimStart().startsWith('|') || !tableDivider.test(lines[header + 1]!)) continue;
     const end = header + dayCount + 2;
-    const rows = lines.slice(header + 2, end).join('\n');
-    if (itineraryDayRows(rows).size !== dayCount || itineraryDayRows(lines[end] ?? '').size) continue;
+    const table = lines.slice(header, end).join('\n');
+    const days = [...itineraryDayRows(table).keys()];
+    if (days.length !== dayCount || days.some((day, index) => day !== index + 1)
+      || itineraryDayRow(lines[end] ?? '', dayColumn.test(lines[header]!))) continue;
     if (schedule !== undefined) return undefined;
-    schedule = lines.slice(header, end).join('\n');
+    schedule = table;
   }
   return schedule;
 }
@@ -1205,6 +1231,10 @@ export class OpenAICompatibleAdapter implements WorkAdapter {
           delete output.purpose;
         }
         output = normalizeUnusedSkillId(output);
+        if (!sourceArtifact && !work.payload.resourceRequirements
+          && (work.kind === 'discussionSummary' || work.kind === 'assistance' && work.payload.partition)) {
+          omitEmptyCollaborationDraftFields(output);
+        }
         if ((!allowed.includes(output.type as WorkOutput['type']) || output.type === 'help'
           || output.type === 'decision' && (output.decision as { action?: string } | undefined)?.action !== 'continue')
           && lateReadCutoff()) continue;
@@ -1446,7 +1476,8 @@ export class OpenAICompatibleAdapter implements WorkAdapter {
         if (canEditPublication && directInputs.length && !finishEvidence && output.type === 'deliver' && !output.artifactIds.length
           && output.artifacts?.length === 1) {
           const [draft] = output.artifacts;
-          if (draft && /\.(?:md|markdown)$/i.test(draft.name) && !draft.sourceItems && codePointLength(draft.content) > 5_000) {
+          if (draft && /\.(?:md|markdown)$/i.test(draft.name) && !draft.sourceItems
+            && (codePointLength(draft.content) > 5_000 || fixedDailySchedule(draft.content))) {
             publicationDraft = output;
             protocol(true, 'publication_draft');
             continue;
