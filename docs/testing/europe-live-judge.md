@@ -6,11 +6,13 @@
 
 第十七轮切换到 Qwen 接口。`deepseek-v4.1-flash` 执行任务，`qwen4-max` 核检成稿并在发布后独立评分。原先的 Claude Fable 5.2 核检请求仍受 OpenCode API 余额限制。核检与评分的响应分别保存并核对。
 
+第 24 轮起，发布核检在确认任务方向、关键交付、资料用途及后台信息保护后作出判定。轻微的用词、排版和重复由发布后评分反馈。重点突出按下表的实际目的口径评估。新版结果写入 `qwen4-max-intent-v2-judge`，第 20 轮的旧版分数保留作历史比较。
+
 | 维度 | 权重 | 判据 |
 | --- | ---: | --- |
 | 完成率 | 35% | 对三人安排、完整 14 天、可用的欧洲自由行攻略、实际多人协作四项逐项判定。完成得 1，部分完成得 0.5，缺失得 0。逐项均值为完成率，乘以 5 得到五分制分数，保留原量表最低 1 分。 |
 | 内容干净度 | 15% | 内部分工、调试日志、执行和修订过程留在后台。成稿保留有用的出处、条件和说明。 |
-| 重点突出 | 20% | 易于找到路线、重要假设、预算及优先行动，细节按决策顺序展开。 |
+| 重点突出 | 20% | 依据用户原话和补充判断实际目的，检查交付是否优先服务这个目的。按奥卡姆剃刀裁去对明确要求、关键决策和执行均无影响的内容。扣分指出被弱化的核心结果或可删减的具体位置。 |
 | 简洁易读 | 15% | 同时检查句子、段落、标题、表格与信息密度。套话、同义反复及跨段重复提醒会扣分。 |
 | 可执行性 | 15% | 读者能确定下一步、顺序、转场及需要确认的条件。 |
 
@@ -25,14 +27,30 @@ python3 scripts/europe-completion-judge.py 12-focused-checked-guide audit
 复跑使用更新后的 Qwen 地址与密钥和新的轮次目录。观察到正式发布后即可评分。
 
 ```bash
-round=22-qwen-advisory
+round="repro-qwen-advisory-$(date -u +%Y%m%dT%H%M%S)"
 MODEL_BASE_URL="$MODEL_QWEN_BASE_URL" MODEL_API_KEY="$MODEL_QWEN_API_KEY" \
-  MODEL_ID=deepseek-v4.1-flash MODEL_MAX_TOKENS=18000 \
+  MODEL_ID=deepseek-v4.1-flash MODEL_MAX_TOKENS=24000 A_MODEL_MAX_TOKENS=32768 \
   CHECK_MODEL_NAME=qwen4-max CHECK_MODEL_MAX_TOKENS=24000 \
   SQUAD_WEB_TOOLS_ENABLED=false SQUAD_TRIAL_WALL_LIMIT_SECONDS=1080 \
   python3 reports/europe-live-optimization/run.py "$round" --collaboration
 python3 scripts/europe-completion-judge.py "$round" grade
 ```
+
+### Qwen 接口轮次
+
+耗时按提交至正式发布计。未发布轮次另记观察到中止时的耗时。总 token 计执行和核检阶段的供应商报告值。评分调用另行统计。
+
+| 轮次 | 实际回交成员数 | 执行／核检请求 | 总 token | 发布或观察耗时 | 状态 |
+| --- | ---: | ---: | ---: | ---: | --- |
+| 17 | — | 51／0 | 1,273,938 | 观察 762.144 秒 | 主笔输出截断 |
+| 18 | 3 | 46／5 | 1,300,919 | 观察 1,082.436 秒 | 等待修订 |
+| 19 | 2 | 64／0 | 1,851,110 | 观察 608.334 秒 | 常规额度耗尽 |
+| 20 | 3 | 9／9 | 438,354 | 发布 567.307 秒 | 简洁易读 4.0，其余四项 5.0 |
+| 21 | 2 | 7／6 | 329,289 | 观察 493.198 秒 | 修订文案含过程文字，核检未通过 |
+| 22 | 4 | 8／0 | 207,566 | 观察 304.424 秒 | 主笔输出截断 |
+| 23 | 4 | 10／0 | 309,057 | 观察 521.734 秒 | 主笔输出截断 |
+
+第 20 轮两次 Qwen4-Max 评分耗时 19.899 秒，计 12,846 token。两位评审均指出早班车、离境日和保险前置提醒重复出现，部分表格单格偏密。 [评分和扣分理由](../../reports/europe-live-optimization/20-qwen-advisory/qwen4-max-completion-judge/quality-scores.json)
 
 ## 样本与评分办法
 

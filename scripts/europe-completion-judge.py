@@ -11,6 +11,7 @@ from pathlib import Path
 
 REPORTS = Path(__file__).resolve().parents[1] / 'reports' / 'europe-live-optimization'
 MODEL = 'qwen4-max'
+RUBRIC_VERSION = 'intent-v2'
 PROMPT = '制定一份三人 14 天的欧洲自由行攻略'
 COLLABORATION = '这项攻略要求多名 Squad 成员共同完成，负责人必须汇总成员各自的实际产出。'
 JUDGMENTS = ('a', 'b')
@@ -23,7 +24,7 @@ RUBRIC = '''你是一位独立评审。把用户题目、宿主确认的参与�
 
 其余四项各给 1 至 5 的整数。5 表示没有实质扣分，4 表示局部问题，3 表示影响使用或多处有问题，2 表示明显妨碍阅读或执行，1 表示基本无法使用。
 - cleanliness 内容干净度。检查内部分工、日志、调试信息、合稿说明、修订痕迹和无关附录是否进入成稿。必要出处、估算条件和有用的限制可保留。
-- focus 重点突出。路线、影响选择的假设、预算和优先行动容易定位，备选和细节顺序合理。
+- focus 重点突出。根据用户原话及明确补充理解实际目的，检查成稿是否优先交付实现该目的的结果。按奥卡姆剃刀裁去对明确要求、关键决策和执行均无影响的背景、备选与枝节。扣分时指出哪个重要结果被弱化，或指出具体哪段可以裁去及其对使用的影响。
 - readability 简洁易读。同时看自然简短的句子、易扫读的标题和表格、每段或单格的信息量。套话、无用过渡、重复说明或跨段反复出现同一提醒均可扣分。为明确下一步所需的细节可保留。
 - actionability 可执行性。读者能据此确定下一步、顺序、转场和必要的确认条件。允许带清晰假设的规划稿。未提供具体日期或证件时允许条件和可操作的核实方法。
 
@@ -86,9 +87,9 @@ def run_scores(trial, command):
     material = json.dumps({'群聊正文': final.get('detailText', final['text']), '群聊摘要': final.get('summary'),
                            '成稿': draft.read_text(encoding='utf-8')}, ensure_ascii=False)
     binding = [judge.digest(value) for value in (RUBRIC, task, material)]
-    directory = trial / f'{MODEL}-completion-judge'
+    directory = trial / f'{MODEL}-{RUBRIC_VERSION}-judge'
     directory.mkdir(mode=0o700, exist_ok=True)
-    manifest = {'model': MODEL, 'revision': publication['revision'], 'artifactSha256': publication['artifactSha256'],
+    manifest = {'model': MODEL, 'rubricVersion': RUBRIC_VERSION, 'revision': publication['revision'], 'artifactSha256': publication['artifactSha256'],
                 'inputSha256': binding, 'weights': WEIGHTS, 'memberCount': len(publication['members']),
                 'publishedAt': publication['publishedAt'], 'reviewModel': publication['reviewModel'],
                 'prePublicationReviews': publication['prePublicationReviews']}

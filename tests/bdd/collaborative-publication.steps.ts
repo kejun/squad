@@ -148,7 +148,10 @@ Given('启用协作成稿核检且两个成员已交回实际材料', async func
 When('主笔提交带有中间材料引用的合成稿', async function (this: SpecWorld) {
   const run = fixture(this);
   const artifactIds = run.context().discussion!.results.flatMap(result => result.artifactIds);
-  run.response = () => modelResponse({ type: 'deliver', text: combined, summary: '已整理甲乙发现。', artifactIds, artifacts: [guide] });
+  run.response = request => {
+    assert.match(request.messages[0]!.content, /lead with what accomplishes the actual user goal/i);
+    return modelResponse({ type: 'deliver', text: combined, summary: '已整理甲乙发现。', artifactIds, artifacts: [guide] });
+  };
   assert(await run.run());
 });
 
@@ -173,14 +176,16 @@ When('独立核检确认当前成稿通过', async function (this: SpecWorld) {
   assert(await run.run());
 });
 
-Then('核检应根据索引确认成员成果，核对交付范围和所用来源，并按明确要求查读细节', function (this: SpecWorld) {
+Then('核检应确认成员成果、方向和关键交付，次要问题不阻止发布', function (this: SpecWorld) {
   const run = fixture(this);
   const request = run.requests.find(entry => entry.kind === 'check');
   assert(request);
   const prompt = request.messages[0]!.content;
-  assert.match(prompt, /check whether the requested deliverables are complete/i);
+  assert.match(prompt, /check the actual user goal and every key deliverable/i);
   assert.match(prompt, /intended source and version/i);
   assert.match(prompt, /inspect individual figures, values, or excerpts only if explicitly requested/i);
+  assert.match(prompt, /if the candidate and source index establish these essentials, return the judgment directly/i);
+  assert.match(prompt, /let minor wording, layout and repetition pass/i);
   assert.match(prompt, /require public attribution only when the raw user inputs explicitly request/i);
   assert.doesNotMatch(prompt, /recompute nights and disclosed budget totals/i);
   const sources = request.context.sourceIndex as { kind: string; contribution?: { member: string; usable: boolean } }[];
