@@ -1,6 +1,7 @@
 import { sameResourceIdentity, savedAcquisitions, requiredResources, verifiedResourceAcquisition, type HostAcquisition, type ResourceIdentity } from '../resource-acquisition.js';
 import { localEnabled, type Artifact, type Intent, type TaskContext } from '../types.js';
-import { mapConfigurationKey, partitionResources } from './map-scheduling.js';
+import { mapConfigurationKey } from './map-scheduling.js';
+import { partitionResources } from './partition-resources.js';
 import type { ToolInventorySnapshot } from '../tool-inventory.js';
 import type { MapReducePlan } from '../input-intent.js';
 

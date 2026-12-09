@@ -32,7 +32,7 @@ try {
         if (values.confirm) {
           if (op.status !== 'uncertain') throw new Error('Only an uncertain operation may be acknowledged');
           const receipt = await runtime.acknowledgeOperation(work, op, values.confirm);
-          const reply = engine.send(room, task, { type: 'LOCAL_RECONCILE', id: `operator:${randomUUID()}`, at: Date.now(), intentId: work.id,
+          const reply = engine.recordLocalReadResult(room, task, { type: 'LOCAL_RECONCILE', id: `operator:${randomUUID()}`, at: Date.now(), intentId: work.id,
             operationId: op.id, sessionId: op.sessionId!, ...receipt });
           if (!reply.ok) throw new Error(reply.code);
           console.log(JSON.stringify({ room, task, operationId: op.id, code: reply.code, detail: receipt.detail }));

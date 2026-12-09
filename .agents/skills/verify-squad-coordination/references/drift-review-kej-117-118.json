@@ -1,0 +1,182 @@
+{
+  "baseline": "828b8c67ac90d8c6f380977ef2585e0e07e20bc5",
+  "baselinePinsVerified": 123,
+  "reviewedProductCommits": [
+    "4838d949c60879f68652b3b6ea5a07ffd6672ffd",
+    "5de9db1603b3b54ef3e49a5ec9eff9c5c8dd30e7"
+  ],
+  "priorSyncCommit": "0bb7977a280ea54f5128546a3c916c736badcdf0",
+  "asIs": {
+    "slice": "blocked before TLC on 26 pinned files",
+    "composition": "blocked before TLC on the same source pins"
+  },
+  "legacyCorrespondence": {
+    "Budget And CheckBudget": "公共前缀断言不涉及分片，既有队列及额度性质仍核对。",
+    "Shards": "无明确读取绑定、等待回执或物理操作，原归并和活性均保持原域。",
+    "ToolRecovery": "受信直接反馈面向单负责人，不提交 Web 工具回执元数据。既有重选计数、隔离和付费域保留。",
+    "OtherCompositions": "旧分片安全/物理取消、外部效果退休、评审、输入和交付动作保持原验证域，没有同路径授权等待观测。"
+  },
+  "newBound": "三个分片、两个可信账号绑定、一个当前原地补试、等待或首次领取后一次重开、一次合成结果；比较 MemoryStore 和 SQLite 的每条标记边。",
+  "changedFiles": {
+    "src/acquisition-readers.ts": {
+      "baselineSha256": "241ad55c756c2c57d1127a5164f0cd1111a34680ec2eb09a5b4856f4ef07db04",
+      "reviewedSha256": "657c07d24c9efd59eddd721715a7c9021a3b020865367a13d90de729a21fa1bd",
+      "correspondence": "规范化语雀组/库/文档参数的来源解析。旧回放的通用命令不进入此分支，真实语雀格式由 BT_L212 验证。"
+    },
+    "src/cli-failure.ts": {
+      "baselineSha256": "08cb6a56e47dc95e749287ebc8bb8a819dc84c5f0d0b081f085618e4fbdb42c4",
+      "reviewedSha256": "a3e588bbb8443ce3ab109a1d1aeba0eca83651092c9e338afec710d8ec827fc8",
+      "correspondence": "只有语雀的确定设备授权诊断进入新类别，由专用等待处理，旧普通命令重试计数边界保持。"
+    },
+    "src/engine.ts": {
+      "baselineSha256": "730e960f60f97514afc87b821b9c60e2c7acbeeba858ce6b4a2ed988d214071d",
+      "reviewedSha256": "abc68a1d3967cdb75faef8d10228613861e801a40ff3410e46de2a776f07691d",
+      "correspondence": "原子准入/暂停、可信回执、启动时注入路径、兼容恢复保留或更新绑定、时间唤醒。ReadPrerequisite 直接执行这些公开或宿主专用事务；ToolRecovery 的公开结算身份不变。"
+    },
+    "src/local-runtime.ts": {
+      "baselineSha256": "8ecde1c3b9f8f947863d7f5a50f5b1d794561d27c840e8aefde74912f689d8e3",
+      "reviewedSha256": "5de202e08c262cf038c26ecf3fc8c19ca56c89e9484a59e093dc0d6fc68c8b56",
+      "correspondence": "实际宿主鉴别命令、账号和执行环境，生成可信观察并保留原审批和已结算证据。有限图用固定受信目录和合成操作结果，真实子进程另由 BT_L211–BT_L212 验证。"
+    },
+    "src/model-adapter.ts": {
+      "baselineSha256": "5668d3dc9e863f4ef0c69f1e524917ee54afa762d50dcbcdba662fadb581d5a4",
+      "reviewedSha256": "da9129752ff24ed9a3f2cc369a9cadef46635a7c08194d54079d5d8f64c570f0",
+      "correspondence": "同一请求组装恢复旧正文并按预算补读；新探测材料投影和读取收尾排除管理中的等待错误。有限图不发模型 HTTP。"
+    },
+    "src/runner.ts": {
+      "baselineSha256": "622328c683bc97490e60efd019d0e4d9a381b53591cd9c5895755a50aa6da92e",
+      "reviewedSha256": "fb221e96341735c4ae8ccd60a6328e9c2ae065d554492445dad6be223f76e259",
+      "correspondence": "可读证明正文窗口和运行器准入/延期/路径恢复绑定；原授权执行协议保留。图以 Engine 事件驱动，不执行模型/真实进程与网络。"
+    },
+    "src/task/context.ts": {
+      "baselineSha256": "fc1c8176d88afafac56d4eb0a4dfb9e796625aca69bcaf8d818196f27d54303a",
+      "reviewedSha256": "bdd2c70a9d6f9025e8fc4a53234c85ec8480d60385edc1800f0e42df00bba8ef",
+      "correspondence": "初始任务记录宿主受信路径。旧图不提供目录回调，新图使用两个明确账号绑定。"
+    },
+    "src/task/discussion.ts": {
+      "baselineSha256": "f2055caf0933b1a02985c6d7d5a3b307e17f525f3ea075e7e1beb6643975c230",
+      "reviewedSha256": "07c4ee0d8d7da4727349b15898e19a1e13a0d25b2d6849df2892751d00fa468a",
+      "correspondence": "读前提耗尽可保留同工作已验证正文作为部分结果。旧失败动作无本错误码和相关回执，ReadPrerequisite 仅到可信故障回执及未派发片缺口。"
+    },
+    "src/task/document-read.ts": {
+      "baselineSha256": "6e679b8eb44c952cd4a6cc79999098edd0a2b66f6a459ac6d7c80b09c3675e84",
+      "reviewedSha256": "c26c9bc4be83d36beab09412db6242158358b913ff53277acbbde1b35a7bd792",
+      "correspondence": "标准语雀读参数映射、相同读取去重。旧图不请求语雀可执行工具。"
+    },
+    "src/task/evidence.ts": {
+      "baselineSha256": "b0cc19c115a70dd3c88acec53aefeee5e5ca789761f4ca52960d7a805e45da5b",
+      "reviewedSha256": "be867fcc1af22560771c7cf26a31e333ef05ac8d471ac75c39afba79b4656823",
+      "correspondence": "恢复当前模型读取窗口的内容和范围信息，不产生读取/批准/费用。由 BT_L203–BT_L205 承接。"
+    },
+    "src/task/lifecycle.ts": {
+      "baselineSha256": "25e42986d8a76b0e73de583dc727684b0bd03322afe92a33c419c2f23f834210",
+      "reviewedSha256": "83e5d8037d12af49c9e886c697587fa349e5d86175da603af10793e07a99bc8a",
+      "correspondence": "新增仅宿主接入的 READ_PREREQUISITE_CLAIM 与 READ_PREREQUISITE_DEFER；新图将第一次锁定放在公共前缀、延期单独逐边对照。"
+    },
+    "src/task/map-queue.ts": {
+      "baselineSha256": "83c7a5ddc7bb752a26c21e4bcdd10d923c11d3524003c59bc22748a6417b3e7f",
+      "reviewedSha256": "d0325fe805b28c75efa3c3ad9263226b4bf60862cc95aa469ee55eb7eb7e2b12",
+      "correspondence": "已知同路分片预检、恢复槽位、按授权缺口收束；原两片 Shards 和 CancelledDiscussion 前缀没有可信路径观测。新图以两个同路分片和不同账号核对同事务投影。"
+    },
+    "src/task/map-reduce-capacity.ts": {
+      "baselineSha256": "69fccb4b62b91b244f9b2da434462aacad6ea78a84bb3af7372a5e5a117755d5",
+      "reviewedSha256": "0871f09176e401e488a596e7e22a3dafc5df830243583f25396ab53e207aae4c",
+      "correspondence": "等待工作释放成员槽位，原未决物理操作仍占用。旧容量图无该等待，新图核对继续可领取的独立路径与等待期间保留的同路派发。"
+    },
+    "src/task/map-scheduling.ts": {
+      "baselineSha256": "6070c9efc80b4814926d1ea340a390b8e8e0efbce30eaf81acd3aa8a09d5ffd5",
+      "reviewedSha256": "11f5aa698d8e78c6d9c76313a088cca7ec72abf55e647e14a541303e8ceed4f4",
+      "correspondence": "已验证方法、旧共享失败、现有路径键及当前账号/后端范围。旧图没有绑定过的读取故障，BT_Y269 验证路径隔离；新图不冒充全部历史方法匹配。"
+    },
+    "src/task/model-network.ts": {
+      "baselineSha256": "3e8393a90fc32de8ad71c8043b036b8c04eee5da2acc3d6456fd1088ccdaa684",
+      "reviewedSha256": "771e739fe87b133d79073eecd5529b44ac356a2b7226ca50815f3c54abeb4c32",
+      "correspondence": "mapNetworkSlots 忽略已延迟的读前提分片，包括同一补试的领取上限。旧模型网络重试与预算仍沿原路径。"
+    },
+    "src/task/policy.ts": {
+      "baselineSha256": "8bb293c34cb770f8274ea64016125b4d21b9d4ea137154df39f291d00dca9a4d",
+      "reviewedSha256": "b3db083330053963ab1f7ddf7be7da1199d66f52723d3d261d456a9d266fdada",
+      "correspondence": "新宿主事件和按 retryAt 拒绝工作领取，已支付等待授权恢复时可复用。新图比较早到拒领与两种恢复下的同一费用。"
+    },
+    "src/task/read-prerequisite.ts": {
+      "baselineSha256": null,
+      "reviewedSha256": "44fe55cb3f3d8fb598b51049193f75263f20d6fed82e9b3610882eaef802bb9e",
+      "correspondence": "新路径级状态存储、到期守卫、释放/恢复、重用费用和读前提耗尽。新图限定有明确路径的 CLI；Web 真实请求证明单独验证。"
+    },
+    "src/task/reducer.ts": {
+      "baselineSha256": "510948fcea5016007fe588a66995e651ec5682cd2474077d54bb405d47357b7f",
+      "reviewedSha256": "8d34eb737cb5a0db2d5e81005f967a52954a4efd246d5606350390c4d9f10248",
+      "correspondence": "现有事务增加本地定态回执观察、Web 工具结算观察、读取前提领取/暂停、CONSUME 探测标记、RECOVER 持久化。原付费领取保护保持，真实故障锚点已迁移。"
+    },
+    "src/task/scheduling.ts": {
+      "baselineSha256": "0ed48e64821a0a41ee90a6e451e82002eef9e531663e54eb18a12af6ba367ed5",
+      "reviewedSha256": "3a0499712f6341cd1a49f92e1552379ba605a89d6d9c28277b0816e865a10d1b",
+      "correspondence": "新增等待工作的 pendingWork 和 nextTaskWake 守卫。ReadPrerequisite 核对持久化读取时刻及原截止时间。"
+    },
+    "src/task/tool-guidance.ts": {
+      "baselineSha256": "a1205a8c6c575d224ba95a7bca9e866eda53e212dbdd3d41c59242d566e4d05f",
+      "reviewedSha256": "b34f2ee02253e3f1955fa2f3c17a85a14667e4e1dfef7862eeec377d75fa6fd9",
+      "correspondence": "为已分类的语雀故障提供命令与授权反馈。所有有限图不发模型 HTTP。"
+    },
+    "src/task/tool-knowledge.ts": {
+      "baselineSha256": "43ba0feaa172fea0d5f330f164a2e0d989be1c813f5c6ed8165097f64efee4d6",
+      "reviewedSha256": "2c8b8369f44300af0c5bdc0d85dd1ad313c66f2f0bdbf487a838ab6adcc182dd",
+      "correspondence": "仅向当前分片投影实际匹配的读取方法。当前有限图没有旧证据方法反证链，BT_Y269 验证相同域下作用域。"
+    },
+    "src/task/tool-loop.ts": {
+      "baselineSha256": "dbc81f1681444e89439513cecc8a73db655a48347e4c0206bacf89d3257256d1",
+      "reviewedSha256": "d2bddac084cddabb1eddf0304f25b02209a9e29a873014d1aa980b53c5821bcf",
+      "correspondence": "Web 宿主观察按已领取调用和已消费请求核对身份，用工具结算同事务保存事实。旧 ToolRecovery 用只读负责人及 RECORD_TOOL_FAILURE，无新 Web 观察。"
+    },
+    "src/task/tool-recovery.ts": {
+      "baselineSha256": "4b25ac143602ca1c1c4369e0c8e8bce252077d370f36845c70b9d4414d401456",
+      "reviewedSha256": "78c874b54d724da3136b1711ee2dd718e4eecef7342ba22b1d9a4effdf2cf636",
+      "correspondence": "为当前实际网读限流增加固定失败标签。原始同路反馈计数和结果身份保持，由既有 ToolRecovery 逐边验证。"
+    },
+    "src/tool-inventory.ts": {
+      "baselineSha256": "04c22a6ded78fee8daf489eed1948b08e6a1cfd97ae82a8b69f9f6a71a377a96",
+      "reviewedSha256": "07175e6feed90fc0988555689b68979695a61b8c3e4d421a976b56f244fbe354",
+      "correspondence": "可选宿主读取路径元数据及刷新边界，旧夹具不提供；新图提供两个带独立账号键的可信目录条目。"
+    },
+    "src/types.ts": {
+      "baselineSha256": "2181ab7433fb1353e4917b27886d2dae88de236c0d76051662c719cb3f7be7d6",
+      "reviewedSha256": "d82d7ebbde0e3bae12d15f5728062c012de8a651bf6447bb7de2e81a2b73c5a5",
+      "correspondence": "新增可选分片读前提状态、目录和受信事件；旧快照保持原含义。新图以真实存储往返承接。"
+    },
+    "src/web-tools.ts": {
+      "baselineSha256": "dc5b87b04ecccff132d5ca2ab2f976a6864a86c17b7cbf5843b72c6bc2b440b0",
+      "reviewedSha256": "f305909e95af6c926b7c82e2e93a3ccde029a06096090301ba56dedf14092cb2",
+      "correspondence": "从真实响应提取限流、网关和出口路由，原认证/超时调用按自己的边界处理。旧图不发真实网络请求，新图合成 CLI，BT_L210 单独验证捕获和注入。"
+    },
+    "src/web/service.ts": {
+      "baselineSha256": "08de15ae7f6b608c6bd18058f9e45c5b323a479cad226249db2b44322b06c8d8",
+      "reviewedSha256": "82e70bae2644c333b73a663573290b7eaca10e82eb8c77448869b40820224f4d",
+      "correspondence": "本地日志恢复的确认结果通过 Engine 专用入口保存，原会话及权限边界保留。新图用 Engine 恢复，无 WebService 请求。"
+    },
+    "src/retry-after.ts": {
+      "baselineSha256": null,
+      "reviewedSha256": "aff81fb18411cf098583da561d7c60d1018897146d6582b24825d92b15139471",
+      "correspondence": "既有模型 Retry-After 数值/日期解析提取给受信 Web 传输。有限图使用受控时钟，BT_L210 验证具体头字段。"
+    },
+    "src/work-failure.ts": {
+      "baselineSha256": null,
+      "reviewedSha256": "88de233dd9ce2c89b63dd7b4229921448c4269d93b95b8e997e2b9fe028d1c92",
+      "correspondence": "抽出共享工作失败类型使 Web 可信实际错误保持原错误边界。有限图不加载真实进程失败。"
+    },
+    "src/yuque-cli.ts": {
+      "baselineSha256": null,
+      "reviewedSha256": "5f636cd6fc2ad69b10916c92f76593a5dd8c6275341e2e1f1bc119d9f6db2425",
+      "correspondence": "规范只读调用及不可用设备授权识别，完整命令、实际退出与未截断诊断的规则由真实宿主夹具承接。"
+    }
+  },
+  "controlChanges": [
+    "原 omit-claim-charge 仍删除普通领取扣费，锚点与新增工作领取复用条件一致。",
+    "新增提前放行已挂起的读取、同路径提前派发及重领再次扣费的真实代码故障对照。"
+  ],
+  "outsideFiniteGraph": [
+    "真实语雀 CLI 的安装及登录状态",
+    "真实 Web 传输的限流、Retry-After 和网关/出口绑定解析",
+    "模型请求中的正文投影和上下文预算",
+    "任意多个读取路径、多个重启及未知物理效果"
+  ]
+}

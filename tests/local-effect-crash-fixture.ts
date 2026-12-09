@@ -16,17 +16,18 @@ import { modelResponse } from './model-regeneration-fixture.js';
 import { identityAlive, type CliCompletion } from '../src/local-cli.js';
 import { TeamEngine } from '../src/engine.js';
 import { SqliteStore } from '../src/store.js';
-import { heldLocalResourceLeases } from '../src/local-operation.js';
+import { heldLocalResourceLeases, type LocalOperation } from '../src/local-operation.js';
 
 interface Barrier { type: 'barrier'; window: string; hostPid: number; roomId: string; taskId: string; workId: string;
-  operationId: string; sessionId: string; workspaceId: string; completion: CliCompletion }
-type Mode = 'beforeReceipt' | 'afterJournal' | 'stopped';
+  operationId: string; sessionId: string; workspaceId: string; completion: CliCompletion;
+  authorization?: { revokedClaim: { operationId: string; sessionId: string; grantId: string }; revoked: LocalOperation; modelRequests: number } }
+type Mode = 'beforeReceipt' | 'afterJournal' | 'stopped' | 'authorized';
 interface ModelRequest { messages: { content: string }[] }
 const modelRole = (request: ModelRequest) => /executing (\w+) work/.exec(request.messages[0]!.content)?.[1];
 
-function childBarrier(child: ChildProcess): Promise<Barrier> {
+function childBarrier(child: ChildProcess, timeoutMs = 15_000): Promise<Barrier> {
   return new Promise((accept, reject) => {
-    const timer = setTimeout(() => reject(new Error('Host did not reach the effect/receipt barrier in 15s')), 15_000);
+    const timer = setTimeout(() => reject(new Error(`Host did not reach the effect/receipt barrier in ${timeoutMs}ms`)), timeoutMs);
     child.once('message', message => { clearTimeout(timer); accept(message as Barrier); });
     child.once('error', error => { clearTimeout(timer); reject(error); });
     child.once('exit', (code, signal) => { clearTimeout(timer); reject(new Error(`Host exited before barrier: ${code}/${signal}`)); });
@@ -47,6 +48,16 @@ function sqliteProof(path: string) {
   try { return { rooms: db.prepare('SELECT id,data FROM rooms').all(), receipts: db.prepare('SELECT * FROM receipts').all(),
     leases: db.prepare("SELECT key,owner,'write' AS mode,'execute' AS phase,'legacy' AS registry FROM workspace_leases UNION ALL SELECT key,owner,mode,phase,'resources' AS registry FROM resource_leases ORDER BY key,owner,phase").all() }; }
   finally { db.close(); }
+}
+function externalLedger(path: string, create = false) {
+  const db = new DatabaseSync(path, { readOnly: !create });
+  try {
+    if (create) db.exec('CREATE TABLE effects(operation TEXT NOT NULL); CREATE TABLE charges(operation TEXT NOT NULL, units INTEGER NOT NULL)');
+    return {
+      effects: db.prepare('SELECT operation FROM effects ORDER BY rowid').all().map(row => row.operation),
+      charges: db.prepare('SELECT operation, units FROM charges ORDER BY rowid').all().map(row => ({ ...row })),
+    };
+  } finally { db.close(); }
 }
 function active(service: WebService, barrier: Barrier) {
   const context = service.engine.view(barrier.roomId, barrier.taskId)!.context;
@@ -96,25 +107,51 @@ async function waitComplete(service: WebService, b: Barrier) {
 /** Actual SQLite, files, CLI and SIGKILL; injected backend makes no OS-sandbox claim. */
 export async function localEffectCrashAcceptance(mode: Mode = 'beforeReceipt') {
   const root = await mkdtemp(join(tmpdir(), 'squad-effect-crash-'));
-  const evidence = resolve('reports/kej-103', `${Date.now()}-${process.pid}-${randomUUID()}`);
+  const authorized = mode === 'authorized';
+  const ledger = join(root, 'external.sqlite');
+  const evidence = resolve(authorized ? 'reports/kej-122' : 'reports/kej-103', `${Date.now()}-${process.pid}-${randomUUID()}`);
   await mkdir(evidence, { recursive: true }); await mkdir(join(root, 'source'));
   const proof: Record<string, unknown> = { mode, sourceSha: execFileSync('git', ['rev-parse', 'HEAD'], { encoding: 'utf8' }).trim(),
     sourceDiff: execFileSync('git', ['diff', '--stat'], { encoding: 'utf8' }), node: process.version, evidence };
   let child: ChildProcess | undefined, runtime: LocalRuntime | undefined, service: WebService | undefined;
   let hostOutput = '', hostExited = false;
+  let lateCode: string | undefined;
   const backend = new ControlledProcessBackend(); const modelRequests: ModelRequest[] = [];
   try {
-    child = spawn(process.execPath, ['--experimental-transform-types', '--loader', './tests/fixtures/typescript-loader.mjs', 'tests/fixtures/local-effect-crash-host.ts', root,
+    if (authorized) assert.deepEqual(externalLedger(ledger, true), { effects: [], charges: [] });
+    const childFixture = authorized ? 'authorized-effect-crash-host' : 'local-effect-crash-host';
+    child = spawn(process.execPath, ['--experimental-transform-types', '--loader', './tests/fixtures/typescript-loader.mjs', `tests/fixtures/${childFixture}.ts`, root,
       mode === 'afterJournal' ? 'afterJournal' : 'beforeReceipt'], { cwd: process.cwd(), detached: true,
-      env: { PATH: process.env.PATH, TSX_TSCONFIG_PATH: 'tests/bdd/tsconfig.json' }, stdio: ['ignore', 'pipe', 'pipe', 'ipc'] });
+      env: { PATH: process.env.PATH, TSX_TSCONFIG_PATH: 'tests/bdd/tsconfig.json',
+        MODEL_BASE_URL: 'http://127.0.0.1:1/v1', MODEL_NAME: 'crash-fixture', MODEL_NO_AUTH: 'true' }, stdio: ['ignore', 'pipe', 'pipe', 'ipc'] });
     child.stdout!.on('data', data => { hostOutput += String(data); }); child.stderr!.on('data', data => { hostOutput += String(data); });
-    const barrier = await childBarrier(child); assert.equal(barrier.type, 'barrier'); assert.equal(barrier.hostPid, child.pid);
+    const barrier = await childBarrier(child, authorized ? 45_000 : undefined).catch(error => {
+      throw new Error(`${String(error)}\n${hostOutput}`, { cause: error });
+    });
+    assert.equal(barrier.type, 'barrier'); assert.equal(barrier.hostPid, child.pid);
     proof.barrier = barrier; proof.beforeKill = sqliteProof(join(root, 'team.sqlite'));
     assert.equal(await readFile(join(root, 'source', 'once.txt'), 'utf8'), 'x', 'Barrier must follow the actual non-idempotent effect');
+    const checkExternalLedger = () => {
+      const observed = externalLedger(ledger);
+      assert(!observed.effects.includes('revoked') && observed.charges.every(row => row.operation !== 'revoked'),
+        'A revoked durable claim must never produce an external effect or fee');
+      assert.deepEqual(observed, { effects: ['authorized'], charges: [{ operation: 'authorized', units: 1 }] },
+        'An approved operation must produce exactly one external effect and fee');
+      return observed;
+    };
+    if (authorized) {
+      proof.externalBeforeKill = checkExternalLedger();
+      const authorization = barrier.authorization;
+      assert(authorization && authorization.revokedClaim.operationId !== barrier.operationId);
+      assert.equal(authorization.modelRequests, 2);
+      assert.equal(authorization.revoked.startedAt, undefined);
+      assert.equal(authorization.revoked.result?.code, 'HOST_APPROVAL_REQUIRED');
+    }
     const termination = exited(child); process.kill(-child.pid!, 'SIGKILL'); proof.exit = await termination; hostExited = true;
     assert.deepEqual(proof.exit, { code: null, signal: 'SIGKILL' });
     assert(processGroupGone(child.pid!), 'Killed host process group must have no surviving descendants');
-    runtime = await LocalRuntime.create({ dataRoot: join(root, 'runtime'), workspaceRoot: join(root, 'source'), skillRoots: [], backend });
+    runtime = await LocalRuntime.create({ dataRoot: join(root, 'runtime'), workspaceRoot: join(root, 'source'), skillRoots: [], backend,
+      ...(authorized ? { cliCatalog: [] } : {}) });
     const record = await runtime.journal.read(barrier.sessionId); proof.journalAfterKill = record;
     assert.equal(record?.phase, mode === 'afterJournal' ? 'settled' : 'spawned', 'Fault must land on the declared durable receipt boundary');
     assert(record?.identity); assert.equal(await identityAlive(record.identity), false, 'CLI must have exited before operator acknowledgement');
@@ -145,24 +182,45 @@ export async function localEffectCrashAcceptance(mode: Mode = 'beforeReceipt') {
     } else {
       const first = active(service!, barrier); assert.equal(first.op.status, 'uncertain', 'Unknown CLI effects must remain uncertain');
       assert.equal(first.work.status, 'uncertain'); assert.equal(first.context.candidate, null); assert.equal(modelRequests.length, 0);
+      if (authorized) assert.equal(first.context.usage.ordinary, barrier.authorization!.modelRequests + 2,
+        'The two approved claims and actual model requests are charged once each');
       proof.firstResourceContention = await assertUnknownResourceProtection(service!, runtime, root, barrier);
       assert(service!.snapshot(barrier.roomId).events.some(event => event.title === '本地操作等待核对'));
       proof.firstRecovery = { snapshot: service!.snapshot(barrier.roomId), sqlite: sqliteProof(join(root, 'team.sqlite')) };
+      if (authorized) proof.externalFirstRecovery = checkExternalLedger();
       await service!.close(); service = undefined; await reopen();
       const second = active(service!, barrier); assert.equal(second.op.status, 'uncertain', 'Repeated recovery must not replay or settle unknown effects');
+      assert.equal(second.context.usage.ordinary, first.context.usage.ordinary);
       assert.equal(modelRequests.length, 0); assert.equal(backend.calls.length, 0, 'Recovery must not execute the non-idempotent CLI again');
       proof.repeatedResourceContention = await assertUnknownResourceProtection(service!, runtime, root, barrier);
+      if (authorized) {
+        const replay = service!.engine.recordLocalReadResult(barrier.roomId, barrier.taskId, { type: 'LOCAL_RESULT', id: 'old-session',
+          at: Date.now(), intentId: barrier.workId, operationId: barrier.operationId,
+          sessionId: barrier.authorization!.revokedClaim.sessionId, ...barrier.completion });
+        assert.equal(replay.code, 'LOCAL_SESSION_MISMATCH', 'A different session cannot resolve an uncertain operation');
+        assert.equal(active(service!, barrier).op.status, 'uncertain');
+        proof.oldSessionReceipt = replay;
+      }
       if (mode === 'stopped') service!.stop(barrier.roomId, barrier.taskId, 'stop-before-ack');
       const review = await runtime.reviewOperation(second.work, second.op); assert.equal(review.processState, 'exited');
       const receipt = await runtime.acknowledgeOperation(second.work, second.op, review.reviewDigest); proof.operatorReview = review;
-      const response = service!.engine.send(barrier.roomId, barrier.taskId, { type: 'LOCAL_RECONCILE', id: 'trusted-ack', at: Date.now(),
+      const response = service!.engine.recordLocalReadResult(barrier.roomId, barrier.taskId, { type: 'LOCAL_RECONCILE', id: 'trusted-ack', at: Date.now(),
         intentId: barrier.workId, operationId: barrier.operationId, sessionId: barrier.sessionId, ...receipt });
       assert(response.ok, response.code);
-      if (mode === 'stopped') {
-        const late = service!.engine.send(barrier.roomId, barrier.taskId, { type: 'LOCAL_RESULT', id: 'late-success', at: Date.now(),
+      if (authorized) assert.equal(active(service!, barrier).context.usage.ordinary, second.context.usage.ordinary,
+        'Reconciling an already paid execution must not debit it again');
+      if (mode === 'stopped' || authorized) {
+        const before = settledProjection(service!, barrier);
+        const late = service!.engine.recordLocalReadResult(barrier.roomId, barrier.taskId, { type: 'LOCAL_RESULT', id: 'late-success', at: Date.now(),
           intentId: barrier.workId, operationId: barrier.operationId, sessionId: barrier.sessionId, ...barrier.completion });
         proof.lateReceipt = late;
-        assert.equal(active(service!, barrier).context.candidate, null, 'Stopped task must never publish a late CLI result');
+        lateCode = late.code;
+        assert.equal(late.code, 'LOCAL_SESSION_MISMATCH', 'The stale receipt must reach the actual session guard');
+        assert.deepEqual(settledProjection(service!, barrier), before, 'A late physical receipt must not replace the trusted resolution');
+        if (authorized) {
+          assert.equal(active(service!, barrier).context.usage.ordinary, second.context.usage.ordinary);
+          proof.externalAfterReplay = checkExternalLedger();
+        } else assert.equal(active(service!, barrier).context.candidate, null, 'Stopped task must never publish a late CLI result');
       }
       await service!.close(); service = undefined; await reopen();
       if (mode === 'stopped') {
@@ -186,13 +244,15 @@ export async function localEffectCrashAcceptance(mode: Mode = 'beforeReceipt') {
     assert.equal(await readFile(join(root, 'source', 'once.txt'), 'utf8'), 'x', 'Recovery must produce exactly one external ledger effect');
     assert.equal(backend.calls.length, 0, 'All post-crash execution must use the original receipt');
     const final = active(service!, barrier);
-    assert.equal(final.work.localOperations!.filter(op => op.action.type === 'runCli').length, 1);
+    assert.equal(final.work.localOperations!.filter(op => op.action.type === 'runCli').length, authorized ? 2 : 1);
     assert.equal(sqliteProof(join(root, 'team.sqlite')).leases.length, 0, 'Trusted settlement must release the original workspace lease');
     proof.final = { context: final.context, snapshot: service!.snapshot(barrier.roomId), sqlite: sqliteProof(join(root, 'team.sqlite')),
       effectLedger: await readFile(join(root, 'source', 'once.txt'), 'utf8'), modelRequests, ownerRequests, checkRequests, coordinatorRequests,
       backendExecutionsAfterCrash: backend.calls.length };
+    const authorization = authorized ? { ledger: checkExternalLedger(), lateCode, outcome: final.context.outcome } : undefined;
+    if (authorization) proof.externalFinal = authorization.ledger;
     proof.status = 'verified';
-    return { policy: mode === 'afterJournal' ? '使用原回执' : '核对不确定操作', evidence };
+    return { policy: mode === 'afterJournal' ? '使用原回执' : '核对不确定操作', evidence, authorization };
   } catch (error) {
     proof.status = 'failed'; proof.error = String(error);
     proof.modelRequests = modelRequests;

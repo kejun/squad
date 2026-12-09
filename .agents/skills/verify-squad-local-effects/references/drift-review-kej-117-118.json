@@ -1,0 +1,228 @@
+{
+  "sourceCommit": "5de9db1603b3b54ef3e49a5ec9eff9c5c8dd30e7",
+  "sourceIdentity": "Product commit plus exact reviewed working-tree fixture hashes.",
+  "accessibleBaseCommit": "828b8c67ac90d8c6f380977ef2585e0e07e20bc5",
+  "previousSyncCommit": "0bb7977a280ea54f5128546a3c916c736badcdf0",
+  "originalPinCount": 138,
+  "initialExecution": {
+    "status": "blocked",
+    "reason": "source drift before TLC",
+    "evidence": "/workspace/scratch/ci-local-effects/unchanged"
+  },
+  "modelChanged": false,
+  "assumptionsAndBoundsChanged": false,
+  "realSourceControlsChanged": false,
+  "productionBoundary": "The established owner runCli slice still models local journal and its single-session logical launch, original store transaction and checkpoint/lease observations. New partition admission, replay and released dispatch slots are independently checked by executable scenarios and are outside the original LocalEffects finite alphabet.",
+  "files": {
+    "src/acquisition-readers.ts": {
+      "from": "241ad55c756c2c57d1127a5164f0cd1111a34680ec2eb09a5b4856f4ef07db04",
+      "to": "657c07d24c9efd59eddd721715a7c9021a3b020865367a13d90de729a21fa1bd",
+      "correspondence": "The new three-component Yuque matcher does not apply to the original fixture command."
+    },
+    "src/cli-failure.ts": {
+      "from": "08cb6a56e47dc95e749287ebc8bb8a819dc84c5f0d0b081f085618e4fbdb42c4",
+      "to": "a3e588bbb8443ce3ab109a1d1aeba0eca83651092c9e338afec710d8ec827fc8",
+      "correspondence": "Device authorization classification acts on known settled Yuque errors only; the node effect and unknown journal branch are unchanged."
+    },
+    "src/engine.ts": {
+      "from": "730e960f60f97514afc87b821b9c60e2c7acbeeba858ce6b4a2ed988d214071d",
+      "to": "abc68a1d3967cdb75faef8d10228613861e801a40ff3410e46de2a776f07691d",
+      "correspondence": "Result and reconciliation metadata use the host-only dispatch wrapper and same transaction; route scheduling, OBSERVE fingerprint checking and inventory recovery do not release a lease."
+    },
+    "src/local-runtime.ts": {
+      "from": "8ecde1c3b9f8f947863d7f5a50f5b1d794561d27c840e8aefde74912f689d8e3",
+      "to": "5de202e08c262cf038c26ecf3fc8c19ca56c89e9484a59e093dc0d6fc68c8b56",
+      "correspondence": "Path identity and successful/failed device-read observation are added at the settled effective command boundary. The fixture uses the existing sandbox node command, which cannot satisfy the Yuque probe guard."
+    },
+    "src/model-adapter.ts": {
+      "from": "5668d3dc9e863f4ef0c69f1e524917ee54afa762d50dcbcdba662fadb581d5a4",
+      "to": "da9129752ff24ed9a3f2cc369a9cadef46635a7c08194d54079d5d8f64c570f0",
+      "correspondence": "Saved-page projection and Retry-After handling affect model requests and never claim or settle the original local operation."
+    },
+    "src/runner.ts": {
+      "from": "622328c683bc97490e60efd019d0e4d9a381b53591cd9c5895755a50aa6da92e",
+      "to": "fb221e96341735c4ae8ccd60a6328e9c2ae065d554492445dad6be223f76e259",
+      "correspondence": "Verified probe dispatch reuses LOCAL_REQUEST/CLAIM/STARTED with approved exact read parameters; protected metadata flows through the trusted result seam. Saved pages never open disk and the non-partition crash bridge never enters a probe."
+    },
+    "src/task/context.ts": {
+      "from": "fc1c8176d88afafac56d4eb0a4dfb9e796625aca69bcaf8d818196f27d54303a",
+      "to": "bdd2c70a9d6f9025e8fc4a53234c85ec8480d60385edc1800f0e42df00bba8ef",
+      "correspondence": "Optional host reading routes are assignment metadata; the old two-room fixture has no applicable route."
+    },
+    "src/task/discussion.ts": {
+      "from": "f2055caf0933b1a02985c6d7d5a3b307e17f525f3ea075e7e1beb6643975c230",
+      "to": "07c4ee0d8d7da4727349b15898e19a1e13a0d25b2d6849df2892751d00fa468a",
+      "correspondence": "Exhausted read-path settlement concerns partition reports; the finite effect witness and process bridge do not create a discussion."
+    },
+    "src/task/document-read.ts": {
+      "from": "6e679b8eb44c952cd4a6cc79999098edd0a2b66f6a459ac6d7c80b09c3675e84",
+      "to": "c26c9bc4be83d36beab09412db6242158358b913ff53277acbbde1b35a7bd792",
+      "correspondence": "Verified URL/path selection changes Yuque scopes only; the old foreign process command and lease projection remain unchanged."
+    },
+    "src/task/evidence.ts": {
+      "from": "b0cc19c115a70dd3c88acec53aefeee5e5ca789761f4ca52960d7a805e45da5b",
+      "to": "be867fcc1af22560771c7cf26a31e333ef05ac8d471ac75c39afba79b4656823",
+      "correspondence": "Restores authorized saved pages into requests by pure projection, without exercising start, workspace I/O, or checkpoint writing."
+    },
+    "src/task/lifecycle.ts": {
+      "from": "25e42986d8a76b0e73de583dc727684b0bd03322afe92a33c419c2f23f834210",
+      "to": "83e5d8037d12af49c9e886c697587fa349e5d86175da603af10793e07a99bc8a",
+      "correspondence": "New PATH claim/defer transitions require a live map partition and no physical operation at defer. They are unreachable from the effect slice."
+    },
+    "src/task/map-queue.ts": {
+      "from": "83c7a5ddc7bb752a26c21e4bcdd10d923c11d3524003c59bc22748a6417b3e7f",
+      "to": "d0325fe805b28c75efa3c3ad9263226b4bf60862cc95aa469ee55eb7eb7e2b12",
+      "correspondence": "Queue retries and exact partition fate run only with a live map plan, which the finite domains and real bridge do not include."
+    },
+    "src/task/map-reduce-capacity.ts": {
+      "from": "69fccb4b62b91b244f9b2da434462aacad6ea78a84bb3af7372a5e5a117755d5",
+      "to": "0871f09176e401e488a596e7e22a3dafc5df830243583f25396ab53e207aae4c",
+      "correspondence": "Deferral frees a logical map slot, independent of the physical workspace lease retained in the original model."
+    },
+    "src/task/map-scheduling.ts": {
+      "from": "6070c9efc80b4814926d1ea340a390b8e8e0efbce30eaf81acd3aa8a09d5ffd5",
+      "to": "11f5aa698d8e78c6d9c76313a088cca7ec72abf55e647e14a541303e8ceed4f4",
+      "correspondence": "Method invalidation and shared route diagnosis project trusted results; neither grants local execution rights or changes physical lease status."
+    },
+    "src/task/model-network.ts": {
+      "from": "3e8393a90fc32de8ad71c8043b036b8c04eee5da2acc3d6456fd1088ccdaa684",
+      "to": "771e739fe87b133d79073eecd5529b44ac356a2b7226ca50815f3c54abeb4c32",
+      "correspondence": "Map capacity handles read-route waits with the existing slot model. No new transport wait is produced by the fixed effect fixture."
+    },
+    "src/task/policy.ts": {
+      "from": "8bb293c34cb770f8274ea64016125b4d21b9d4ea137154df39f291d00dca9a4d",
+      "to": "b3db083330053963ab1f7ddf7be7da1199d66f52723d3d261d456a9d266fdada",
+      "correspondence": "Existing local operation guards remain authoritative. New read-claim guards only govern map readiness, original workspace claim and session gates remain."
+    },
+    "src/task/tool-loop.ts": {
+      "from": "dbc81f1681444e89439513cecc8a73db655a48347e4c0206bacf89d3257256d1",
+      "to": "d2bddac084cddabb1eddf0304f25b02209a9e29a873014d1aa980b53c5821bcf",
+      "correspondence": "Optional trusted Web settlement carries bounded input and consumed request identity. The old local-effect graph and bridge issue no Web lookup, and standard tool-loop observations follow the old path."
+    },
+    "src/task/reducer.ts": {
+      "from": "510948fcea5016007fe588a66995e651ec5682cd2474077d54bb405d47357b7f",
+      "to": "8d34eb737cb5a0db2d5e81005f967a52954a4efd246d5606350390c4d9f10248",
+      "correspondence": "LOCAL_RESULT/RECONCILE must settle certainty and pass the original local guards before observing route metadata in the same transaction. Local checkpoint consumption and lease release are unaffected."
+    },
+    "src/task/scheduling.ts": {
+      "from": "0ed48e64821a0a41ee90a6e451e82002eef9e531663e54eb18a12af6ba367ed5",
+      "to": "3a0499712f6341cd1a49f92e1552379ba605a89d6d9c28277b0816e865a10d1b",
+      "correspondence": "Read-prerequisite wakeup adds positive readiness scheduling for map probes only; no changes to original journal settlement or logical launch."
+    },
+    "src/task/tool-guidance.ts": {
+      "from": "a1205a8c6c575d224ba95a7bca9e866eda53e212dbdd3d41c59242d566e4d05f",
+      "to": "b34f2ee02253e3f1955fa2f3c17a85a14667e4e1dfef7862eeec377d75fa6fd9",
+      "correspondence": "Pending-authorization hint is read-only projection and does not grant an operation, session or lease."
+    },
+    "src/task/tool-knowledge.ts": {
+      "from": "43ba0feaa172fea0d5f330f164a2e0d989be1c813f5c6ed8165097f64efee4d6",
+      "to": "2c8b8369f44300af0c5bdc0d85dd1ad313c66f2f0bdbf487a838ab6adcc182dd",
+      "correspondence": "Verified read recommendation tests exact mapping, without modifying original operation state."
+    },
+    "src/task/tool-recovery.ts": {
+      "from": "4b25ac143602ca1c1c4369e0c8e8bce252077d370f36845c70b9d4414d401456",
+      "to": "78c874b54d724da3136b1711ee2dd718e4eecef7342ba22b1d9a4effdf2cf636",
+      "correspondence": "Adds a sanitized stable rate-limit label only."
+    },
+    "src/tool-inventory.ts": {
+      "from": "04c22a6ded78fee8daf489eed1948b08e6a1cfd97ae82a8b69f9f6a71a377a96",
+      "to": "07175e6feed90fc0988555689b68979695a61b8c3e4d421a976b56f244fbe354",
+      "correspondence": "Optional host path metadata only; snapshot methods do not change a running operation or hold a lease."
+    },
+    "src/types.ts": {
+      "from": "2181ab7433fb1353e4917b27886d2dae88de236c0d76051662c719cb3f7be7d6",
+      "to": "d82d7ebbde0e3bae12d15f5728062c012de8a651bf6447bb7de2e81a2b73c5a5",
+      "correspondence": "Optional path state and host-only event contracts extend task snapshots without changing the old local receipt or journal representation."
+    },
+    "src/web-tools.ts": {
+      "from": "dc5b87b04ecccff132d5ca2ab2f976a6864a86c17b7cbf5843b72c6bc2b440b0",
+      "to": "f305909e95af6c926b7c82e2e93a3ccde029a06096090301ba56dedf14092cb2",
+      "correspondence": "Only actual Web status/transport can report a path observation before SDK header loss. Old process bridge has no Web lookup and resolved Web HTTP outcomes cannot release a local lease."
+    },
+    "src/web/service.ts": {
+      "from": "08de15ae7f6b608c6bd18058f9e45c5b323a479cad226249db2b44322b06c8d8",
+      "to": "82e70bae2644c333b73a663573290b7eaca10e82eb8c77448869b40820224f4d",
+      "correspondence": "Uncertain process reconciliation now calls trusted recordLocalReadResult instead of send. Both converge on the same dispatch and original session/receipt/lease transaction."
+    },
+    "tests/local-tools-fixture.ts": {
+      "from": "2ae1c36e0b95b6fbf9aa8729a70e32c263697618ea663825bf83753ed2a373f4",
+      "to": "5a7dafb848d30ea1f49c636ddada3112ce0aba06c645406297d0a4be683b14db",
+      "correspondence": "Added optional model context cap for KEJ-117; original effect fixture leaves it unset."
+    },
+    "scripts/local-operations.ts": {
+      "from": null,
+      "to": "f56e822dbd18435f919614260217d90e42cf1c608b5becc6851ef8348e570e7e",
+      "correspondence": "Sibling CLI reconciliation entry also reaches the same trusted dispatch; pinned as an additional reviewed settlement caller."
+    },
+    "src/retry-after.ts": {
+      "from": null,
+      "to": "aff81fb18411cf098583da561d7c60d1018897146d6582b24825d92b15139471",
+      "correspondence": "New pure parser dependency shares HTTP header handling. It changes no local-effect state."
+    },
+    "src/task/read-prerequisite.ts": {
+      "from": null,
+      "to": "44fe55cb3f3d8fb598b51049193f75263f20d6fed82e9b3610882eaef802bb9e",
+      "correspondence": "New bounded map state routes delayed read replay only while a live eligible partition owns the path. Unknown physical results cannot support readiness; after paid unknowable Web dispatch recovery exhausts without committing another execution request."
+    },
+    "src/work-failure.ts": {
+      "from": null,
+      "to": "88de233dd9ce2c89b63dd7b4229921448c4269d93b95b8e997e2b9fe028d1c92",
+      "correspondence": "WorkFailure moved out of the runner to avoid a module cycle; object shape and callers remain compatible."
+    },
+    "src/yuque-cli.ts": {
+      "from": null,
+      "to": "5f636cd6fc2ad69b10916c92f76593a5dd8c6275341e2e1f1bc119d9f6db2425",
+      "correspondence": "New bounded pure matcher/classifier for the opted-in Yuque read action; non-Yuque effects follow their original path."
+    },
+    "tests/local-effect-crash-fixture.ts": {
+      "from": "15ff21e0b3b942d469a731338048c3fe6c8881e8f5e1f7ee4d23d305f4e6b822",
+      "to": "5b198207b2c565854522f29dd91ab9e08e1857091c1206ca32facc1f8968ca50",
+      "correspondence": "Use the trusted host result wrapper for actual reconciled and late process receipts. Reconciliation must settle the saved original effect; a stale stopped completion must reach the old LOCAL_SESSION_MISMATCH guard. Preserve existing process, lease, publication and restart assertions."
+    }
+  },
+  "firstCorrespondenceRun": {
+    "status": "blocked",
+    "reason": "restored replay subprocess exceeded the 90 second guard while concurrent checks were running",
+    "evidence": "/workspace/scratch/ci-local-effects/proof"
+  },
+  "verification": {
+    "status": "verified",
+    "sourceCommit": "5de9db1603b3b54ef3e49a5ec9eff9c5c8dd30e7",
+    "evidence": "/workspace/scratch/ci-local-effects/isolated-temp",
+    "runtimeSeconds": 225.584,
+    "steps": 24,
+    "modelStates": 108,
+    "labeledEdgesPerStore": 282,
+    "stores": [
+      "memory",
+      "sqlite"
+    ],
+    "sourceNegativeControls": 8,
+    "realProcessBridges": 7,
+    "readbackArtifacts": 298,
+    "cleanup": {
+      "scratchRemoved": true,
+      "coveredFilesUnchanged": true
+    },
+    "readerControls": {
+      "evidence": "/workspace/scratch/ci-local-effects/reader-controls",
+      "cases": 6,
+      "cleanup": {
+        "scratchRemoved": true,
+        "sourceEvidenceUnchanged": true
+      }
+    },
+    "postControlsReadback": "verified",
+    "temporaryFiles": "isolated /dev/shm directory under shared-host contention; retained evidence is in the workspace. Process tests do not claim physical disk or power-loss persistence.",
+    "syncCommitAdvanced": true
+  },
+  "synchronization": {
+    "productCommit": "5de9db1603b3b54ef3e49a5ec9eff9c5c8dd30e7",
+    "scope": "LocalEffects only. The product commit and the reviewed verification fixture are bound separately by their file hashes.",
+    "metadataOnly": true,
+    "producerReexecutedForMetadataAdvance": false,
+    "retainedProofSyncCommit": "0bb7977a280ea54f5128546a3c916c736badcdf0",
+    "retainedProofUnchanged": true,
+    "postMetadataReadback": "verified (298 retained artifacts)"
+  }
+}

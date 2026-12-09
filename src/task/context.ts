@@ -15,6 +15,7 @@ export function createTaskContext(input: TaskInput): TaskContext {
     if (input.skillCatalogId) c.skillCatalogId = input.skillCatalogId;
     if (input.history) c.history = input.history;
     if (input.executionMemory) c.executionMemory = structuredClone(input.executionMemory);
+    if (input.readingPaths?.length) c.readingPaths = structuredClone(input.readingPaths);
     if (input.sourceArtifact) {
       c.sourceArtifact = structuredClone(input.sourceArtifact);
       if (input.sourceArtifact.purpose !== 'extract') {

@@ -100,7 +100,9 @@ async function workspace() {
       const result = await runtime.execute(work, claim.operation, new AbortController().signal, metadata => {
         assert(engine.send(room, task, { id: `started-${suffix}`, at: 0, type: 'LOCAL_STARTED', intentId: work.id, operationId: op.id, sessionId: claim.operation!.sessionId!, ...metadata }).ok);
       });
-      assert(engine.send(room, task, { id: `result-${suffix}`, at: 0, type: 'LOCAL_RESULT', intentId: work.id, operationId: op.id, sessionId: claim.operation.sessionId!, ...result }).ok);
+      const receipt = engine.recordLocalReadResult(room, task, { id: `result-${suffix}`, at: 0, type: 'LOCAL_RESULT',
+        intentId: work.id, operationId: op.id, sessionId: claim.operation.sessionId!, ...result });
+      assert(receipt.ok, receipt.code);
       return result;
     };
     if (process.env.PREPARATION_EXPECT_CHANGE === 'yes') {

@@ -1,4 +1,3 @@
-import type { LocalRuntime } from './local-runtime.js';
 import type { Intent, TaskContext } from './types.js';
 import { classifyCliFailure } from './cli-failure.js';
 import { acquisitionForOperation } from './resource-acquisition.js';
@@ -15,7 +14,6 @@ export interface CliReadiness {
   sourceOperationIds: string[];
   inventoryObservation?: { catalogVersion: string; observedAt: number; path?: string };
 }
-type Recommendations = ReturnType<LocalRuntime['recommendTools']>;
 const record = (value: unknown): Record<string, unknown> => value && typeof value === 'object' && !Array.isArray(value)
   ? value as Record<string, unknown> : {};
 function savedEntryVersions(entries: unknown, automatic: boolean): Map<string, string> {
@@ -102,15 +100,3 @@ export function withToolInventoryReadiness(c: TaskContext, work: Intent, snapsho
 }
 
 export type ToolInventoryView = ReturnType<typeof withToolInventoryReadiness>;
-
-/** Project settled host facts only. Metadata matching never probes programs or reads credentials. */
-export function withCliReadiness(c: TaskContext, work: Intent, recommendations: Recommendations) {
-  const sources = readinessSources(c);
-  const entries = recommendations.cli.candidates.map(candidate => ({ ...candidate,
-    readiness: readiness(c, work, candidate, recommendations.cli.catalogVersion, candidate.execution ?? 'sandbox', sources) }));
-  const unavailable = (entry: typeof entries[number]) => entry.readiness.installation === 'not_found'
-    || entry.readiness.authentication === 'required' || entry.readiness.authorization === 'denied';
-  return { ...recommendations, cli: { ...recommendations.cli,
-    candidates: entries.filter(entry => !unavailable(entry)), unavailableCandidates: entries.filter(unavailable),
-    executionAuthority: false as const, currentWorkId: work.id } };
-}

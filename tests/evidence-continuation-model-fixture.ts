@@ -169,7 +169,9 @@ function verifySourceAuthorization() {
 
 function verifyStrictFieldsAndStop() {
   const model = modelWithCapture();
-  assert.equal(model.send({ type: 'LOCAL_REQUEST', ...localRequest(model, 'mixed', { ...nextPage, cursor: null }) }).code, 'INVALID_LOCAL_REQUEST');
+  // Model a malformed wire request at the runtime validation boundary.
+  const mixed = { ...nextPage, cursor: null } as unknown as LocalAction;
+  assert.equal(model.send({ type: 'LOCAL_REQUEST', ...localRequest(model, 'mixed', mixed) }).code, 'INVALID_LOCAL_REQUEST');
   const before = model.c.usage.ordinary;
   const pending = localRequest(model, 'stopped', nextPage);
   assert(model.send({ type: 'LOCAL_REQUEST', ...pending }).ok);

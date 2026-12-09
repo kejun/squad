@@ -1,6 +1,8 @@
 # 界面样式规范与检查
 
-Gherkin 负责行为验收；本文件承接静态视觉约定。调整这些约定时同步样式与相关检查，无需为颜色、字号、装饰或等高要求新增场景和状态。涉及操作可用性、可访问名称、键盘、焦点、响应式遮挡或状态变化时，仍按 `AGENTS.md` 的行为工作流处理。
+本文件承接静态视觉约定。调整颜色、字号、装饰或等高等纯样式要求时，同步样式与相关检查即可。操作可用性、可访问名称、键盘、焦点、响应式遮挡或状态变化仍由 Gherkin 验收，并按[功能变更工作流](development-workflow.md)处理。
+
+Avoid unnecessary secondary labels and descriptions. Let the layout do the explaining.
 
 | 约定 | 实现来源 | 自动检查 |
 | --- | --- | --- |

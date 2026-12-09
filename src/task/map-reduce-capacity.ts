@@ -2,6 +2,7 @@ import type { TaskContext } from '../types.js';
 import { maximumMapPartitions } from '../budget-defaults.js';
 import { processingWindow, workInCleanup } from './resilience.js';
 import { modelNetworkDeferred } from './model-network.js';
+import { readPrerequisiteDeferred } from './read-prerequisite.js';
 
 export function mapQueueWindowDeadline(c: TaskContext): number {
   const { hardDeadline, repairDeadline } = processingWindow(c);
@@ -11,7 +12,8 @@ export function mapQueueWindowDeadline(c: TaskContext): number {
 /** Only the host selects members; this is the shared planning and dispatch resource view. */
 export function availableMapReduceMembers(c: TaskContext) {
   const busy = new Set(c.intents.filter(work => work.kind !== 'cancel'
-    && !workInCleanup(c, work) && !modelNetworkDeferred(work) && ['pending', 'inflight', 'uncertain'].includes(work.status)).map(work => work.target));
+    && !workInCleanup(c, work) && !modelNetworkDeferred(work) && !readPrerequisiteDeferred(work)
+    && ['pending', 'inflight', 'uncertain'].includes(work.status)).map(work => work.target));
   return c.config.bots.filter(bot => bot.id !== c.owner && !busy.has(bot.id));
 }
 

@@ -145,7 +145,10 @@ class CloseoutRecoveryFixture {
         const request = JSON.parse(String(init?.body)) as { messages: { role: string; content: string }[] };
         const materials = request.messages.filter(message => message.role === 'user').map(message => JSON.parse(message.content));
         assert(materials.some(value => value.type === 'evidence_read_limit' && value.schema));
-        assert(materials.some(value => value.type === 'saved_evidence_page' && value.sourceOperationId === this.sourceId && value.text === body));
+        const page = materials.find(value => value.type === 'saved_evidence_page' && value.sourceOperationId === this.sourceId)
+          ?? materials.find(value => value.type === 'local_tool_result' && value.code === 'EVIDENCE_PAGE'
+            && value.data?.evidence?.sourceOperationId === this.sourceId)?.data;
+        assert.partialDeepStrictEqual(page, { text: body, offset: 0, end: Array.from(body).length, nextCursor: null });
         if (!hold) return modelResponse({ type: 'answer', text: realAnswer });
         this.requestStarted.resolve();
         // Deliberately ignore abort like a provider that raced cancellation.

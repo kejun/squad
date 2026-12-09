@@ -4,7 +4,8 @@ import { pinnedSource, requiredResources, sameResourceIdentity, savedAcquisition
 import { partitionContract, resourceInReadingScope, routeObservation, type LearnedReadRoute, type ReadFailureObservation,
   type ReadRefutation, type ReusablePartition,
   type TaskExecutionMemory } from './task/execution-memory.js';
-import { mapConfigurationKey, partitionResources } from './task/map-scheduling.js';
+import { mapConfigurationKey } from './task/map-scheduling.js';
+import { partitionResources } from './task/partition-resources.js';
 import type { TaskContext, TeamConfig } from './types.js';
 import type { ToolInventorySnapshot } from './tool-inventory.js';
 

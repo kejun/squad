@@ -4,10 +4,10 @@ import { maximumTimeoutMs } from './budget-defaults.js';
 import { cliOutputTruncated } from './cli-output.js';
 import { deliveryObservations, initialModelRequestId, publishObservation, type ExecutionObservation, type MeasurementSink, type ModelObservation } from './measurement.js';
 import { readSavedArtifact, readSavedEvidence } from './evidence-reader.js';
-import { canReadSourceWork, deliveryCheckEvidence, deliveryEvidence, evidenceIndex, inheritedEvidencePages, savedEvidencePageForModel, savedWebCapture,
+import { canReadSourceWork, currentEvidencePages, deliveryCheckEvidence, deliveryEvidence, evidenceIndex, inheritedEvidencePages, savedCommandOutput, savedEvidencePageForModel, savedWebCapture,
   selectEvidenceReadPosition, unreadEvidenceAlternative } from './task/evidence.js';
 import { evidencePageStallLimit, readFinalizationReason, readStallDeadline, type ReadFinalization, type ReadProgress } from './task/read-progress.js';
-import { nextToolCallId, type SavedWebPage } from './task/tool-loop.js';
+import { nextToolCallId, type SavedWebPage, type WebReadPrerequisite } from './task/tool-loop.js';
 import { recoverableWebFailure, webRecoveryExhausted } from './task/tool-recovery.js';
 import { toolLoopInputKey, toolLoopOutput } from './tool-loop-fingerprint.js';
 import { sharedToolKnowledge } from './task/tool-knowledge.js';
@@ -21,21 +21,25 @@ import type { ToolInventoryView } from './cli-readiness.js';
 import { projectModelToolInventory } from './tool-inventory-projection.js';
 import type { CliDescription } from './cli-discovery-usage.js';
 import { hostEvidenceReference, observeResourceAcquisition, requiredResources, requiredSourceCoverage, resourceIdentity, sameResourceIdentity, savedAcquisitions,
-  unavailableWebEvidenceIds, verifiedResourceAcquisition, yuqueLoginRedirect, type HostAcquisition } from './resource-acquisition.js';
+  unavailableWebEvidenceIds, verifiedResourceAcquisition, webAcquisitionError, yuqueLoginRedirect, type HostAcquisition } from './resource-acquisition.js';
 import { deliveryCheckMaterials } from './delivery-check-delta.js';
-import { acceptanceCriteria, checkCitationSources, judgmentsDiagnostic, validCriterionJudgments, type CheckDiagnostic, type CheckMaterials, type CriterionJudgment } from './delivery-acceptance.js';
+import { acceptanceCriteria, checkCitationSources, judgmentsDiagnostic, validCriterionJudgments, type CheckMaterials, type CriterionJudgment } from './delivery-acceptance.js';
 import { deliveryValidationOperation, deliveryVerificationEvidence, deliveryVerificationProblem, type DeliveryVerificationPlan } from './task/verification.js';
 import { evidenceArtifactSaveReady, hostRetrySourceAllowed, isSavedRead, localParentProblem, localAwaitingApproval, localEnabled, localPhysicalPending, type GatewayBinding, type LocalAction, type LocalCheckpoint, type LocalMessage, type LocalOperation, type LocalToolResult } from './local-operation.js';
 import type { LocalRuntime } from './local-runtime.js';
 import type { CoordinationView } from './coordination-view.js';
 import { LocalToolError, type SkillPage } from './local-skills.js';
 import type { TeamEngine } from './engine.js';
-import type { Artifact, ArtifactDraft, Candidate, Decision, DeliveryFinding, InputIntentSpec, InputReference, Intent, ModelOutputIssue, TaskContext, TaskEvent, ToolFailureFeedback, WebToolKind } from './types.js';
+import type { Artifact, ArtifactDraft, Candidate, Decision, DeliveryFinding, InputIntentSpec, InputReference, Intent, ModelOutputIssue, TaskContext, TaskEvent, ToolFailureFeedback } from './types.js';
 import { inputIntentSchema, validInputIntent } from './input-intent.js';
 import { validArtifactDrafts, validSummary } from './presentation.js';
 import { stageStepSchema, type StageStep } from './task/stages.js';
 import { findSkills, SkillSearchFailure, type FoundSkill, type SkillSearchTransport } from './skills.js';
-import { CloudflareWebTools, renderWebFetchPage, validWebFetchInput, validWebSearchInput, webSearchResultLimit, windowSavedWebCapture, type WebTools } from './web-tools.js';
+import { CloudflareWebTools, renderWebFetchPage, validWebFetchInput, validWebSearchInput, WebReadPathFailure, webSearchResultLimit, windowSavedWebCapture, type WebTools } from './web-tools.js';
+import { partitionReadPathProblem, readPrerequisiteFailureReason, validReadPrerequisiteObservation, type WebReadProbe } from './task/read-prerequisite.js';
+import { WorkFailure } from './work-failure.js';
+
+export { WorkFailure };
 
 export type WorkOutput =
   | { type: 'interpretation'; spec: InputIntentSpec }
@@ -95,6 +99,7 @@ export interface WorkScope {
   webFetch: WebTools['fetch'];
   /** Settled receipts for request projection. Absent scopes keep the original tool text. */
   receiptSources?(options?: { includeCoverage: boolean }): { operations: readonly LocalOperation[]; acquisitions: readonly HostAcquisition[];
+    evidencePages?: readonly LocalOperation[];
     inheritedPages?: readonly LocalOperation[];
     assignedWebAcquisitions?: readonly HostAcquisition[];
     unavailableEvidenceIds?: readonly string[];
@@ -103,15 +108,14 @@ export interface WorkScope {
   readCheckEvidence?(): CheckMaterials['evidence'] | undefined;
 }
 
-export class WorkFailure extends Error {
-  constructor(message: string, readonly transient = false, readonly resultUncertain = false, readonly checkDiagnostic?: CheckDiagnostic,
-    readonly code?: string) { super(message); }
+export class ReadPrerequisiteWait extends WorkFailure {
+  constructor(readonly key: string) { super('READ_PREREQUISITE_WAIT', false, false, undefined, 'READ_PREREQUISITE_WAIT'); }
 }
 export class ModelNetworkFailure extends WorkFailure {
   constructor(message: string, readonly recovery: Pick<Extract<TaskEvent, { type: 'MODEL_NETWORK_WAIT' }>,
     'stage' | 'code' | 'retryAfterMs' | 'checkpoint'>) { super(message, true, false, undefined, recovery.code); }
 }
-export function evidenceCloseoutOutput(work: Intent, scope: Pick<WorkScope, 'receiptSources' | 'readFinalization'>): WorkOutput {
+export function evidenceCloseoutOutput(work: Intent, scope: Pick<WorkScope, 'receiptSources' | 'readFinalization'>, contextGap?: string): WorkOutput {
   const sources = scope.receiptSources?.();
   const unavailable = new Set(sources?.unavailableEvidenceIds);
   const receipts = [...(sources?.inheritedPages ?? []), ...(sources?.operations ?? [])].filter(op => op.status === 'succeeded' && op.result?.ok
@@ -127,7 +131,8 @@ export function evidenceCloseoutOutput(work: Intent, scope: Pick<WorkScope, 'rec
       continue;
     }
     const boundary = data.atSourceEnd === true ? `，该来源末尾为 ${coverage.totalCodePoints ?? coverage.end} 码点`
-      : data.atSavedBoundary === true ? '，已到保存末尾，原文边界待核验' : '';
+      : savedCommandOutput(data)?.atOutputEnd ? '，已到命令输出末尾，原文边界待核验'
+        : data.atSavedBoundary === true ? '，已到保存末尾，原文边界待核验' : '';
     measured.push(`${op.id}（已核对码点 [${coverage.start}, ${coverage.end})${boundary}）`);
   }
   const acquisitions = (sources?.acquisitions ?? []).filter(verifiedResourceAcquisition).map(item => item.id);
@@ -136,7 +141,7 @@ export function evidenceCloseoutOutput(work: Intent, scope: Pick<WorkScope, 'rec
   const stopped = cause === 'toolCallRepeated' ? '工具调用反复使用同一操作，已停止。'
     : cause === 'toolCallOscillation' ? '工具调用反复在相同路线间切换，已停止。'
     : cause === 'toolCallStalled' ? '连续工具调用没有取得新进展，已停止。' : '证据读取已停止。';
-  const reason = stopped + '未覆盖或无法核实的范围仍待核验。'
+  const reason = stopped + (contextGap ?? '未覆盖或无法核实的范围仍待核验。')
     + (refs.length ? `可用回执：${refs.join('、')}。` : '目前没有可用的正文回执。');
   if (work.kind === 'assistance') return { type: 'answer', text: reason, status: refs.length ? 'partial' : 'failed' };
   if (work.kind === 'owner') return { type: 'blocked', reason };
@@ -148,7 +153,8 @@ export function evidenceCloseoutOutput(work: Intent, scope: Pick<WorkScope, 'rec
   throw new WorkFailure(reason);
 }
 
-type ToolLoopProjection = { value: unknown; options?: Parameters<typeof toolLoopOutput>[1]; managedFailure?: true; savedWebPage?: SavedWebPage };
+type ToolLoopProjection = { value: unknown; options?: Parameters<typeof toolLoopOutput>[1]; managedFailure?: true;
+  savedWebPage?: SavedWebPage; webPrerequisite?: WebReadPrerequisite };
 
 function cliEffectIdentities(operation: LocalOperation): string[] {
   if (operation.action.type !== 'runCli' || !['succeeded', 'failed', 'cancelled'].includes(operation.status)) return [];
@@ -403,7 +409,7 @@ export class WorkRunner {
         const code = admitted.duplicate ? 'TOOL_CALL_ALREADY_ADMITTED' : admitted.code;
         throw new WorkFailure(code, false, false, undefined, code);
       }
-      const settle = (after: Intent, { value, options, managedFailure, savedWebPage }: ToolLoopProjection) => {
+      const settle = (after: Intent, { value, options, managedFailure, savedWebPage, webPrerequisite }: ToolLoopProjection) => {
         const progress = !managedFailure && (options?.progress === true || (after.readProgress?.advances ?? 0) > (before.readProgress?.advances ?? 0));
         const evidenceWithoutProgress = tool === 'readEvidence' && !progress;
         const stall = after.readProgress?.evidencePageStall;
@@ -413,7 +419,7 @@ export class WorkRunner {
           ?? { digest: createHash('sha256').update(`unavailable-tool-output:${callId}`).digest('hex'), useful: false, progress };
         return this.engine.observeToolCall(roomId, taskId, work, callId, {
           ...observation, ...(managedFailure ? { managedFailure } : {}), ...(evidenceAlternate ? { evidenceAlternate: true } : {}),
-          ...(savedWebPage ? { savedWebPage } : {}),
+          ...(savedWebPage ? { savedWebPage } : {}), ...(webPrerequisite ? { webPrerequisite } : {}),
         });
       };
       let result: T;
@@ -421,13 +427,21 @@ export class WorkRunner {
       catch (error) {
         if (!this.detached && !controller.signal.aborted && work.replay !== 'unsafe' && !(error instanceof WorkFailure && error.resultUncertain)) {
           const after = currentWork();
-          const webFailure = (tool === 'web_fetch' || tool === 'web_search')
-            && lastWebRequest?.callId === callId && error instanceof WorkFailure ? recoverableWebFailure(tool, error.message) : undefined;
+          const webRequest = lastWebRequest?.callId === callId ? lastWebRequest : undefined;
+          const webFailure = webRequest && error instanceof WorkFailure ? recoverableWebFailure(webRequest.invocation.type, error.message) : undefined;
           if (!localPhysicalPending(after)) {
+            const probe = after.readPrerequisiteRetry;
+            const activeProbe = webRequest && probe?.status === 'probing' && probe.probeRequestId === webRequest.id ? probe : undefined;
+            const webPrerequisite: WebReadPrerequisite | undefined = webRequest && webFailure && after.payload.partition
+              && error instanceof WebReadPathFailure && (!activeProbe || activeProbe.key === error.diagnostic.key)
+              ? { ...error.diagnostic, operationId: webRequest.id, webRequest: webRequest.invocation }
+              : webRequest && activeProbe ? { key: activeProbe.key, kind: 'unconfirmed', operationId: webRequest.id } : undefined;
             const settled = settle(after, { value: { failed: true, code: webFailure ?? (error instanceof WorkFailure ? error.code : undefined) ?? 'TOOL_CALL_FAILED' },
-              options: { useful: false }, ...(webFailure ? { managedFailure: true } : {}) });
-            if (webFailure && settled.ok && lastWebRequest?.callId === callId)
-              settledWebFailure = { id: lastWebRequest.id, tool: lastWebRequest.tool, code: webFailure };
+              options: { useful: false }, ...(webFailure || error instanceof ReadPrerequisiteWait ? { managedFailure: true } : {}),
+              ...(webPrerequisite ? { webPrerequisite } : {}) });
+            if (settled.ok && webPrerequisite && webPrerequisite.kind !== 'unconfirmed') checkWebReadPath(webPrerequisite.key);
+            if (webFailure && settled.ok && webRequest)
+              settledWebFailure = { id: webRequest.id, tool: webRequest.invocation.type, code: webFailure };
           }
         }
         throw error;
@@ -443,12 +457,25 @@ export class WorkRunner {
     let skillSearchSequence = 0;
     let webSequence = 0;
     let repairSequence = 0;
-    let lastWebRequest: { id: string; tool: WebToolKind; callId: string } | undefined;
+    let lastWebRequest: { id: string; invocation: WebReadProbe; callId: string } | undefined;
     let settledWebFailure: (ToolFailureFeedback & { id: string }) | undefined;
+    let replaySearch: { input: string; result: Awaited<ReturnType<WebTools['search']>> } | undefined;
+    let replayFetch: { input: string; result: Awaited<ReturnType<WebTools['fetch']>> } | undefined;
+    const checkWebReadPath = (key: string) => {
+      const context = this.engine.view(roomId, taskId)!.context;
+      if (partitionReadPathProblem(context, currentWork(context), key, this.clock()))
+        throw new ReadPrerequisiteWait(key);
+    };
+    const settleWebProbe = (after: Intent, keys: readonly string[] | undefined): { webPrerequisite?: WebReadPrerequisite } => {
+      const retry = after.readPrerequisiteRetry;
+      return retry?.status === 'probing' && lastWebRequest && retry.probeRequestId === lastWebRequest.id
+        ? { webPrerequisite: { key: retry.key, kind: keys?.includes(retry.key) ? 'ready' : 'unconfirmed', operationId: lastWebRequest.id } } : {};
+    };
     const exhaustedWebFailure = () => new WorkFailure(
       `网页工具重选次数已用尽（TOOL_RECOVERY_EXHAUSTED，${currentWork().toolRecovery!.failures.at(-1)!.code}）`,
       false, false, undefined, 'TOOL_RECOVERY_EXHAUSTED');
-    const authorizeWeb = (capability: WebToolKind, signal: AbortSignal, route: readonly string[]) => {
+    const authorizeWeb = (invocation: WebReadProbe, signal: AbortSignal, route: readonly string[]) => {
+      const capability = invocation.type;
       signal.throwIfAborted();
       if (this.engine.config.webTools?.enabled === false) throw new WorkFailure('WEB_TOOLS_DISABLED');
       const requestId = `${capability}:${++webSequence}`;
@@ -458,7 +485,7 @@ export class WorkRunner {
         id: `request:${work.id}:${work.attempt}:${requestId}`, at: this.clock(),
         fence: { epoch: work.epoch, goalVersion: work.goalVersion } });
       if (!response.ok || response.duplicate) throw new WorkFailure(response.duplicate ? 'REQUEST_ALREADY_AUTHORIZED' : response.code);
-      lastWebRequest = { id: `request:${work.id}:${work.attempt}:${requestId}`, tool: capability, callId };
+      lastWebRequest = { id: `request:${work.id}:${work.attempt}:${requestId}`, invocation, callId };
       report({ phase: 'budget.authorized', requestId, category: capability });
       return lastWebRequest;
     };
@@ -523,31 +550,40 @@ export class WorkRunner {
       if (!validWebSearchInput(input)) throw new WorkFailure('invalid_web_search_input');
       const combined = AbortSignal.any([controller.signal, signal]);
       if (this.engine.config.webTools?.enabled === false) throw new WorkFailure('WEB_TOOLS_DISABLED');
-      const query = input.query.trim();
-      return runToolCall('web_search', { query, limit: Math.min(input.limit ?? webSearchResultLimit, webSearchResultLimit) }, true, async () => {
-        authorizeWeb('web_search', combined, [query]);
-        const result = await this.webTools.search(input, combined);
+      const args = { query: input.query.trim(), limit: Math.min(input.limit ?? webSearchResultLimit, webSearchResultLimit) };
+      const replay = replaySearch?.input === JSON.stringify(args) ? replaySearch : undefined;
+      if (replay) { combined.throwIfAborted(); replaySearch = undefined; return replay.result; }
+      return runToolCall('web_search', args, true, async () => {
+        this.webTools.readPrerequisiteKeys?.('web_search', args).forEach(checkWebReadPath);
+        authorizeWeb({ type: 'web_search', input: args }, combined, [args.query]);
+        const result = await this.webTools.search(args, combined, checkWebReadPath);
         combined.throwIfAborted();
         return result;
-      }, combined, result => ({ value: result.output, options: { kind: 'webSearch' } }));
+      }, combined, (result, after) => ({ value: result.output, options: { kind: 'webSearch' }, ...settleWebProbe(after, result.readyReadPaths) }));
     }, webFetch: async (input, signal) => {
       if (!validWebFetchInput(input)) throw new WorkFailure('invalid_web_fetch_input');
       const combined = AbortSignal.any([controller.signal, signal]);
       if (this.engine.config.webTools?.enabled === false) throw new WorkFailure('WEB_TOOLS_DISABLED');
-      const url = input.url.trim(), offset = input.offset ?? 0, format = input.format ?? 'auto';
+      const url = input.url.trim(), offset = Math.max(0, input.offset ?? 0), format = input.format ?? 'auto';
       const requestedResource = resourceIdentity({ kind: 'url', url });
-      const routeUrl = requestedResource?.kind === 'url' ? requestedResource.url.split('#', 1)[0]! : url;
-      return runToolCall('web_fetch', { url, offset, format }, true, async () => {
-        const request = authorizeWeb('web_fetch', combined, [routeUrl, format]);
-        if (offset > 0) {
+      const canonicalUrl = requestedResource?.kind === 'url' ? requestedResource.url : undefined;
+      const routeUrl = canonicalUrl?.split('#', 1)[0] ?? url;
+      const args = { url: canonicalUrl ?? url, offset, format };
+      const replay = replayFetch?.input === JSON.stringify(args) ? replayFetch : undefined;
+      if (replay) { combined.throwIfAborted(); replayFetch = undefined; return replay.result; }
+      return runToolCall('web_fetch', args, true, async () => {
+        if (offset > 0 && currentWork().readPrerequisiteRetry?.status !== 'probing') {
           const context = this.engine.view(roomId, taskId)!.context;
           const capture = savedWebCapture(context, currentWork(context), url, format);
           if (capture) {
+            authorizeWeb({ type: 'web_fetch', input: args }, combined, [routeUrl, format]);
             const output = windowSavedWebCapture(capture.output, capture.receipt.content, offset, capture.pageChars);
             return { output, text: renderWebFetchPage(output), hostEvidence: hostEvidenceReference(capture.receipt), savedPage: true as const };
           }
         }
-        const result = { ...await this.webTools.fetch(input, combined) };
+        this.webTools.readPrerequisiteKeys?.('web_fetch', input).forEach(checkWebReadPath);
+        const request = authorizeWeb({ type: 'web_fetch', input: args }, combined, [routeUrl, format]);
+        const result = { ...await this.webTools.fetch(input, combined, checkWebReadPath) };
         // Reserved provenance comes only from the receipt committed below.
         delete result.hostEvidence;
         delete result.savedPage;
@@ -557,7 +593,9 @@ export class WorkRunner {
           const page = result.output, capture = result.hostCapture;
           const content = capture?.content ?? page.content;
           const status = capture?.status ?? page.status;
-          const source = { input, output: page, ...(capture ? { hostCapture: capture } : {}) };
+          const webReadPaths = result.readyReadPaths?.filter(path => /^(web_fetch|web_egress):[a-f0-9]{64}$/.test(path)).slice(0, 8);
+          const source = { input, output: page, ...(capture ? { hostCapture: capture } : {}),
+            ...(webReadPaths?.length ? { webReadPaths } : {}) };
           const requestHash = createHash('sha256').update(JSON.stringify(source)).digest('hex');
           // The full body is saved in receipt.content. Keep the capture metadata and the separate page view.
           const { content: _body, ...metadata } = capture ?? page;
@@ -584,15 +622,15 @@ export class WorkRunner {
           result.hostEvidence = hostEvidenceReference(receipt);
         }
         return result;
-      }, combined, result => {
+      }, combined, (result, after) => {
         const evidence = result.hostEvidence;
         const status = evidence?.status;
         const options = { kind: 'webFetch' as const, context: requestedResource };
         const { offset, content } = result.output;
         if (evidence?.status === 'acquired' && content.length > 0)
-          return { value: result.output, options, savedWebPage: { evidenceId: evidence.evidenceId, start: offset, end: offset + content.length } };
-        if (status === 'acquired' || status === 'incomplete') return { value: result.output, options };
-        return { value: { status: status ?? 'unknown' }, options: { ...options, useful: false } };
+          return { value: result.output, options, savedWebPage: { evidenceId: evidence.evidenceId, start: offset, end: offset + content.length }, ...settleWebProbe(after, result.readyReadPaths) };
+        if (status === 'acquired' || status === 'incomplete') return { value: result.output, options, ...settleWebProbe(after, result.readyReadPaths) };
+        return { value: { status: status ?? 'unknown' }, options: { ...options, useful: false }, ...settleWebProbe(after, undefined) };
       });
     } };
     if (observeCoordination) Object.defineProperty(scope, 'coordinationView', { get: observeCoordination });
@@ -620,8 +658,10 @@ export class WorkRunner {
         const source = context.intents.find(item => item.id === receipt.workId);
         return !!source && canReadSourceWork(context, current, source, receipt.id);
       }) : [];
-      const inheritedPages = localEnabled(this.engine.config, current.target) ? inheritedEvidencePages(context, current) : [];
+      const canReadEvidence = localEnabled(this.engine.config, current.target);
+      const inheritedPages = canReadEvidence ? inheritedEvidencePages(context, current) : [];
       return { operations, acquisitions: savedAcquisitions(context, current.id),
+        ...(options && canReadEvidence ? { evidencePages: currentEvidencePages(context, current) } : {}),
         ...(inheritedPages.length ? { inheritedPages } : {}),
         ...(assignedWebAcquisitions.length ? { assignedWebAcquisitions } : {}),
         ...(unavailableEvidenceIds.length ? { unavailableEvidenceIds } : {}),
@@ -655,6 +695,7 @@ export class WorkRunner {
       return {};
     };
     let backfillAcquisitions = () => {};
+    let runLocalReadProbe: (() => Promise<void>) | undefined;
     let checkTools: Pick<LocalWorkTools, 'invoke' | 'resume'> | undefined;
     if (this.localRuntime) {
       const runtime = this.localRuntime;
@@ -728,6 +769,22 @@ export class WorkRunner {
         if (!localEnabled(this.engine.config, member.target) || !toolGuidanceAllowed(current, member, this.clock())) return undefined;
         return runtime.clean(projectModelToolInventory(current, member, runtime.toolInventory()));
       };
+      const enforceReadPath = (context: TaskContext, key: string) => {
+        if (partitionReadPathProblem(context, currentWork(context), key, this.clock())) throw new ReadPrerequisiteWait(key);
+      };
+      const claimCliReadPath = (action: LocalAction) => {
+        const path = runtime.readPrerequisitePath(action);
+        if (!path || work.kind !== 'assistance' || !work.discussionId) return;
+        const admission = this.engine.claimReadPrerequisitePath(roomId, taskId, work, path.key);
+        if (admission.code === 'READ_PREREQUISITE_WAIT' || admission.code === 'READ_PREREQUISITE_EXHAUSTED')
+          throw new ReadPrerequisiteWait(path.key);
+        if (!admission.ok && admission.code !== 'READ_PREREQUISITE_UNAVAILABLE') throw new WorkFailure(admission.code);
+      };
+      const deferAfterRead = (result: LocalToolResult) => {
+        const observation = result.data.readPrerequisite;
+        if (!validReadPrerequisiteObservation(observation) || observation.kind !== 'device_authorization') return;
+        enforceReadPath(this.engine.view(roomId, taskId)!.context, observation.key);
+      };
       const executeLocal = async (operationId: string, externalSignal: AbortSignal): Promise<LocalToolResult> => {
         const retryDeadline = currentWork().localOperations?.find(op => op.id === operationId)?.deadline;
         const remaining = Math.min(work.deadline ?? Infinity, retryDeadline ?? Infinity) - this.clock();
@@ -752,6 +809,7 @@ export class WorkRunner {
             if (completeCliReceipt(op)) persistCliAcquisitions(op);
             report({ phase: 'local.receiptRead', ...localCorrelation(op), readKind: 'receiptReplay',
               ...(op.action.type === 'readEvidence' ? evidenceCorrelation(op.result) : {}) });
+            deferAfterRead(op.result);
             return op.result;
           }
           if (retryDeadline !== undefined && this.clock() >= retryDeadline) return expireRetry();
@@ -769,6 +827,15 @@ export class WorkRunner {
             continue;
           }
           if (op.status !== 'queued') throw new WorkFailure('LOCAL_OPERATION_UNCERTAIN', false, true);
+          try { claimCliReadPath(op.action); }
+          catch (error) {
+            if (error instanceof ReadPrerequisiteWait) {
+              const rejected = send({ type: 'LOCAL_REJECTED', id: `local-read-wait:${op.id}`, at: this.clock(), intentId: work.id,
+                operationId: op.id, parentAttempt: op.parentAttempt, result: { ok: false, code: 'READ_PREREQUISITE_WAIT', data: {} } });
+              if (!rejected.ok) throw new WorkFailure(rejected.code);
+            }
+            throw error;
+          }
           const waitKey = op.resourceLeases?.length ? 'resources' : op.workspaceId;
           const generation = waitKey ? runtime.workspaceGeneration(waitKey) : 0;
           const claim = this.engine.claimLocal(roomId, taskId, work.id, op.id, work.attempt);
@@ -817,6 +884,11 @@ export class WorkRunner {
               if (metadata.hostRead && (metadata.hostRead.configVersion !== this.engine.config.version
                 || metadata.hostRead.toolVersion !== this.engine.config.toolVersion))
                 throw new LocalToolError('LOCAL_EXECUTION_REVOKED');
+              const path = runtime.readPrerequisitePath(operation.action);
+              if (path) {
+                const live = this.engine.view(roomId, taskId)!.context;
+                if (partitionReadPathProblem(live, currentWork(live), path.key, this.clock())) throw new LocalToolError('READ_PREREQUISITE_WAIT');
+              }
               const started = send({ type: 'LOCAL_STARTED', id: `local-start:${operation.sessionId}`, at: this.clock(),
                 intentId: work.id, operationId: operation.id, sessionId: operation.sessionId!, ...metadata });
               if (!started.ok) throw new LocalToolError(started.code);
@@ -856,8 +928,9 @@ export class WorkRunner {
           }
           // Preparation never spawned a process; even a concurrent stop can settle its claim safely.
         }
-        const response = send({ type: 'LOCAL_RESULT', id: `local-result:${op.sessionId}`, at: this.clock(),
-          intentId: work.id, operationId: op.id, sessionId: op.sessionId!, ...execution });
+        this.assertAttached();
+        const response = this.engine.recordLocalReadResult(roomId, taskId, { type: 'LOCAL_RESULT', id: `local-result:${op.sessionId}`, at: this.clock(),
+          intentId: work.id, operationId: op.id, sessionId: op.sessionId!, attempt: work.attempt, ...execution });
         let result = execution.result;
         if (response.ok && op.action.type === 'saveEvidenceArtifact') {
           result = currentWork().localOperations!.find(item => item.id === op!.id)!.result!;
@@ -883,10 +956,15 @@ export class WorkRunner {
         }
         if (op.hostRetryRequestId) { controller.signal.throwIfAborted(); externalSignal.throwIfAborted(); }
         else signal.throwIfAborted();
+        deferAfterRead(result);
+        if (result.code === 'READ_PREREQUISITE_WAIT') {
+          const path = runtime.readPrerequisitePath(op.action);
+          if (path) throw new ReadPrerequisiteWait(path.key);
+        }
         return result;
       };
       const invokeLocal = async (modelSelected: boolean, input: LocalAction | SkillInvocation | SkillDescription | CliDescription, messages: LocalMessage[],
-        signal: AbortSignal, requested?: (operationId: string) => void): Promise<LocalToolResult> => {
+        signal: AbortSignal, requested?: (operationId: string) => void, prerequisiteProbe = false): Promise<LocalToolResult> => {
         const combined = AbortSignal.any([controller.signal, signal]);
         combined.throwIfAborted();
         const current = this.engine.view(roomId, taskId)!.context, member = currentWork(current);
@@ -947,8 +1025,9 @@ export class WorkRunner {
               beginReadCloseout('evidenceProtocol');
               return result;
             }
-            action = selected;
+            if (!prerequisiteProbe) action = selected;
           }
+          claimCliReadPath(action);
           let operationId: string | undefined;
           const execute = async (): Promise<LocalToolResult> => {
             let op: LocalOperation;
@@ -990,6 +1069,22 @@ export class WorkRunner {
         try { return await runtime.withDocumentRead(routed, work, namespace, initial.goal, combined, () => invoke(joined)); }
         finally { if (key && !joined) activeDocumentCalls.delete(key); }
       };
+      runLocalReadProbe = async () => {
+        const member = currentWork();
+        const retry = member.readPrerequisiteRetry;
+        if (retry?.status !== 'probing' || !retry.probeOperationId || !retry.key.startsWith('cli:')) return;
+        const source = member.localOperations?.find(operation => operation.id === retry.probeOperationId);
+        if (source?.action.type !== 'runCli' || runtime.readPrerequisitePath(source.action)?.key !== retry.key)
+          throw new WorkFailure('语雀读取环境已变更，待复核设备授权', false, false, undefined, 'READ_PREREQUISITE_BINDING_CHANGED');
+        const checkpoint = member.localCheckpoint;
+        if (checkpoint?.pendingOperationId) {
+          await executeLocal(checkpoint.pendingOperationId, controller.signal);
+          return;
+        }
+        const notice: LocalMessage = { role: 'user', content: JSON.stringify({ type: 'saved_read_probe', sourceOperationId: source.id,
+          instruction: 'The host is retrying the same authorized read once after the device authorization wait.' }) };
+        await invokeLocal(false, source.action, [...checkpoint?.messages ?? [], notice], controller.signal, undefined, true);
+      };
       checkTools = { invoke: (...args) => invokeLocal(false, ...args), resume: executeLocal };
       Object.defineProperty(scope, 'localTools', { value: {
         get catalog() { return runtime.catalog(); }, get checkpoint() { return currentWork().localCheckpoint; },
@@ -1002,7 +1097,34 @@ export class WorkRunner {
         resume: executeLocal,
       } satisfies LocalWorkTools, enumerable: true });
     }
+    const runWebReadProbe = async () => {
+      const retry = currentWork().readPrerequisiteRetry;
+      if (retry?.status !== 'probing' || !retry.webRequest) return;
+      const probe = retry.webRequest;
+      try {
+        if ((probe.type === 'web_search' || retry.key.startsWith('web_egress:'))
+          && !this.webTools.readPrerequisiteKeys?.(probe.type, probe.input).includes(retry.key))
+          throw new WorkFailure('网页读取路径已改变，原探测无法继续', false, false, undefined, 'READ_PREREQUISITE_BINDING_CHANGED');
+        if (probe.type === 'web_search') {
+          const result = await scope.webSearch(probe.input, controller.signal);
+          replaySearch = { input: JSON.stringify(probe.input), result };
+          work.payload.webReadProbe = { type: probe.type, untrusted: true, text: result.text };
+        } else {
+          const result = await scope.webFetch(probe.input, controller.signal);
+          const code = webAcquisitionError(result.hostEvidence);
+          if (!code) replayFetch = { input: JSON.stringify(probe.input), result };
+          work.payload.webReadProbe = { type: probe.type, untrusted: true, hostEvidence: result.hostEvidence,
+            ...(code ? { ok: false, code } : { text: result.text }) };
+        }
+      } catch (error) {
+        if (error instanceof WorkFailure && error.transient && !error.resultUncertain)
+          throw new WorkFailure(error.message, false, false, error.checkDiagnostic, error.code);
+        throw error;
+      }
+    };
     const executeAdapter = async (): Promise<WorkOutput> => {
+      await runLocalReadProbe?.();
+      await runWebReadProbe();
       const local = scope.localTools;
       const pendingOperationId = local?.checkpoint?.pendingOperationId;
       // A recovered claim may settle or advance coverage before a new model request is needed.
@@ -1076,6 +1198,12 @@ export class WorkRunner {
     catch (error) {
       if (this.detached || error instanceof ExecutionDetached) { this.controllers.delete(executionKey); return true; }
       if (controller.signal.reason instanceof ApprovalSuspended) { this.controllers.delete(executionKey); return true; }
+      if (error instanceof ReadPrerequisiteWait && !controller.signal.aborted) {
+        const deferred = this.engine.deferReadPrerequisite(roomId, taskId, work, error.key);
+        if (deferred.ok) { this.controllers.delete(executionKey); return true; }
+        const reason = readPrerequisiteFailureReason(this.engine.view(roomId, taskId)!.context, error.key);
+        error = new WorkFailure(reason, false, false, undefined, deferred.code);
+      }
       if (error instanceof ModelNetworkFailure && !controller.signal.aborted) {
         const id = `model-network:${work.id}:${work.attempt}`;
         const failedAt = this.clock();
@@ -1095,7 +1223,8 @@ export class WorkRunner {
           return true;
         }
       }
-      const domainFailure = error instanceof WorkFailure && (error.code === 'TOOL_RECOVERY_EXHAUSTED' || !this.adapter.supportsReadFinalization && error.transient);
+      const domainFailure = error instanceof WorkFailure && (error.code === 'TOOL_RECOVERY_EXHAUSTED'
+        || error.code === 'READ_PREREQUISITE_EXHAUSTED' || !this.adapter.supportsReadFinalization && error.transient);
       if (work.kind !== 'tool' && !domainFailure && !controller.signal.aborted && !(error instanceof WorkFailure && error.resultUncertain) && !localPhysicalPending(currentWork())
         && scope.readFinalization?.()) {
         output = evidenceCloseoutOutput(work, scope);

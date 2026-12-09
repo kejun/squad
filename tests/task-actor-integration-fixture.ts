@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { EventEmitter, once } from 'node:events';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -80,26 +81,49 @@ export class LateAttemptRace {
   readonly calls: Intent[] = [];
   readonly first: Promise<boolean>;
   readonly next: Promise<boolean>;
+  readonly ready: Promise<void>;
   private releaseOld: (() => void) | undefined;
   private oldExtra: ((id: string) => void) | undefined;
   private currentSignal: AbortSignal | undefined;
   constructor(backend = 'Memory') {
     this.test = new ActorIntegration(backend);
     const { test } = this;
+    const provider = new EventEmitter();
+    const oldStarted = once(provider, 'old');
+    const currentStarted = once(provider, 'current');
     this.runner = new WorkRunner(test.engine, { execute: async (work, signal, scope) => {
       assert.equal(test.engine.executionPhase(test.room, test.task, work), 'running'); this.calls.push(work);
       if (work.attempt === 1) {
         this.oldExtra = scope.authorizeAdditionalRequest;
-        await new Promise<void>(resolve => { this.releaseOld = resolve; });
+        await new Promise<void>(resolve => {
+          this.releaseOld = resolve;
+          provider.emit('old');
+        });
         return { type: 'deliver', text: '不得发布的旧结果', artifactIds: [] };
       }
       this.currentSignal = signal;
-      await new Promise<void>((_resolve, reject) => signal.addEventListener('abort', () => reject(new WorkFailure('cancelled')), { once: true }));
+      await new Promise<void>((_resolve, reject) => {
+        signal.addEventListener('abort', () => reject(new WorkFailure('cancelled')), { once: true });
+        provider.emit('current');
+      });
       assert.fail('The current provider must terminate through cancellation');
     } }, () => 30);
-    this.first = this.runner.runOne(test.room, test.task); assert.equal(this.calls.length, 1);
-    test.engine.recover(test.room);
-    this.next = this.runner.runOne(test.room, test.task); assert.equal(this.calls.length, 2); assert(this.currentSignal);
+    this.first = this.runner.runOne(test.room, test.task);
+    this.next = Promise.race([
+      oldStarted,
+      this.first.then(() => assert.fail('The first attempt finished before starting the provider')),
+    ]).then(() => {
+      assert.equal(this.calls.length, 1);
+      test.engine.recover(test.room);
+      return this.runner.runOne(test.room, test.task);
+    });
+    this.ready = Promise.race([
+      currentStarted,
+      this.next.then(() => assert.fail('The next attempt finished before starting the provider')),
+    ]).then(() => {
+      assert.equal(this.calls.length, 2);
+      assert(this.currentSignal);
+    });
   }
   async finish() {
     const { test, calls, runner } = this, budget = structuredClone(test.context().usage);
@@ -117,5 +141,6 @@ export class LateAttemptRace {
   close() { this.test.close(); }
 }
 export async function lateAttemptRace(backend = 'Memory') {
-  const race = new LateAttemptRace(backend); try { await race.finish(); } finally { race.close(); }
+  const race = new LateAttemptRace(backend);
+  try { await race.ready; await race.finish(); } finally { race.close(); }
 }

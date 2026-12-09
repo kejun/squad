@@ -46,6 +46,8 @@ export const taskLifecycle = {
     MODEL_NETWORK_OK: [{ guard: 'valid', actions: 'apply' }, { actions: 'reject' }],
     MODEL_NETWORK_DECISION: [{ guard: 'modelNetworkPartial', target: '.ended', actions: 'apply' }, { guard: 'valid', actions: 'apply' }, { actions: 'reject' }],
     BEGIN_READ_FINALIZATION: [{ guard: 'valid', actions: 'apply' }, { actions: 'reject' }],
+    READ_PREREQUISITE_CLAIM: [{ guard: 'valid', actions: 'apply' }, { actions: 'reject' }],
+    READ_PREREQUISITE_DEFER: [{ guard: 'valid', actions: 'apply' }, { actions: 'reject' }],
     ADMIT_TOOL_CALL: [{ guard: 'valid', actions: 'apply' }, { actions: 'reject' }],
     OBSERVE_TOOL_CALL: [{ guard: 'valid', actions: 'apply' }, { actions: 'reject' }],
     EXECUTION_NOT_STARTED: [{ guard: 'activeWindowExpired', target: '.waitingHuman', actions: 'apply' }, { guard: 'notStartedEnds', target: '.ended', actions: 'apply' }, { guard: 'valid', actions: 'apply' }, { actions: 'reject' }],

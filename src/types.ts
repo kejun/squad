@@ -121,6 +121,8 @@ export interface Intent extends Fence {
   incompleteDeliveryRecovery?: true;
   model?: ModelBinding;
   modelRetry?: ModelNetworkRetry;
+  readPrerequisiteRetry?: import('./task/read-prerequisite.js').ReadPrerequisiteRetry;
+  readPrerequisiteClaimKey?: string;
   /** Independent, read-only discussion lane; never a primary assistance dependency. */
   discussionId?: string;
   localOperations?: LocalOperation[];
@@ -201,7 +203,7 @@ export interface DiscussionRound extends Fence {
   stage?: StageRound;
   mapReduce?: MapReducePlan & { inputId: string; assignments: { partitionId: string; target: string; workId?: string; attempt?: number }[];
     sourceRequirements?: Record<string, ResourceRequirement[]>;
-    scheduling?: import('./task/map-scheduling.js').MapSchedulingState;
+    scheduling?: import('./task/map-scheduling-state.js').MapSchedulingState;
     concurrency?: number; queue?: MapPartitionRun[]; summaryLayer?: SummaryLayer;
     resultAggregation?: Record<string, ResultAggregationGroup> };
   id: string; request: string; targets: string[];
@@ -222,6 +224,7 @@ export interface MapPartitionRun {
 }
 export interface TaskContext extends Fence {
   executionMemory?: TaskExecutionMemory;
+  readingPaths?: import('./task/read-prerequisite.js').ReadPrerequisitePath[];
   /** Persisted supervision; absent only on pre-supervision snapshots. */
   resilience?: TaskResilience;
   schemaVersion: 1; taskId: string; owner: string; config: TeamConfig; goal: Goal;
@@ -252,7 +255,7 @@ export interface TaskContext extends Fence {
   hostRetryRequests?: HostRetryRequest[];
   hostRetryBatch?: HostRetryBatch | undefined;
 }
-export interface TaskInput { skillCatalogId?: string; taskId: string; owner: string; config: TeamConfig; goal: Goal; at: number; message: Message; history?: ConversationHistory; reviewTargets?: string[]; reviewParallel?: true; sourceArtifact?: ArtifactSource; analyzeRequest?: boolean; executionMemory?: TaskExecutionMemory; queued?: boolean }
+export interface TaskInput { skillCatalogId?: string; taskId: string; owner: string; config: TeamConfig; goal: Goal; at: number; message: Message; history?: ConversationHistory; reviewTargets?: string[]; reviewParallel?: true; sourceArtifact?: ArtifactSource; analyzeRequest?: boolean; executionMemory?: TaskExecutionMemory; readingPaths?: TaskContext['readingPaths']; queued?: boolean }
 export interface Envelope { id: string; at: number; fence?: Fence; workId?: string; attempt?: number }
 export type Decision =
   | { action: 'continue'; reason: string }
@@ -306,11 +309,12 @@ export type TaskEvent = Envelope & (
   | { type: 'EXECUTION_RECONCILE' }
   | { type: 'CONSUME'; intentId: string; capability?: WebToolKind; webRoute?: string; readFinalization?: true }
   | { type: 'BEGIN_READ_FINALIZATION'; intentId: string; attempt: number; reason?: 'evidenceProtocol' }
+  | { type: 'READ_PREREQUISITE_CLAIM' | 'READ_PREREQUISITE_DEFER'; intentId: string; attempt: number; key: string }
   | { type: 'WORK_FAILED'; intentId: string; reason: string; transient: boolean; code?: string; resultUncertain?: boolean; checkDiagnostic?: CheckDiagnostic }
   | { type: 'MODEL_NETWORK_WAIT'; intentId: string; stage: ModelNetworkStage; code: string; retryAfterMs?: number; checkpoint?: LocalMessage[] }
   | { type: 'MODEL_NETWORK_OK'; intentId: string }
   | { type: 'MODEL_NETWORK_DECISION'; decision: 'retry' | 'partial' }
-  | { type: 'RECOVER'; config: TeamConfig }
+  | { type: 'RECOVER'; config: TeamConfig; readingPaths?: TaskContext['readingPaths'] }
   | { type: 'EXHAUSTED'; reason: string }
   | { type: 'RECONCILE'; intentId: string; resolution: 'confirmed' | 'notExecuted'; detail: string }
   | { type: 'TOOL'; tool: string; replay: Intent['replay']; payload: Record<string, unknown> }

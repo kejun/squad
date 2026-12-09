@@ -1,0 +1,303 @@
+{
+  "issue": "KEJ-117 / KEJ-118",
+  "sourceCommit": "5de9db1603b3b54ef3e49a5ec9eff9c5c8dd30e7",
+  "comparisonBase": "828b8c67ac90d8c6f380977ef2585e0e07e20bc5",
+  "baseline": "Each previously pinned file matched 828b8c6 byte-for-byte. All applicable original checker entrypoints stopped at deliberate fingerprint drift before TLC.",
+  "priorSyncCommit": "0bb7977a280ea54f5128546a3c916c736badcdf0",
+  "changedFiles": [
+    {
+      "file": "src/acquisition-readers.ts",
+      "previousSha256": "241ad55c756c2c57d1127a5164f0cd1111a34680ec2eb09a5b4856f4ef07db04",
+      "candidateSha256": "657c07d24c9efd59eddd721715a7c9021a3b020865367a13d90de729a21fa1bd",
+      "classification": "represented path unchanged or new case outside finite domain",
+      "reason": "Yuque document arguments may resolve through an exact registered namespace. Covered handoff and publication replays do not run registered Yuque CLI reads."
+    },
+    {
+      "file": "src/cli-failure.ts",
+      "previousSha256": "08cb6a56e47dc95e749287ebc8bb8a819dc84c5f0d0b081f085618e4fbdb42c4",
+      "candidateSha256": "a3e588bbb8443ce3ab109a1d1aeba0eca83651092c9e338afec710d8ec827fc8",
+      "classification": "represented path unchanged or new case outside finite domain",
+      "reason": "Yuque argument/authorization categories and exception to invocation-count retry apply only to runCli. Replayed local publication input is a saved readSkillResource receipt."
+    },
+    {
+      "file": "src/engine.ts",
+      "previousSha256": "730e960f60f97514afc87b821b9c60e2c7acbeeba858ce6b4a2ed988d214071d",
+      "candidateSha256": "abc68a1d3967cdb75faef8d10228613861e801a40ff3410e46de2a776f07691d",
+      "classification": "represented path unchanged or new case outside finite domain",
+      "reason": "Submission and RECOVER can capture reading paths from trusted inventory (absent in fixtures), and trusted READ_PREREQUISITE/CLI/Web metadata flows through dispatch. Original result, retry, stop, claim, recovery and flush transactions are unchanged for their existing event shapes. CHECK_RESULT publication remains one commit."
+    },
+    {
+      "file": "src/local-runtime.ts",
+      "previousSha256": "8ecde1c3b9f8f947863d7f5a50f5b1d794561d27c840e8aefde74912f689d8e3",
+      "candidateSha256": "5de202e08c262cf038c26ecf3fc8c19ca56c89e9484a59e093dc0d6fc68c8b56",
+      "classification": "represented path unchanged or new case outside finite domain",
+      "reason": "Scoped CLI plan, host inspection and settled prerequisite classification are executor I/O outside the represented prefixes. The skills inject the existing saved receipt through TeamEngine."
+    },
+    {
+      "file": "src/model-adapter.ts",
+      "previousSha256": "5668d3dc9e863f4ef0c69f1e524917ee54afa762d50dcbcdba662fadb581d5a4",
+      "candidateSha256": "da9129752ff24ed9a3f2cc369a9cadef46635a7c08194d54079d5d8f64c570f0",
+      "classification": "represented path unchanged or new case outside finite domain",
+      "reason": "Workspace page projection and context gap remain request-only, using original authorized receipts. Web probe hints and error dispatch apply during external transport, which is absent from these replays. Existing supplied fixed input, criteria and frozen receipt validation are untouched."
+    },
+    {
+      "file": "src/runner.ts",
+      "previousSha256": "622328c683bc97490e60efd019d0e4d9a381b53591cd9c5895755a50aa6da92e",
+      "candidateSha256": "fb221e96341735c4ae8ccd60a6328e9c2ae065d554492445dad6be223f76e259",
+      "classification": "represented path unchanged or new case outside finite domain",
+      "reason": "Initial flushResults call remains before any work claim. The handoff fault control still mutates it. New read prerequisites and body selection sit after claim in local/Web dispatch or model request projection. Handoff probe never enters that phase. Delivery replays do not call the adapter or runtime."
+    },
+    {
+      "file": "src/task/context.ts",
+      "previousSha256": "fc1c8176d88afafac56d4eb0a4dfb9e796625aca69bcaf8d818196f27d54303a",
+      "candidateSha256": "bdd2c70a9d6f9025e8fc4a53234c85ec8480d60385edc1800f0e42df00bba8ef",
+      "classification": "represented path unchanged or new case outside finite domain",
+      "reason": "Optional trusted readingPaths clone. The bounded replays supply no inventory, so state begins without this field and publication/handoff initialization continues through the old path."
+    },
+    {
+      "file": "src/task/discussion.ts",
+      "previousSha256": "f2055caf0933b1a02985c6d7d5a3b307e17f525f3ea075e7e1beb6643975c230",
+      "candidateSha256": "07c4ee0d8d7da4727349b15898e19a1e13a0d25b2d6849df2892751d00fa468a",
+      "classification": "represented path unchanged or new case outside finite domain",
+      "reason": "Partially preserve verified acquisitions for an exhausted map read prerequisite only in discussionFailed. These old finite prefixes create no map-reading lane, and saved HELP_RESULT and CHECK_RESULT paths do not enter this failure branch."
+    },
+    {
+      "file": "src/task/document-read.ts",
+      "previousSha256": "6e679b8eb44c952cd4a6cc79999098edd0a2b66f6a459ac6d7c80b09c3675e84",
+      "candidateSha256": "c26c9bc4be83d36beab09412db6242158358b913ff53277acbbde1b35a7bd792",
+      "classification": "represented path unchanged or new case outside finite domain",
+      "reason": "Yuque three-component document path can explicitly match a declared URL or namespaced document. Does not participate in ordinary assistance handoff, synthetic skill evidence freezing or artifact source lineage."
+    },
+    {
+      "file": "src/task/evidence.ts",
+      "previousSha256": "b0cc19c115a70dd3c88acec53aefeee5e5ca789761f4ca52960d7a805e45da5b",
+      "candidateSha256": "be867fcc1af22560771c7cf26a31e333ef05ac8d471ac75c39afba79b4656823",
+      "classification": "represented path unchanged or new case outside finite domain",
+      "reason": "Current model pages are selected from authorized saved results in a separate pure projection. Existing canSeeEvidence, evidenceRefs, frozen source snapshots, deliveryEvidence and inheritedEvidencePages algorithms are unchanged. The Delivery byte-for-byte checks still apply."
+    },
+    {
+      "file": "src/task/lifecycle.ts",
+      "previousSha256": "25e42986d8a76b0e73de583dc727684b0bd03322afe92a33c419c2f23f834210",
+      "candidateSha256": "83e5d8037d12af49c9e886c697587fa349e5d86175da603af10793e07a99bc8a",
+      "classification": "represented path unchanged or new case outside finite domain",
+      "reason": "Two trusted events route to existing reducer only under the new guard, with no state targets or change to publication/HELP_RESULT/STOP/CONTINUE routing."
+    },
+    {
+      "file": "src/task/map-queue.ts",
+      "previousSha256": "83c7a5ddc7bb752a26c21e4bcdd10d923c11d3524003c59bc22748a6417b3e7f",
+      "candidateSha256": "d0325fe805b28c75efa3c3ad9263226b4bf60862cc95aa469ee55eb7eb7e2b12",
+      "classification": "represented path unchanged or new case outside finite domain",
+      "reason": "Additional scheduling actions concern queued/running map partitions and terminal per-path gaps. No map queue exists in these finite prefixes, so its automatic guard cannot dispatch or affect their continuation budgets."
+    },
+    {
+      "file": "src/task/map-reduce-capacity.ts",
+      "previousSha256": "69fccb4b62b91b244f9b2da434462aacad6ea78a84bb3af7372a5e5a117755d5",
+      "candidateSha256": "0871f09176e401e488a596e7e22a3dafc5df830243583f25396ab53e207aae4c",
+      "classification": "represented path unchanged or new case outside finite domain",
+      "reason": "Map capacity excludes deferred read-prerequisite work. State with that retry field is unreachable in this slice, and the old configured windows and role budgets remain the same on its concrete paths."
+    },
+    {
+      "file": "src/task/map-scheduling.ts",
+      "previousSha256": "6070c9efc80b4814926d1ea340a390b8e8e0efbce30eaf81acd3aa8a09d5ffd5",
+      "candidateSha256": "11f5aa698d8e78c6d9c76313a088cca7ec72abf55e647e14a541303e8ceed4f4",
+      "classification": "represented path unchanged or new case outside finite domain",
+      "reason": "Route-key-specific method invalidation and shared failures are scoped to partition decisions. Existing saved help/criteria, frozen source IDs and atomic publication fields are not produced by those paths."
+    },
+    {
+      "file": "src/task/model-network.ts",
+      "previousSha256": "3e8393a90fc32de8ad71c8043b036b8c04eee5da2acc3d6456fd1088ccdaa684",
+      "candidateSha256": "771e739fe87b133d79073eecd5529b44ac356a2b7226ca50815f3c54abeb4c32",
+      "classification": "represented path unchanged or new case outside finite domain",
+      "reason": "mapNetworkSlots now excludes deferred prerequisite readers. The existing bounded fixtures neither enter this map queue nor model a transport retry."
+    },
+    {
+      "file": "src/task/policy.ts",
+      "previousSha256": "8bb293c34cb770f8274ea64016125b4d21b9d4ea137154df39f291d00dca9a4d",
+      "candidateSha256": "b3db083330053963ab1f7ddf7be7da1199d66f52723d3d261d456a9d266fdada",
+      "classification": "represented path unchanged or new case outside finite domain",
+      "reason": "New trusted event validation and CLAIM reuse guard require prerequisite metadata absent from the audited concrete prefixes. Original owner/check/helper claim, result fence and stale publication guards still execute. No preexisting valid test event carries new metadata."
+    },
+    {
+      "file": "src/task/reducer.ts",
+      "previousSha256": "510948fcea5016007fe588a66995e651ec5682cd2474077d54bb405d47357b7f",
+      "candidateSha256": "8d34eb737cb5a0db2d5e81005f967a52954a4efd246d5606350390c4d9f10248",
+      "classification": "represented path unchanged or new case outside finite domain",
+      "reason": "New local observations, retry claim/consume and RECOVER mutate only map-reading facts when eligible. Ordinary or bounded-check claims have no such marker. OBSERVE_TOOL_CALL only forwards trusted settled Web metadata. HELP_RESULT, STOP/CONTINUE/retry write, artifact selection/CHECK_RESULT/final publication and rollback boundaries were not changed."
+    },
+    {
+      "file": "src/task/scheduling.ts",
+      "previousSha256": "0ed48e64821a0a41ee90a6e451e82002eef9e531663e54eb18a12af6ba367ed5",
+      "candidateSha256": "3a0499712f6341cd1a49f92e1552379ba605a89d6d9c28277b0816e865a10d1b",
+      "classification": "represented path unchanged or new case outside finite domain",
+      "reason": "Wake times and pending exclusions are conditional on scoped prerequisite state while handoffReady and existing phase decisions are unchanged. Read-only pending probes in the fixtures see no added wait."
+    },
+    {
+      "file": "src/task/tool-guidance.ts",
+      "previousSha256": "a1205a8c6c575d224ba95a7bca9e866eda53e212dbdd3d41c59242d566e4d05f",
+      "candidateSha256": "b34f2ee02253e3f1955fa2f3c17a85a14667e4e1dfef7862eeec377d75fa6fd9",
+      "classification": "represented path unchanged or new case outside finite domain",
+      "reason": "Model-only device authorization guidance from classified runCli receipts. Outside represented control flow and immutable payload state."
+    },
+    {
+      "file": "src/task/tool-knowledge.ts",
+      "previousSha256": "43ba0feaa172fea0d5f330f164a2e0d989be1c813f5c6ed8165097f64efee4d6",
+      "candidateSha256": "2c8b8369f44300af0c5bdc0d85dd1ad313c66f2f0bdbf487a838ab6adcc182dd",
+      "classification": "represented path unchanged or new case outside finite domain",
+      "reason": "Map route method selection applies to partition-specific material only. No shared tools projection in the handoff or delivery model replays."
+    },
+    {
+      "file": "src/task/tool-loop.ts",
+      "previousSha256": "dbc81f1681444e89439513cecc8a73db655a48347e4c0206bacf89d3257256d1",
+      "candidateSha256": "d2bddac084cddabb1eddf0304f25b02209a9e29a873014d1aa980b53c5821bcf",
+      "classification": "represented path unchanged or new case outside finite domain",
+      "reason": "Typed Web prerequisite observation validates the already reserved physical request before settling. Original generic tool-loop observation stays on the old path. No such observation is generated in these finite prefixes."
+    },
+    {
+      "file": "src/task/tool-recovery.ts",
+      "previousSha256": "4b25ac143602ca1c1c4369e0c8e8bce252077d370f36845c70b9d4414d401456",
+      "candidateSha256": "78c874b54d724da3136b1711ee2dd718e4eecef7342ba22b1d9a4effdf2cf636",
+      "classification": "represented path unchanged or new case outside finite domain",
+      "reason": "Adds direct Web fetch 429 classification. No Web requests are modeled here and existing ordinary result retry domains are unchanged."
+    },
+    {
+      "file": "src/tool-inventory.ts",
+      "previousSha256": "04c22a6ded78fee8daf489eed1948b08e6a1cfd97ae82a8b69f9f6a71a377a96",
+      "candidateSha256": "07175e6feed90fc0988555689b68979695a61b8c3e4d421a976b56f244fbe354",
+      "classification": "represented path unchanged or new case outside finite domain",
+      "reason": "Optional internal read-path declaration. Formal TeamEngine constructors use no inventory provider, and it does not grant authority or modify publication data."
+    },
+    {
+      "file": "src/types.ts",
+      "previousSha256": "2181ab7433fb1353e4917b27886d2dae88de236c0d76051662c719cb3f7be7d6",
+      "candidateSha256": "d82d7ebbde0e3bae12d15f5728062c012de8a651bf6447bb7de2e81a2b73c5a5",
+      "classification": "represented path unchanged or new case outside finite domain",
+      "reason": "Adds optional path and retry facts and host event variants. Existing persisted marker, receipt, candidate/fence and publication projections remain expressible with unchanged bounds."
+    },
+    {
+      "file": "src/web-tools.ts",
+      "previousSha256": "dc5b87b04ecccff132d5ca2ab2f976a6864a86c17b7cbf5843b72c6bc2b440b0",
+      "candidateSha256": "f305909e95af6c926b7c82e2e93a3ccde029a06096090301ba56dedf14092cb2",
+      "classification": "represented path unchanged or new case outside finite domain",
+      "reason": "Actual HTTP path evidence and Retry-After handling are outside these finite replays, which do not run a Web transport. HTTP result handling creates no direct handoff or publication transition."
+    },
+    {
+      "file": "src/web/service.ts",
+      "previousSha256": "08de15ae7f6b608c6bd18058f9e45c5b323a479cad226249db2b44322b06c8d8",
+      "candidateSha256": "82e70bae2644c333b73a663573290b7eaca10e82eb8c77448869b40820224f4d",
+      "classification": "represented path unchanged or new case outside finite domain",
+      "reason": "Trusted reconciliation API moves for production service callers while keeping exact receipt/session/authority validation and existing cleanup. Delivery uses public TeamEngine replay without this HTTP layer."
+    }
+  ],
+  "newTransitiveDependencies": [
+    {
+      "file": "src/retry-after.ts",
+      "candidateSha256": "aff81fb18411cf098583da561d7c60d1018897146d6582b24825d92b15139471",
+      "reason": "Extracted parser shared by model and Web transport. No provider responses or retry headers in this finite domain."
+    },
+    {
+      "file": "src/task/read-prerequisite.ts",
+      "candidateSha256": "44fe55cb3f3d8fb598b51049193f75263f20d6fed82e9b3610882eaef802bb9e",
+      "reason": "New transitive policy and reducer dependency. Admission and observation require a current map partition. Resume, charge, and sweep are inert without persisted prerequisite state."
+    },
+    {
+      "file": "src/work-failure.ts",
+      "candidateSha256": "88de233dd9ce2c89b63dd7b4229921448c4269d93b95b8e997e2b9fe028d1c92",
+      "reason": "WorkFailure moved from runner and is re-exported there. This preserves the shared constructor while keeping the new Web transport dependency acyclic."
+    },
+    {
+      "file": "src/yuque-cli.ts",
+      "candidateSha256": "5f636cd6fc2ad69b10916c92f76593a5dd8c6275341e2e1f1bc119d9f6db2425",
+      "reason": "New shared parser/diagnostic dependency of CLI classification, document identity, and acquisition. No Yuque invocation in these finite replays."
+    }
+  ],
+  "promiseChanges": [],
+  "modelAndPropertyChanges": "Original finite domains, property definitions, witnesses, replay abstraction and source-control anchors are retained.",
+  "excludedNewGuarantees": [
+    "model evidence selection or context provider capacity",
+    "shard routing/probe timing and per-path recovery",
+    "production Yuque installation and account",
+    "Web transport and provider quota behavior",
+    "arbitrary fault histories"
+  ],
+  "verification": {
+    "status": "verified",
+    "toolSha256": "936a262061c914694dfd669a543be24573c45d5aa0ff20a8b96b23d01e050e88",
+    "entries": {
+      "delivery": {
+        "command": "env -u MODEL_API_KEY MODEL_BASE_URL=http://127.0.0.1:1/v1 MODEL_NAME=formal-fixture MODEL_NO_AUTH=true PYTHONDONTWRITEBYTECODE=1 python3 .agents/skills/verify-squad-delivery/scripts/check.py --jar /workspace/scratch/ci-handoff-delivery/tla2tools.jar --evidence /workspace/scratch/ci-handoff-delivery/delivery-isolated",
+        "status": "verified",
+        "exitCode": 0,
+        "evidence": "/workspace/scratch/ci-handoff-delivery/delivery-isolated",
+        "manifestSha256": "47885d505993e980f0a9b7366ae6ec8e32d309cf46bc6824f26fc76b12bfd876",
+        "retainedArtifacts": 329,
+        "independentReadback": {
+          "status": "verified",
+          "log": "/workspace/scratch/ci-handoff-delivery/delivery-readback.log",
+          "sha256": "cc03d82357d5536bebababcb6aeda75ec820c583dd6dd0d41bc32aa51a62d4f9"
+        },
+        "cleanup": {
+          "scratchRemoved": true,
+          "coveredFilesUnchanged": true,
+          "evidenceRetained": true,
+          "checkerInputsUnchanged": true
+        },
+        "temporaryStorage": "An isolated TMPDIR on /dev/shm holds the SQLite databases and disposable source clones. This run exercises the existing finite domains with the usual verifier and limits.",
+        "graphs": {
+          "delivery": {
+            "states": 31,
+            "edgesPerStore": 79
+          },
+          "Verification": {
+            "states": 102,
+            "edgesPerStore": 202
+          },
+          "Cycles": {
+            "states": 49,
+            "edgesPerStore": 127
+          },
+          "SourceLineage": {
+            "states": 71,
+            "edgesPerStore": 226
+          }
+        },
+        "realCodeNegativeControls": [
+          "drop-final",
+          "accept-stale",
+          "skip-snapshot",
+          "hide-validation-gap",
+          "skip-version",
+          "accept-changed",
+          "ignore-verification-badge",
+          "drop-publication",
+          "accept-old-cycle",
+          "drop-repair-version",
+          "corrupt-freeze",
+          "transitive-source"
+        ]
+      }
+    },
+    "readerControls": {
+      "raw": {
+        "status": "verified",
+        "detected": 4,
+        "evidence": "/workspace/scratch/ci-handoff-delivery/delivery-reader-controls/run.json"
+      },
+      "selfConsistent": {
+        "status": "verified",
+        "detected": 11,
+        "evidence": "/workspace/scratch/ci-handoff-delivery/delivery-reader-summary.json"
+      }
+    },
+    "initialDriftReports": [
+      "/workspace/scratch/ci-handoff-delivery/unchanged-delivery/run.json"
+    ],
+    "earlierBlockedReplays": [
+      "/workspace/scratch/ci-handoff-delivery/delivery/run.json"
+    ]
+  },
+  "syncAdvance": {
+    "status": "advanced",
+    "from": "0bb7977a280ea54f5128546a3c916c736badcdf0",
+    "to": "5de9db1603b3b54ef3e49a5ec9eff9c5c8dd30e7"
+  }
+}

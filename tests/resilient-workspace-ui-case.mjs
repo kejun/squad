@@ -25,6 +25,11 @@ export class ResilientWorkspaceUICase {
       { id: `ui-host:${++this.sequence}`, at: Date.now(), ...body });
     assert(reply.ok, JSON.stringify(reply)); return reply;
   }
+  runtimeResult(body) {
+    const reply = this.engine.recordLocalReadResult(this.room.id, this.taskId,
+      { type: 'LOCAL_RESULT', id: `ui-host:${++this.sequence}`, at: Date.now(), ...body });
+    assert(reply.ok, JSON.stringify(reply));
+  }
   get engine() { return this.host.service.engine; }
   context() { return this.engine.view(this.room.id, this.taskId).context; }
   snapshot() { return this.host.service.snapshot(this.room.id); }
@@ -54,7 +59,7 @@ export class ResilientWorkspaceUICase {
       this.event({ type: 'LOCAL_PREPARED', intentId: work.id, operationId: operation.id, sessionId: claim.operation.sessionId,
         fence: { epoch: work.epoch, goalVersion: work.goalVersion }, ...metadata });
     });
-    this.event({ type: 'LOCAL_RESULT', intentId: work.id, operationId: operation.id, sessionId: claim.operation.sessionId, ...execution });
+    this.runtimeResult({ intentId: work.id, operationId: operation.id, sessionId: claim.operation.sessionId, ...execution });
     this.operation = { workId: work.id, operationId: operation.id };
   }
   async partial() {
@@ -87,7 +92,7 @@ export class ResilientWorkspaceUICase {
             fence: { epoch: work.epoch, goalVersion: work.goalVersion }, ...metadata });
         });
         assert(execution.result.ok && execution.effectsKnown);
-        this.event({ type: 'LOCAL_RESULT', intentId: work.id, operationId: request.id, sessionId: claim.operation.sessionId, ...execution });
+        this.runtimeResult({ intentId: work.id, operationId: request.id, sessionId: claim.operation.sessionId, ...execution });
         this.event({ type: 'CONSUME', intentId: work.id, fence: work, attempt: work.attempt });
         const revisionRequest = this.engine.requestLocal(this.room.id, this.taskId, work.id, work.attempt,
           { type: 'verifyWorkspace', expectedRevision: execution.workspaceRevision }, [],
@@ -95,7 +100,7 @@ export class ResilientWorkspaceUICase {
         const revisionClaim = this.engine.claimLocal(this.room.id, this.taskId, work.id, revisionRequest.id, work.attempt); assert(revisionClaim.response.ok);
         const verified = await this.runtime.execute(work, revisionClaim.operation, new AbortController().signal, () => {});
         assert(verified.result.ok);
-        this.event({ type: 'LOCAL_RESULT', intentId: work.id, operationId: revisionRequest.id, sessionId: revisionClaim.operation.sessionId, ...verified });
+        this.runtimeResult({ intentId: work.id, operationId: revisionRequest.id, sessionId: revisionClaim.operation.sessionId, ...verified });
       }
       if (this.number !== 92) this.event({ type: 'CONSUME', intentId: this.check.id, fence: this.check, attempt: this.check.attempt });
       if ([87, 88, 89, 100].includes(this.number)) {

@@ -120,7 +120,7 @@ When('成员运行命令并查读保存的两个输出流', async function(this:
   assert(await f.runner().runOne(f.h.room, f.h.task, owner.id));
 });
 
-Then('应分别报告每个通道的截断并保留完整流的正文', function(this: SpecWorld) {
+Then('应分别报告每个通道的截断并保留完整流的正文和输出末尾', function(this: SpecWorld) {
   const f = runs.get(this)!, channel = splitCasesByWorld.get(this)!;
   const work = f.h.context().intents.find(item => item.kind === 'owner')!;
   const [command, stdout, stderr] = work.localOperations!;
@@ -138,6 +138,8 @@ Then('应分别报告每个通道的截断并保留完整流的正文', function
   assert.equal((stderr.result.data.evidence as { completeness: string }).completeness, expected[1] ? 'truncated' : 'complete');
   assert.equal(stdout.result.data.sourceComplete, false);
   assert.equal(stderr.result.data.sourceComplete, false);
+  assert.equal(stdout.result.data.atOutputEnd, !expected[0]);
+  assert.equal(stderr.result.data.atOutputEnd, !expected[1]);
   if (expected[0]) assert.equal(stderr.result.data.text, 'diagnostic');
   else assert.equal(stdout.result.data.text, 'complete');
   if (channel === '回执紧凑化') assert.equal(String(command.result.data.stdout).length, 6000);

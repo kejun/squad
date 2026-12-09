@@ -31,6 +31,9 @@ import { digest, LocalToolError, within, type RegistryOptions, type SkillPage } 
 import type { ResidentCatalog } from './skill-gateway.js';
 import { CliJournal, cliSearchPath, executableObservation, hostCliEnvironment, hostIdentity, identityAlive, minimalCliEnvironment, processIdentity, resolveExecutable, runProcess, SandboxCliBackend, type CliBackend, type CliCompletion } from './local-cli.js';
 import { freezeWorkspaceText } from './workspace-text.js';
+import { authenticationPage } from './resource-acquisition.js';
+import type { ReadPrerequisiteObservation, ReadPrerequisitePath } from './task/read-prerequisite.js';
+import { yuqueDeviceAuthorizationPending, yuqueDocumentCommand, yuqueDocumentPath, yuqueDocumentUsage } from './yuque-cli.js';
 
 export interface LocalRuntimeOptions {
   dataRoot: string; skillRoots?: string[]; workspaceRoot?: string; commandTimeoutMs?: number;
@@ -87,7 +90,6 @@ function privateCliDescription(input: CliDescriptionInput, usage: PrivateCliUsag
 export class LocalRuntime {
   private readonly inventory: ToolInventoryStore;
   get registry() { return this.inventory.registry; }
-  private get cliCatalog() { return this.inventory.cliCatalog; }
   toolInventory(): ToolInventorySnapshot { return this.inventory.snapshot(); }
   private onlyOnHostCliPath(executable: string): boolean {
     const profile = this.options.commandEnv?.[executable];
@@ -98,6 +100,41 @@ export class LocalRuntime {
     if (action.type !== 'runCli' || action.execution === 'host') return action;
     const reason = requiredHostCliReason(action.executable, this.toolInventory().cli.entries, () => this.onlyOnHostCliPath(action.executable));
     return reason ? { ...action, execution: 'host', reason } : action;
+  }
+  private cliExecutionEnvironment(command: string, execution: 'host' | 'sandbox', executable = command) {
+    const profile = this.options.commandEnv?.[command];
+    const sandbox = execution === 'sandbox';
+    const backend = digest(JSON.stringify([hostIdentity(), process.platform, process.arch, release(), execution,
+      sandbox ? this.backend.readingBoundary ?? [this.options.dataRoot, this.backend.constructor.name] : null]));
+    const searchPath = cliSearchPath(execution, profile);
+    const installed = isAbsolute(executable) || !executable.includes('/') ? executableObservation(executable, searchPath) : undefined;
+    const available = !!installed && (!sandbox || this.backend.available);
+    const environment = digest(JSON.stringify([backend, searchPath,
+      Object.entries(profile ?? {}).sort(([left], [right]) => left.localeCompare(right))]));
+    return { cliScope: { environment, backend }, available, installed };
+  }
+  private yuqueReadPath(execution: 'host' | 'sandbox', executable = 'yuque', accountVariable = 'SQUAD_YUQUE_SCOPE'): ReadPrerequisitePath {
+    const profile = this.options.commandEnv?.yuque;
+    const { cliScope, available, installed } = this.cliExecutionEnvironment('yuque', execution, executable);
+    const yuqueEnvironment = Object.entries(execution === 'host' ? hostCliEnvironment(profile, this.options.redact) : profile ?? {})
+      .filter(([name]) => name.startsWith('YUQUE_')).sort(([left], [right]) => left.localeCompare(right));
+    const key = 'cli:' + digest(JSON.stringify([cliScope.environment, installed ?? null, available, process.env[accountVariable] ?? null, yuqueEnvironment]));
+    return { key, kind: 'cli', executable: 'yuque', execution, cliScope, available };
+  }
+  readPrerequisitePath(action: LocalAction, executable?: string): ReadPrerequisitePath | undefined {
+    if (action.type !== 'runCli' || !yuqueDocumentCommand(action) || action.stdin || action.artifactPath || action.skillId
+      || action.cwd && action.cwd !== '.') return undefined;
+    const reader = exactDocumentReader(this.options.acquisitionReaders ?? [], action);
+    const contract = reader?.reading;
+    const registered = reader && contract && readerTargets(reader, action.args)[0]?.documentId;
+    if (!registered && (action.args.length !== 3 || !yuqueDocumentPath(action.args[2]))) return undefined;
+    const path = this.yuqueReadPath(action.execution ?? 'sandbox', executable, registered ? contract?.accountEnvironment : undefined);
+    return path.available ? path : undefined;
+  }
+  private yuqueTargetFormatProblem(action: Extract<LocalAction, { type: 'runCli' }>): boolean {
+    if (!yuqueDocumentCommand(action) || action.args.length !== 3 || !/^https?:\/\//i.test(action.args[2]!)) return false;
+    const reader = exactDocumentReader(this.options.acquisitionReaders ?? [], action);
+    return reader?.resource.kind !== 'url-argument';
   }
   private readonly documentReads = new Set<string>();
 
@@ -144,10 +181,32 @@ export class LocalRuntime {
   executionMemoryInventory(): ToolInventorySnapshot {
     const inventory = this.toolInventory();
     const readers = (this.options.acquisitionReaders ?? []).filter(reader => reader.reading);
-    if (!readers.length) return inventory;
-    const patterns = inventory.refresh.status === 'current' ? readers.flatMap(reader =>
-      (['host', 'sandbox'] as const).flatMap(execution => this.readingPattern(reader, execution, inventory) ?? [])) : [];
-    return { ...inventory, reading: { patterns, protectedPrefixes: this.protectedReadingPrefixes() } };
+    if (inventory.refresh.status !== 'current') return readers.length
+      ? { ...inventory, reading: { patterns: [], protectedPrefixes: this.protectedReadingPrefixes() } } : inventory;
+    const patterns = readers.flatMap(reader => (['host', 'sandbox'] as const).flatMap(execution => this.readingPattern(reader, execution, inventory) ?? []));
+    const yuque = this.routeCli({ type: 'runCli', executable: 'yuque', args: [] }) as Extract<LocalAction, { type: 'runCli' }>;
+    const execution = yuque.execution ?? 'sandbox';
+    const yuquePath = this.yuqueReadPath(execution);
+    const readPrerequisitePaths: ReadPrerequisitePath[] = yuquePath.available || inventory.cli.entries.some(entry => entry.command === 'yuque')
+      ? [{ ...yuquePath, service: 'yuque' }] : [];
+    for (const reader of readers) {
+      const contract = reader.reading!;
+      const entry = inventory.cli.entries.find(entry => entry.command === reader.command);
+      if (reader.command === 'yuque' && reader.argsPrefix?.length === 2 && reader.argsPrefix[0] === 'show' && reader.argsPrefix[1] === 'doc') {
+        readPrerequisitePaths.push({ ...this.yuqueReadPath(execution, undefined, contract.accountEnvironment), urlPrefix: contract.urlPrefix });
+      } else if (entry?.execution) {
+        const { cliScope, available, installed } = this.cliExecutionEnvironment(reader.command, entry.execution);
+        const pattern = patterns.find(item => item.execution === entry.execution && item.verifier.id === reader.id && item.verifier.version === reader.version);
+        const binding = pattern?.binding ?? digest(JSON.stringify([reader.command, cliScope.environment, installed ?? null, available,
+          contract.accountEnvironment ? process.env[contract.accountEnvironment] ?? null : null]));
+        const key = 'cli:' + binding;
+        readPrerequisitePaths.push({ key, kind: 'cli', executable: reader.command, execution: entry.execution,
+          urlPrefix: contract.urlPrefix, pilot: false, cliScope, available });
+      }
+    }
+    if (!readers.length && !readPrerequisitePaths.length) return inventory;
+    return { ...inventory, ...(readers.length ? { reading: { patterns, protectedPrefixes: this.protectedReadingPrefixes() } } : {}),
+      ...(readPrerequisitePaths.length ? { readPrerequisitePaths } : {}) };
   }
   private readingPattern(reader: CliAcquisitionReader, execution: 'host' | 'sandbox', inventory: ToolInventorySnapshot,
     executable?: string): ReadingPattern | undefined {
@@ -185,6 +244,12 @@ export class LocalRuntime {
       if (!snapshot.environment.sandbox.available) return unavailable;
     }
     const variant = entry?.discovery?.find(item => item.execution === execution);
+    const metadata = variant?.usage ?? entry;
+    if (command === 'yuque' && execution === 'host' && !metadata?.privateUsage && !metadata?.clidex
+      && executableObservation(command, cliSearchPath(execution, this.options.commandEnv?.[command]))) {
+      return { ok: true, code: 'CLI_LOCAL_DOCUMENTATION', data: { command, execution, source: 'deployment_diagnostic',
+        description: yuqueDocumentUsage, helpArgs: ['--help'], subcommandHelpArgs: ['show', 'doc', '--help'] } };
+    }
     if (!entry || !variant) return unavailable;
     const { clidex: usage, privateUsage, description, documentation } = variant.usage ?? entry;
     if (!usage) {
@@ -200,10 +265,6 @@ export class LocalRuntime {
       data.examples.pop();
     }
     return this.clean({ ok: true, code: 'CLIDEX_USAGE', data });
-  }
-  /** Synchronous metadata only; no filesystem, executable probes, credential reads or process launches. */
-  recommendTools(objective: string) {
-    return { metadataOnly: true as const, cli: this.cliCatalog.recommend(objective), skills: this.registry.recommend(objective) };
   }
   readonly backend: CliBackend;
   readonly journal: CliJournal;
@@ -406,6 +467,8 @@ export class LocalRuntime {
       if (JSON.stringify(bounded).length <= 90_000) return bounded;
       return { ok: cleaned.ok, code: cleaned.code, data: { exitCode: data.exitCode, signal: data.signal,
         ...cliTruncationFlags(data), ...boundedStreams(4000), truncated: true, outputFilesTruncated: true,
+        ...(data.cliExecutionScope ? { cliExecutionScope: data.cliExecutionScope } : {}),
+        ...(data.readPrerequisite ? { readPrerequisite: data.readPrerequisite } : {}),
         ...(data.artifactStatus ? { artifactStatus: data.artifactStatus } : {}) } };
     }
     return { ok: false, code: 'LOCAL_RESULT_LIMIT', data: { originalCode: cleaned.code } };
@@ -483,6 +546,9 @@ export class LocalRuntime {
         return { result: { ok: false, code, data: {} }, settled: true, effectsKnown: true };
       }
     }
+    const { cliScope: cliExecutionScope, available } = this.cliExecutionEnvironment(action.executable, action.execution ?? 'sandbox');
+    if (available && this.yuqueTargetFormatProblem(action)) return { result: { ok: false, code: 'CLI_YUQUE_TARGET_FORMAT',
+      data: { usage: yuqueDocumentUsage, started: false, cliExecutionScope } }, settled: true, effectsKnown: true };
     const sessionId = op.sessionId!;
     publishObservation(observe, 'local.prepareStarted');
     let prepared = false;
@@ -526,6 +592,7 @@ export class LocalRuntime {
       const env = host ? hostCliEnvironment(this.options.commandEnv?.[action.executable], this.options.redact)
         : minimalCliEnvironment(workspace.path, this.options.commandEnv?.[action.executable]);
       const executable = await resolveExecutable(await expand(action.executable), env);
+      const prerequisitePath = this.readPrerequisitePath(action, executable);
       const args = await Promise.all(action.args.map(expand));
       const reader = (action.cwd ?? '.') === '.' && !action.skillId && !action.stdin
         ? readerForAction(this.options.acquisitionReaders ?? [], action) : undefined;
@@ -612,7 +679,7 @@ export class LocalRuntime {
       } catch { outputFilesTruncated = true; }
       const validationInputsChanged = work.kind === 'check' ? sourceRevision(await workspaceManifest(workspace.path)) !== workspace.revision : null;
       const stderr = result.result.data.stderr;
-      const yuqueRead = action.executable === 'yuque' && args[0] === 'show' && args[1] === 'doc';
+      const yuqueRead = yuqueDocumentCommand(action);
       const sandboxReadFailure = !host && (yuqueRead || boundReader?.reading?.sandboxStartupPs === true)
         && result.settled && !result.result.ok && result.result.code === 'failed' && cliOutputTruncated(result.result.data, 'stderr') === false
         && typeof result.result.data.exitCode === 'number' && result.result.data.exitCode !== 0 && !result.result.data.signal
@@ -621,17 +688,25 @@ export class LocalRuntime {
       // observable; it is still not a proof of arbitrary network effects (network is denied by default).
       const artifactUnavailable = !!action.artifactPath && result.result.ok && !artifact;
       const stdout = result.result.data.stdout;
+      let readPrerequisite: ReadPrerequisiteObservation | undefined;
+      if (prerequisitePath && launched && result.settled && result.effectsKnown && !outputFilesTruncated && !outputFiles.length) {
+        const ready = result.result.ok && result.result.data.exitCode === 0 && typeof stdout === 'string'
+          && !!stdout.trim() && !authenticationPage(stdout);
+        readPrerequisite = { key: prerequisitePath.key,
+          kind: yuqueDeviceAuthorizationPending(result.result) ? 'device_authorization' : ready ? 'ready' : 'unconfirmed' };
+      }
       const useStdout = artifactUnavailable && typeof stdout === 'string' && !!stdout.trim();
       const resultCode = validationInputsChanged ? 'CHECK_INPUTS_CHANGED'
         : artifactUnavailable && !useStdout ? 'CLI_ARTIFACT_UNAVAILABLE' : undefined;
       completion = { ...result, ...(artifact ? { artifact } : {}), result: attachCapturedEvidence(this.boundedResult({ ...result.result, ...(resultCode ? { ok: false, code: resultCode } : {}), data: { ...result.result.data, workspaceRevision: workspace.revision, isolated: workspace.isolated,
-        outputFiles, outputFilesTruncated, validationInputsChanged, invocation, execution: host ? 'host' : 'sandbox',
+        outputFiles, outputFilesTruncated, validationInputsChanged, invocation, execution: host ? 'host' : 'sandbox', cliExecutionScope,
+        ...(readPrerequisite ? { readPrerequisite } : {}),
         ...(useStdout ? { artifactStatus: 'CLI_ARTIFACT_UNAVAILABLE' } : {}),
         ...(documentReaderBinding ? { documentReaderBinding } : {}), ...(readingPattern ? { readingPattern } : {}), ...(sandboxReadFailure ? { sandboxReadFailure: true } : {}) } })), workspaceRevision: workspace.revision, isolated: workspace.isolated };
     } catch (error) {
       finishPreparation();
       completion = { result: this.boundedResult({ ok: false, code: signal.aborted ? 'cancelled' : error instanceof LocalToolError ? error.code : 'CLI_EXECUTION_FAILED',
-        data: launched && invocation ? { invocation } : {} }), settled: !launched, effectsKnown: !launched };
+        data: { cliExecutionScope, ...(launched && invocation ? { invocation } : {}) } }), settled: !launched, effectsKnown: !launched };
     } finally { await stdin?.file.close(); }
     await this.journal.write({ operationId: op.id, sessionId, phase: 'settled', completion });
     return completion;

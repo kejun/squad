@@ -6,6 +6,7 @@ import { TeamEngine } from '../src/engine.js';
 import { SqliteStore } from '../src/store.js';
 import type { InputIntentSpec, Intent, TaskContext, TaskEvent, TaskInput } from '../src/types.js';
 import { persistTask, restoreTask } from '../src/task.machine.js';
+import type { ToolInventorySnapshot } from '../src/tool-inventory.js';
 import { ResilientPartitionModel } from './partition-resilience-model-fixture.js';
 
 type Body = TaskEvent extends infer E ? E extends TaskEvent ? Omit<E, 'id' | 'at'> : never : never;
@@ -14,13 +15,20 @@ export class PartitionResilienceEngineFixture extends ResilientPartitionModel {
   engine?: TeamEngine;
   store?: SqliteStore;
   directory?: string;
+  readonly inventory: ToolInventorySnapshot;
   room = 'partition-resilience'; task = 'task:partition-engine';
   constructor(change: (input: TaskInput) => void = () => {}, planChange?: (spec: InputIntentSpec) => void) {
     super(change);
     const seed = restoreTask(persistTask(this.snapshot)).context;
+    this.inventory = { schemaVersion: 1, catalogVersion: 'reader-v1', observedAt: this.sequence,
+      metadataOnly: true, executionAuthority: false, readPrerequisitePaths: seed.readingPaths ?? [],
+      environment: { platform: process.platform, arch: process.arch, sandbox: { available: true }, host: { approvalRequired: true } },
+      cli: { catalogVersion: 'reader-v1', configuration: { state: 'empty', entryCount: 0 }, entries: [] },
+      skills: { catalogVersion: 'fixture', complete: true, skills: [], diagnostics: [] },
+      refresh: { status: 'current', checkedAt: this.sequence } };
     this.directory = mkdtempSync(join(tmpdir(), 'squad-partition-resilience-'));
     this.store = new SqliteStore(join(this.directory, 'team.sqlite'));
-    this.engine = new TeamEngine(this.store, seed.config, () => this.sequence);
+    this.engine = new TeamEngine(this.store, seed.config, () => this.sequence, undefined, () => this.inventory);
     assert(this.engine.submit(this.room, { id: 'partition-engine', text: seed.goal.text, goal: seed.goal }).ok);
     const interpretation = this.engine.pending(this.room, this.task).find(work => work.kind === 'interpretation')!;
     const work = this.engine.claim(this.room, this.task, interpretation.id)!; assert(work);
@@ -40,7 +48,7 @@ export class PartitionResilienceEngineFixture extends ResilientPartitionModel {
     assert(this.store && this.directory && this.engine);
     const config = this.engine.config;
     this.store.close(); this.store = new SqliteStore(join(this.directory, 'team.sqlite'));
-    this.engine = new TeamEngine(this.store, config, () => this.sequence); this.engine.recover(this.room);
+    this.engine = new TeamEngine(this.store, config, () => this.sequence, undefined, () => this.inventory); this.engine.recover(this.room);
   }
   close() { this.store?.close(); if (this.directory) rmSync(this.directory, { recursive: true, force: true }); }
 }

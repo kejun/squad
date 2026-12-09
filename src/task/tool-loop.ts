@@ -1,7 +1,12 @@
 import type { Intent, TaskContext, TaskEvent } from '../types.js';
+import { observeReadPrerequisite, validReadPrerequisiteObservation, type WebReadProbe } from './read-prerequisite.js';
 
 export interface ToolLoopCall { fingerprint: string; readOnly: boolean; exploratory?: true }
 export interface SavedWebPage { evidenceId: string; start: number; end: number }
+export interface WebReadPrerequisite {
+  key: string; kind: 'rate_limited' | 'gateway_unavailable' | 'ready' | 'unconfirmed';
+  retryAfterMs?: number; operationId: string; webRequest?: WebReadProbe;
+}
 export interface ToolLoopObservation {
   digest: string;
   similarity?: { facts: string; vector: [feature: number, weight: number][] };
@@ -12,6 +17,7 @@ export interface ToolLoopObservation {
   /** An authorized alternate can still advance a stalled evidence read. */
   evidenceAlternate?: true;
   savedWebPage?: SavedWebPage;
+  webPrerequisite?: WebReadPrerequisite;
 }
 export type ToolLoopFinalization = 'toolCallRepeated' | 'toolCallOscillation' | 'toolCallStalled';
 export type ToolLoopEvent = { intentId: string; attempt: number; callId: string } & (
@@ -62,13 +68,46 @@ function validSavedWebPage(value: unknown): value is SavedWebPage {
 }
 
 function validObservation(value: unknown): value is ToolLoopObservation {
-  return record(value) && Object.keys(value).every(key => ['digest', 'similarity', 'useful', 'progress', 'managedFailure', 'evidenceAlternate', 'savedWebPage'].includes(key))
+  return record(value) && Object.keys(value).every(key => ['digest', 'similarity', 'useful', 'progress', 'managedFailure', 'evidenceAlternate', 'savedWebPage', 'webPrerequisite'].includes(key))
     && digest(value.digest) && typeof value.useful === 'boolean'
     && (value.progress === undefined || typeof value.progress === 'boolean')
     && (value.managedFailure === undefined || value.managedFailure === true && !value.useful && value.progress !== true)
     && (value.evidenceAlternate === undefined || value.evidenceAlternate === true && !value.useful && value.progress !== true)
     && (value.savedWebPage === undefined || value.managedFailure === undefined && validSavedWebPage(value.savedWebPage))
     && (value.similarity === undefined || validSimilarity(value.similarity));
+}
+
+function validWebReadPrerequisite(c: TaskContext, work: Intent, observation: ToolLoopObservation): boolean {
+  const fact = observation.webPrerequisite;
+  if (fact === undefined) return true;
+  if (!validReadPrerequisiteObservation(fact) || typeof fact.operationId !== 'string'
+    || !['rate_limited', 'gateway_unavailable', 'ready', 'unconfirmed'].includes(fact.kind)) return false;
+  const tool = fact.key.split(':', 1)[0];
+  const prefix = `request:${work.id}:${work.attempt}:`;
+  const request = fact.operationId.startsWith(prefix) && /^(web_search|web_fetch):[1-9][0-9]{0,8}$/.exec(fact.operationId.slice(prefix.length));
+  if (!request || tool !== request[1] && tool !== 'web_egress'
+    || !c.trace.some(item => item.event === 'CONSUME' && item.detail === fact.operationId && !!item.webRoute)) return false;
+  if (fact.kind === 'ready' || fact.kind === 'unconfirmed') {
+    const probe = work.readPrerequisiteRetry;
+    return fact.webRequest === undefined && fact.retryAfterMs === undefined && probe?.status === 'probing'
+      && probe.key === fact.key && probe.probeRequestId === fact.operationId;
+  }
+  const invocation = fact.webRequest;
+  return observation.managedFailure === true && invocation !== undefined && invocation.type === request[1] && validWebReadProbe(invocation);
+}
+
+function validWebReadProbe(probe: WebReadProbe): boolean {
+  if (Object.keys(probe).some(key => key !== 'type' && key !== 'input') || !record(probe.input)) return false;
+  if (probe.type === 'web_search') {
+    const { query, limit } = probe.input;
+    return Object.keys(probe.input).every(key => key === 'query' || key === 'limit')
+      && typeof query === 'string' && query.length > 0 && query.length <= 1024
+      && typeof limit === 'number' && Number.isSafeInteger(limit) && limit > 0 && limit <= 5;
+  }
+  const { url, offset, format } = probe.input;
+  return Object.keys(probe.input).every(key => key === 'url' || key === 'offset' || key === 'format')
+    && typeof url === 'string' && url.length > 0 && url.length <= 2000
+    && typeof offset === 'number' && Number.isSafeInteger(offset) && offset >= 0 && (format === 'auto' || format === 'raw');
 }
 
 export function nextToolCallId(work: Intent): string {
@@ -89,7 +128,8 @@ export function toolLoopEventProblem(c: TaskContext, e: TaskEvent & ToolLoopEven
   } else {
     const active = work.toolLoop?.pending;
     if (!active || active.callId !== e.callId || active.attempt !== e.attempt) return 'TOOL_CALL_NOT_PENDING';
-    if (!validObservation(e.observation)) return 'INVALID_TOOL_OBSERVATION';
+    if (!validObservation(e.observation) || !active.call.readOnly && e.observation.webPrerequisite
+      || !validWebReadPrerequisite(c, work, e.observation)) return 'INVALID_TOOL_OBSERVATION';
   }
   return null;
 }
@@ -139,7 +179,7 @@ function append(state: ToolLoopState, item: ToolLoopRecord): void {
   if (state.noProgress >= noProgressLimit) state.stopReason ??= 'toolCallStalled';
 }
 
-export function applyToolLoopEvent(work: Intent, e: TaskEvent & ToolLoopEvent, verifiedProgress = false): void {
+export function applyToolLoopEvent(work: Intent, e: TaskEvent & ToolLoopEvent, verifiedProgress = false, c?: TaskContext): void {
   const state = work.toolLoop ??= { sequence: 0, history: [], noProgress: 0 };
   if (e.type === 'ADMIT_TOOL_CALL') {
     state.sequence++;
@@ -149,6 +189,7 @@ export function applyToolLoopEvent(work: Intent, e: TaskEvent & ToolLoopEvent, v
   const item = { call: state.pending!.call, observation: structuredClone(e.observation) };
   if (verifiedProgress) item.observation.progress = true;
   delete state.pending;
+  if (c && e.observation.webPrerequisite) observeReadPrerequisite(c, work, e.observation.webPrerequisite, e.at);
   if (state.stopReason) return;
   if (item.observation.progress) {
     state.noProgress = 0;

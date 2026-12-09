@@ -1,4 +1,4 @@
-import { approvalGateSuperseded, directTaskGate, humanGateProblem, taskHumanGates, windowExpired, workInCleanup, taskHumanGate } from './resilience.js';
+import { approvalGateSuperseded, directTaskGate, humanGateProblem, processingWindow, taskHumanGates, windowExpired, workInCleanup, taskHumanGate } from './resilience.js';
 import { acquisitionEventProblem } from '../resource-acquisition.js';
 import { modelOutputIssues, type InputReference, type TaskContext, type TaskEvent } from '../types.js';
 import { localAwaitingApproval, localEventProblem, localPhysicalPending, localUnsettled } from '../local-operation.js';
@@ -13,6 +13,8 @@ import { legacyTerminalConfig, taskProtocolChanged } from './protocol.js';
 import { toolFailureProblem, webRecoveryExhausted } from './tool-recovery.js';
 import { mapClaimDeadline } from './map-queue.js';
 import { modelNetworkClaimProblem, modelNetworkEventProblem } from './model-network.js';
+import { canReuseReadPrerequisiteClaim, readPrerequisiteEventProblem } from './read-prerequisite.js';
+import { readPrerequisiteClaimProblem } from './read-prerequisite-scheduling.js';
 import { readFinalizationReason } from './read-progress.js';
 import { toolLoopEventProblem } from './tool-loop.js';
 import { stageEventProblem } from './stages.js';
@@ -23,6 +25,8 @@ export function permissionProblem(c: TaskContext, e: TaskEvent): string | null {
     return fresh(c, e) ? modelNetworkEventProblem(c, e) : 'STALE_FENCE';
   if (e.type === 'HUMAN_GATE_DECISION') return humanGateProblem(c, e);
   if (e.type === 'RECORD_ACQUISITION') return acquisitionEventProblem(c, e);
+  if (e.type === 'READ_PREREQUISITE_CLAIM' || e.type === 'READ_PREREQUISITE_DEFER')
+    return readPrerequisiteEventProblem(c, e, processingWindow(c).hardDeadline);
   if (e.type === 'EXECUTION_NOT_STARTED') {
     const work = c.intents.find(w => w.id === e.intentId);
     if (!work || work.status !== 'inflight') return 'WORK_NOT_INFLIGHT';
@@ -131,13 +135,14 @@ export function permissionProblem(c: TaskContext, e: TaskEvent): string | null {
       if (i.kind === 'assistance' && ((i.payload.requiredTools as string[] | undefined) ?? []).some(t => !c.config.bots.find(b => b.id === i.target)?.tools.includes(t))) return 'TOOL_PERMISSION';
       if (!workLaneAvailable(c, i)) return 'WORK_BUSY';
       if (windowExpired(c, e.at)) return 'WINDOW_EXPIRED';
-      const networkProblem = modelNetworkClaimProblem(c, i, e.at);
+      const networkProblem = modelNetworkClaimProblem(c, i, e.at) ?? readPrerequisiteClaimProblem(c, i, e.at);
       if (networkProblem) return networkProblem;
       const deadline = mapClaimDeadline(c, i) ?? i.deadline;
       if (deadline !== null && e.at >= deadline) return 'WORK_EXPIRED';
       if (i.kind === 'tool' && !c.config.bots.find(b => b.id === i.target)?.tools.includes(String(i.payload.tool))) return 'TOOL_PERMISSION';
       if (i.kind === 'check' && !isBoundedCheck(i)) return 'CHECK_PROTOCOL_CHANGED';
       if (i.modelRetry?.status === 'waiting' && isBoundedCheck(i)) return null;
+      if (canReuseReadPrerequisiteClaim(i)) return null;
       if (i.readProgress?.finalization || webRecoveryExhausted(i)) return null;
       // Recovery can reuse the claim only until the batch has authorized its first model request.
       if (c.hostRetryBatch?.workId === i.id && c.hostRetryBatch.ownerClaimed && i.requestCount === 0) return null;

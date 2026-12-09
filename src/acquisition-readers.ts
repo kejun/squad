@@ -2,6 +2,7 @@ import type { LocalOperation } from './local-operation.js';
 import { cliOutputTruncated } from './cli-output.js';
 import { readingDocumentId, type ReadingPattern } from './task/execution-memory.js';
 import type { Goal, Intent } from './types.js';
+import { yuqueDocumentPath } from './yuque-cli.js';
 import { authenticationPage, observeResourceAcquisition, operationAcquisitionSnapshot, resourceIdentity,
   type HostAcquisition, type ResourceIdentity, type ResourceRequirement } from './resource-acquisition.js';
 
@@ -121,8 +122,13 @@ export function parseCliAcquisitionReaders(value: unknown): CliAcquisitionReader
 
 function readerResource(reader: CliAcquisitionReader, args: string[]): ResourceIdentity | undefined {
   if (reader.resource.kind === 'url-argument') return resourceIdentity({ kind: 'url', url: args[reader.resource.index] });
-  if (reader.resource.kind === 'document-argument') return resourceIdentity({ kind: 'document', service: reader.resource.service,
-    namespace: reader.resource.namespace, id: args[reader.resource.index] });
+  if (reader.resource.kind === 'document-argument') {
+    const argument = args[reader.resource.index];
+    const parts = reader.command === 'yuque' && args[0] === 'show' && args[1] === 'doc' ? yuqueDocumentPath(argument) : undefined;
+    if (parts && parts.slice(0, 2).join('/') !== reader.resource.namespace) return undefined;
+    return resourceIdentity({ kind: 'document', service: reader.resource.service,
+      namespace: reader.resource.namespace, id: parts?.[2] ?? argument });
+  }
   return resourceIdentity(reader.resource);
 }
 

@@ -1,9 +1,10 @@
 import { createHash } from 'node:crypto';
-import type { LocalAction, LocalToolResult } from './local-operation.js';
+import { cliOutputTruncated } from './cli-output.js';
+import type { LocalAction, LocalOperation, LocalToolResult } from './local-operation.js';
 import { codePointLength, savedPageCodePoints } from './saved-page.js';
 import { artifactForWork, documentIdentity } from './task/delivery.js';
-import { evidenceMetadata, evidenceMetadataForStream, evidencePageFeedback, evidenceSource, workspaceTextSnapshot, type CapturedEvidenceStream,
-  type WorkspaceTextSnapshot } from './task/evidence.js';
+import { evidenceMetadata, evidenceMetadataForStream, evidencePageFeedback, evidencePageForModel, evidenceSource, savedCommandOutput,
+  workspaceTextSnapshot, type CapturedEvidenceStream, type EvidenceStream, type WorkspaceTextSnapshot } from './task/evidence.js';
 import type { Intent, TaskContext } from './types.js';
 
 export { codePointLength, savedPageCodePoints };
@@ -28,6 +29,12 @@ function workspaceCoverage(workspaceText: WorkspaceTextSnapshot, offset: number,
     totalCodePoints, sourceComplete, unit: 'codepoint' };
 }
 
+function streamCoverage(data: Record<string, unknown>, stream: EvidenceStream, totalCodePoints: number,
+  { sourceComplete, resourceId }: { sourceComplete: boolean; resourceId?: string | null }) {
+  return { sourceId: sourceComplete && resourceId ? resourceId : `capture:${stream}`, sourceVersion: data.capturedContentHash,
+    start: data.offset, end: data.end, totalCodePoints, sourceComplete, unit: 'codepoint' };
+}
+
 /** Page zero is delivered by the workspace capture and uses the same cursor as later evidence reads. */
 export function workspaceTextReceipt(operationId: string, stdout: string, workspaceText: WorkspaceTextSnapshot): LocalToolResult {
   const page = savedPage(stdout, [operationId, 'stdout'], undefined, 'EVIDENCE', {});
@@ -50,14 +57,33 @@ export function readSavedEvidence(c: TaskContext, work: Intent, action: Extract<
   if (typeof text !== 'string') return { ok: false, code: 'EVIDENCE_CONTENT_MISSING', data: { evidence, stream: action.stream } };
   const page = savedPage(text, [source.operation.id, action.stream], action.cursor ?? undefined, 'EVIDENCE', { evidence, stream: action.stream });
   if (!page.ok) return page;
-  const { offset, capturedContentHash } = page.data;
-  const start = Number(offset), visible = String(page.data.text);
   const snapshot = workspaceTextSnapshot(source.operation);
-  const coverage = snapshot ? workspaceCoverage(snapshot, start, visible) : {
-    sourceId: evidence.sourceComplete && evidence.resourceId ? evidence.resourceId : `capture:${action.stream}`, sourceVersion: capturedContentHash,
-    start, end: start + codePointLength(visible), totalCodePoints: codePointLength(text), sourceComplete: evidence.sourceComplete, unit: 'codepoint',
-  };
+  const coverage = snapshot ? workspaceCoverage(snapshot, Number(page.data.offset), String(page.data.text))
+    : streamCoverage(page.data, action.stream, codePointLength(text), evidence);
   return { ...page, data: { ...page.data, coverage } };
+}
+
+/** Project saved output directly. Pages made here are never recorded as read operations. */
+export function savedCommandPagesForModel(operation: LocalOperation) {
+  if (operation.action.type !== 'runCli' || operation.status !== 'succeeded' || !operation.result?.ok) return [];
+  const { id, result } = operation;
+  return (['stdout', 'stderr'] as const).flatMap(stream => {
+    const body = result.data[stream];
+    if (typeof body !== 'string' || !body) return [];
+    const truncated = cliOutputTruncated(result.data, stream);
+    const completeness = truncated === undefined ? 'unknown' : truncated ? 'truncated' : 'complete';
+    const evidence = { command: { type: 'runCli' }, completeness, sourceComplete: false };
+    const totalCodePoints = codePointLength(body);
+    const pages: ReturnType<typeof evidencePageForModel>[] = [];
+    let cursor: string | undefined;
+    do {
+      const { data } = savedPage(body, [id, stream], cursor, 'EVIDENCE', { evidence });
+      const coverage = streamCoverage(data, stream, totalCodePoints, evidence);
+      pages.push(evidencePageForModel({ operationId: id, sourceOperationId: id, stream }, { ...data, coverage }, String(data.text)));
+      cursor = typeof data.nextCursor === 'string' ? data.nextCursor : undefined;
+    } while (cursor);
+    return pages;
+  });
 }
 
 /** A distinct reference namespace prevents artifact IDs from being interpreted as operation IDs. */
@@ -82,8 +108,9 @@ export function savedPage(text: string, identity: string[], cursor: string | und
   const end = Math.min(offset + pageSize, codepoints.length);
   const nextCursor = end < codepoints.length ? `${cursorKey}:${end}` : null;
   const evidence = metadata.evidence as { atSourceEnd?: boolean; sourceComplete?: boolean } | undefined;
-  return { ok: true, code: `${type}_PAGE`, data: {
+  const data = {
     ...metadata, capturedContentHash, offset, end, text: codepoints.slice(offset, end).join(''), nextCursor, atSavedBoundary: nextCursor === null,
     ...(evidence ? { atSourceEnd: nextCursor === null && evidence.atSourceEnd === true, sourceComplete: evidence.sourceComplete === true } : {}),
-  } };
+  };
+  return { ok: true, code: `${type}_PAGE`, data: { ...data, ...savedCommandOutput(data) } };
 }

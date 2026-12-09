@@ -21,6 +21,7 @@ export interface ToolInventorySnapshot {
   executionAuthority: false;
   catalogProjection?: 'progressive';
   reading?: ReadingEnvironment;
+  readPrerequisitePaths?: import('./task/read-prerequisite.js').ReadPrerequisitePath[];
   environment: {
     platform: string; arch: string;
     sandbox: { available: boolean; reason?: string };
@@ -118,7 +119,6 @@ export class ToolInventoryStore {
     if (!this.generation) throw new LocalToolError('LOCAL_RUNTIME_NOT_READY');
     return this.generation;
   }
-  get cliCatalog(): CliCatalog { return this.current.cli; }
   get registry(): SkillRegistry { return this.current.registry; }
   get skillCatalogId(): string { return this.current.catalog.id; }
   async skillCatalog(id: string): Promise<ResidentCatalog> {

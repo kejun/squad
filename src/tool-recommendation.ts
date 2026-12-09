@@ -6,11 +6,3 @@ export function metadataTerms(text: string): string[] {
     .filter(word => word.isWordLike && word.segment.length >= 2 && word.segment.length <= 128 && !stopWords.has(word.segment))
     .map(word => word.segment))];
 }
-export function recommendMetadata<T>(entries: readonly T[], objective: string, metadata: (entry: T) => string, identity: (entry: T) => string) {
-  const terms = metadataTerms(objective.slice(0, 12_000)).slice(0, 32);
-  const matches = entries.map(entry => ({ entry, matchedTerms: terms.filter(term => metadata(entry).toLowerCase().includes(term)) }))
-    .filter(match => match.matchedTerms.length > 0)
-    .sort((a, b) => b.matchedTerms.length - a.matchedTerms.length || compare(identity(a.entry), identity(b.entry)));
-  return { candidates: matches.slice(0, 5).map(({ entry, matchedTerms }) => ({ ...structuredClone(entry), matchedTerms })), omitted: matches.length > 5 };
-}
-const compare = (a: string, b: string) => a < b ? -1 : a > b ? 1 : 0;

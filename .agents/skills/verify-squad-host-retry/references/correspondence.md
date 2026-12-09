@@ -159,3 +159,19 @@ LB07 第二阶段最终复验：冻结产品 `e1c29edbc080b4638b34b9406e4e81b057
 ## 继续执行既有授权请求
 
 显式宿主续办、强制人工审批和已有批准保持各自的原授权路径。宿主续办批次不接受文档读取器的直接启动核验。[范围与源码对应](../../../../docs/requirements/verified-host-reads.md#形式化对应核查)
+
+## KEJ-117 与 KEJ-118 的实现对应
+
+`828b8c6` 中原清单的每个文件都与原指纹一致。对 `4838d94` 和 `5de9db1` 审查后，原检查以源码漂移中止。此次审查覆盖变化的事务入口和依赖。
+
+| 改动 | 与宿主续办有限域的关系 |
+| --- | --- |
+| `engine.ts`、`runner.ts`、`web/service.ts` 和 `scripts/local-operations.ts` | 带执行环境标记的结算与核对走可信 `recordLocalReadResult`。入口继续调用同一个 `dispatch`，守卫与原操作、会话、回执和事务身份一致。回放改走该入口，并断言通用入口拒绝相同事件。 |
+| `task/policy.ts`、`task/reducer.ts`、`task/lifecycle.ts`、`task/context.ts`、`types.ts` 及 `task/read-prerequisite.ts` | 新领取、延迟、恢复与探测只适用于当前分片协助。续办负责人前缀明确没有讨论，不取得分片补试状态。普通宿主续办的审批、未知效果、结算和批次退休依旧由原有守卫管理。 |
+| `local-runtime.ts`、`cli-failure.ts`、`acquisition-readers.ts`、`task/document-read.ts`、`task/tool-guidance.ts`、`tool-inventory.ts`、`yuque-cli.ts` | 用法、设备授权及环境身份来自宿主回执。有限域使用受控 Node 命令回执，未模拟语雀服务或实际进程。 |
+| `task/map-queue.ts`、`task/map-reduce-capacity.ts`、`task/map-scheduling.ts`、`task/discussion.ts`、`task/model-network.ts`、`task/scheduling.ts`、`task/tool-knowledge.ts`、`task/tool-loop.ts`、`task/tool-recovery.ts`、`web-tools.ts`、`retry-after.ts` | 分片背压、路径诊断和 Web 探测改变分片调度。宿主续办回放没有分片、Web 请求或网络重试，重开与到期边界仍由原回放断言。 |
+| `model-adapter.ts`、`task/evidence.ts`、`work-failure.ts` | 已授权正文恢复发生在模型消息组装，复用原回执。有限域直接提交公开事件，没有模型调用。 |
+
+保留原 TLC 有限域、性质、四种前缀和四种真实源码负对照。新增分片前提的设备等待、审批、一次补试和 Web 限流按 BT_L206–L212 及对应真实 XState 夹具验证。
+
+对 `5de9db1` 的产品源码和本次回放夹具执行 `python3 .agents/skills/verify-squad-host-retry/scripts/check.py`。TLC 在原版与恢复后各探索 41 个不同状态、111 条标记边，队列清空且完成活性检查。MemoryStore 和 SQLite 的逐边回放、四个可达见证和四种真实源码负对照均通过。另在隔离副本移除执行环境标记的宿主入口限制，两种存储均由回放夹具的 `ReceiptAuthority` 断言检出。独立读回核对 203 个证据文件，通用及宿主专用读回负对照通过后，再推进同步标记。原运行证据保留当时捕获的输入。

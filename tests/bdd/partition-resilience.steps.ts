@@ -3,6 +3,7 @@ import { After, Given, When, Then } from '@cucumber/cucumber';
 import type { SpecWorld } from './steps.js';
 import type { Intent } from '../../src/types.js';
 import { sharedToolKnowledge } from '../../src/task/tool-knowledge.js';
+import { verifiedReadMethods } from '../../src/task/map-scheduling.js';
 import { commonFailureGate, invalidMethodGate, newMethodGate, ResilientPartitionModel,
   retryBoundaryGate, uncertainPartitionGate, typedResourcePreparation, typedResourceIdentityGate, alternateMemberPreparation } from '../partition-resilience-model-fixture.js';
 import { conservativeResourceEngineAcceptance, independentResourceEngineAcceptance, resourceLeaseStoreAcceptance, resourceRecoveryEngineAcceptance } from '../local-resource-policy-acceptance.js';
@@ -14,7 +15,7 @@ import { heldLocalResourceLeases } from '../../src/local-operation.js';
 import { partitionEngineRecoveryAcceptance, successfulClaimReplayAcceptance, temporaryClaimRecoveryAcceptance, prepareSuccessfulClaimFixture, prepareTemporaryClaimFixture } from '../partition-resilience-acceptance.js';
 import { settledDirectMap, ordinaryDelivery, finishOrdinary, type DirectMapRun } from '../direct-map-delivery-model-fixture.js';
 import { directMapEngineAcceptance } from '../direct-map-delivery-acceptance.js';
-import { partitionWebAuthenticationModelGate } from '../partition-web-auth-model-fixture.js';
+import { partitionWebAuthenticationModelGate, recordPartitionWebObservation } from '../partition-web-auth-model-fixture.js';
 import { partitionWebAuthenticationAcceptance } from '../partition-web-auth-acceptance.js';
 
 interface State {
@@ -37,6 +38,7 @@ interface State {
   reasoning?: ReturnType<typeof reasoningPartitionPreparation>;
   directDelivery?: DirectMapRun;
   webOutcome?: Awaited<ReturnType<typeof directMapEngineAcceptance>>;
+  healthyMethodId?: string;
 }
 const states = new WeakMap<SpecWorld, State>();
 After(function (this: SpecWorld) {
@@ -83,6 +85,52 @@ Then('第二来源组应仍能执行并保存自己的结果', function (this: S
 Then('第一来源组的故障和未完成分片应保持可追溯', function (this: SpecWorld) {
   const value = model(this); assert.equal(value.context.discussion!.results.filter(result => result.status === 'failed').length, 2);
   assert.equal(value.context.discussion!.mapReduce!.scheduling!.blockedPrerequisites[0]!.partitionIds.length, 2);
+});
+
+Given('两组分片在同一服务使用宿主已绑定的不同读取路径', function (this: SpecWorld) {
+  const current = state(this);
+  const value = new ResilientPartitionModel(input => { input.config.webTools = { enabled: true }; }, false, true);
+  current.model = value;
+  current.initial = value.pending('assistance').map(work => value.start(work));
+  const receipt = recordPartitionWebObservation(value, current.initial[2]!, 1,
+    'https://docs.example.com/web-book/doc-5', '网页路径已经取得的独立正文');
+  current.healthyMethodId = receipt.id;
+  assert(verifiedReadMethods(value.context).some(method => method.acquisition.id === receipt.id));
+});
+When('第一条路径的多个分片报告可信前提故障', function (this: SpecWorld) {
+  failTwo(this, true);
+});
+Then('系统应继续派发使用第二条路径的分片', function (this: SpecWorld) {
+  const value = model(this);
+  assert(value.pending('assistance').some(work => value.url(work) === 'https://docs.example.com/web-book/doc-6'));
+  assert.equal(value.context.discussion?.mapReduce?.scheduling?.blockedPrerequisites.length, 1);
+});
+Then('第一条路径的故障不应使第二条路径的已验证方法失效', function (this: SpecWorld) {
+  assert(verifiedReadMethods(model(this).context).some(method => method.acquisition.id === state(this).healthyMethodId));
+});
+
+const originalCliScope = { environment: 'a'.repeat(64), backend: 'b'.repeat(64) };
+Given('已用一条沙箱命令取得可信正文', function (this: SpecWorld) {
+  const current = prepare(this), value = model(this), source = current.initial![0]!;
+  const url = value.url(source), body = '外部资料的已验证正文';
+  const op = value.settleOperation(source, { type: 'runCli', executable: 'node', args: ['read.mjs', url] },
+    { ok: true, code: 'succeeded', data: { stdout: body, exitCode: 0, truncated: false, cliExecutionScope: originalCliScope } });
+  const receipt = value.recordReceipt(source, op, { kind: 'url', url }, body, true);
+  current.healthyMethodId = receipt.id;
+  assert(verifiedReadMethods(value.context).some(method => method.acquisition.id === receipt.id));
+});
+When('宿主结算「{word}」', function (this: SpecWorld, diagnostic: string) {
+  const current = state(this), value = model(this), source = current.initial![0]!, peer = current.initial![1]!;
+  const sandbox = diagnostic.includes('后端');
+  const same = diagnostic.startsWith('相同');
+  const cliExecutionScope = sandbox ? { environment: 'c'.repeat(64), backend: same ? originalCliScope.backend : 'd'.repeat(64) }
+    : { environment: same ? originalCliScope.environment : 'c'.repeat(64), backend: originalCliScope.backend };
+  value.settleOperation(peer, { type: 'runCli', executable: sandbox ? 'other-reader' : 'node', args: ['read.mjs', value.url(source)] },
+    { ok: false, code: sandbox ? 'CLI_SANDBOX_UNAVAILABLE' : 'CLI_NOT_FOUND', data: { cliExecutionScope } });
+});
+Then('原读取方法的可用状态应为「{word}」', function (this: SpecWorld, availability: string) {
+  assert.equal(verifiedReadMethods(model(this).context).some(method => method.acquisition.id === state(this).healthyMethodId),
+    availability === '仍可用');
 });
 
 Given('同任务成员保存了一份受到{string}约束的读取方法', function (this: SpecWorld, boundary: string) { state(this).model = invalidMethodGate(boundary); });

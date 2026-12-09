@@ -8,6 +8,7 @@ import { taskProtocolChanged } from './protocol.js';
 import { processingWindow, progressCoordinationAllowed, taskHumanGate, windowExpired } from './resilience.js';
 import { readProgressWake } from './read-progress.js';
 import { modelNetworkClaimProblem, modelNetworkDeferred, modelNetworkWakeTimes } from './model-network.js';
+import { readPrerequisiteClaimProblem, readPrerequisiteWakeTimes } from './read-prerequisite-scheduling.js';
 
 export const windowExpiryUnobserved = (c: TaskContext) => c.outcome === null && !processingWindow(c).failure;
 
@@ -37,7 +38,7 @@ export function pendingWork(view: TaskView, config: TeamConfig, at = Date.now())
   const compatible = !taskProtocolChanged(view.context.config, config);
   return view.context.intents.filter(i => i.status === 'pending' && !localAwaitingApproval(i) && (i.kind === 'cancel'
     || (compatible && !view.context.stopped && view.context.outcome === null && (i.discussionId || kind[view.phase]?.includes(i.kind))
-      && workLaneAvailable(view.context, i) && !modelNetworkClaimProblem(view.context, i, at))));
+      && workLaneAvailable(view.context, i) && !modelNetworkClaimProblem(view.context, i, at) && !readPrerequisiteClaimProblem(view.context, i, at))));
 }
 
 export function nextTaskWake(view: TaskView, config: TeamConfig, at: number): number | null {
@@ -59,7 +60,7 @@ export function nextTaskWake(view: TaskView, config: TeamConfig, at: number): nu
   if (handoffReady(view.context, config)) return at;
   const work = view.context.intents.filter(i => i.kind !== 'cancel' && !localPhysicalPending(i) && !modelNetworkDeferred(i)
     && ['pending', 'inflight'].includes(i.status) && i.deadline !== null).map(i => i.deadline!);
-  if (!view.context.stopped && view.context.outcome === null) work.push(...modelNetworkWakeTimes(view.context, at));
+  if (!view.context.stopped && view.context.outcome === null) work.push(...modelNetworkWakeTimes(view.context, at), ...readPrerequisiteWakeTimes(view.context, at));
   for (const intent of view.context.intents) {
     const readWake = readFinalizationWake(view.context, intent, at);
     if (readWake !== undefined) work.push(readWake);
