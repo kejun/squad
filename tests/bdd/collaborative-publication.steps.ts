@@ -33,6 +33,20 @@ const itineraryFixtureTable = [
 ].join('\n');
 const travelDraftWithTable = travelDraft.replace(travelTransfer, itineraryFixtureTable);
 const travelDraftWithOverview = `## 转场概览\n| 日期 | 用时 |\n| --- | --- |\n| D5 | 火车约 2 小时 |\n\n${travelDraftWithTable}`;
+const itineraryEdit = {
+  text: '三人行程', summary: '同一条路线。', title: '三人攻略',
+  headings: ['路线', '逐日行程', '住宿与预算', '行前准备'], route: '巴黎进，布鲁塞尔出。', assumptions: '价格随出行日期确认。',
+  lodging: { columns: ['城市', '住宿'], rows: [['巴黎', '三人房']] },
+  budget: { columns: ['项目', '三人合计', '依据'], rows: [['火车', '€180', '三张二等座']] },
+  total: '三人 €180，人均 €60。',
+  preparation: [{ when: '确认日期后', action: '预订三张车票。', anchors: [{ day: 5, item: '布鲁塞尔' }] }],
+};
+const renderedItinerary = [
+  '# 三人攻略', '## 路线', itineraryEdit.route, itineraryEdit.assumptions, '## 逐日行程', itineraryFixtureTable,
+  '## 住宿与预算', '| 城市 | 住宿 |\n| --- | --- |\n| 巴黎 | 三人房 |',
+  '| 项目 | 三人合计 | 依据 |\n| --- | --- | --- |\n| 火车 | €180 | 三张二等座 |', itineraryEdit.total,
+  '## 行前准备', '- **确认日期后** 预订三张车票。〔D5 布鲁塞尔〕',
+].join('\n\n');
 
 Given('启用协作成稿核检且主笔尚未提交候选稿', function (this: SpecWorld) {
   models.set(this, new CollaborativePublicationModel());
@@ -183,7 +197,7 @@ async function rejectPublication(run: InputIntentFixture, reason: string) {
 When('主笔写成长攻略且编辑请求返回「{word}」', async function (this: SpecWorld, reply: string) {
   const run = fixture(this);
   const draftBody = reply === '转场概览' ? travelDraftWithOverview
-    : ['固定日程', '丢失日程'].includes(reply) ? travelDraftWithTable : travelDraft;
+    : ['固定日程', '丢失日程', '行前错站'].includes(reply) ? travelDraftWithTable : travelDraft;
   if (reply === '修订替换') {
     run.response = () => modelResponse({ type: 'deliver', text: privateNotes, artifactIds: [], artifacts: [{ name: 'guide.md', content: privateNotes }] });
     assert(await run.run());
@@ -197,7 +211,8 @@ When('主笔写成长攻略且编辑请求返回「{word}」', async function (t
     if (reply === '接口失败') return new Response('{"error":{"code":"service_unavailable"}}', { status: 503 });
     if (reply === '新增审计') return modelResponse({ text: '三人行程', summary: '行程已列出。', content: '## 公开审计\n汇总了成员工作。' });
     if (reply === '缺转场时间') return modelResponse({ text: '三人行程', summary: '同一条路线。', content: travelEdit.replace('约 2 小时', '') });
-    if (['固定日程', '转场概览'].includes(reply)) return modelResponse({ text: '三人行程', summary: '同一条路线。', content: '## 逐日行程\n[[SQUAD_DAILY_SCHEDULE]]' });
+    if (['固定日程', '转场概览'].includes(reply)) return modelResponse(itineraryEdit);
+    if (reply === '行前错站') return modelResponse({ ...itineraryEdit, preparation: [{ ...itineraryEdit.preparation[0], anchors: [{ day: 5, item: '戴高乐机场' }] }] });
     if (reply === '丢失日程') return modelResponse({ text: '三人行程', summary: '同一条路线。', content: itineraryFixtureTable.replace('上午参观景点', '上午在酒店') });
     return modelResponse(reply === '编辑稿' || reply === '修订替换'
       ? { text: '三人行程', summary: '行程已列出。', content: travelEdit }
@@ -224,7 +239,7 @@ Then('编辑请求只带原始要求和待编辑稿，系统提交「{word}」�
   const selected = run.context().artifacts.filter(a => candidate.artifactIds.includes(a.id));
   const expectedContent: Record<string, string> = {
     原稿: travelDraft, 编辑稿: travelEdit, 替换稿: travelEdit,
-    固定稿: `## 逐日行程\n${itineraryFixtureTable}`, 保留日程稿: travelDraftWithTable,
+    固定稿: renderedItinerary, 保留日程稿: travelDraftWithTable,
   };
   assert.deepEqual(selected.map(a => a.content), [expectedContent[expected]]);
   if (['固定稿', '保留日程稿'].includes(expected)) {
