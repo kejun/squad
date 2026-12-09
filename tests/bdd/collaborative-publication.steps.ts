@@ -1,6 +1,10 @@
 import assert from 'node:assert/strict';
 import { After, Given, Then, When } from '@cucumber/cucumber';
+import { createElement } from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
 import { publicationIds } from '../../src/task/delivery.js';
+import { WebService } from '../../src/web/service.js';
+import { AssistanceRetry, assistanceRetrySubmission } from '../../web/src/AssistanceRetry.js';
 import { CollaborativePublicationModel } from '../collaborative-publication-model-fixture.js';
 import { InputIntentFixture, intentConfig } from '../input-intent-fixture.js';
 import { mapIntent } from '../map-reduce-fixture.js';
@@ -12,8 +16,12 @@ const combined = '用甲乙来源的实际发现整理的成稿。';
 const guide = { name: 'guide.md', content: combined };
 const fixtures = new WeakMap<SpecWorld, InputIntentFixture>();
 const models = new WeakMap<SpecWorld, CollaborativePublicationModel>();
+const retryRooms = new WeakMap<SpecWorld, { service: WebService; room: string; task: string }>();
 const fixture = (world: SpecWorld) => fixtures.get(world)!;
 const model = (world: SpecWorld) => models.get(world)!;
+const auditRequest = '请综合两名成员的意见，并在成稿附录列出两位成员的分工。';
+const auditContent = '核对结论\n\n## 分工\n\n- B 核对甲资料\n- 审查员核对乙资料';
+const supportAnswers = ['甲资料中的日期已经确认。', '乙资料中的金额已经确认。'];
 
 Given('启用协作成稿核检且主笔尚未提交候选稿', function (this: SpecWorld) {
   models.set(this, new CollaborativePublicationModel());
@@ -27,15 +35,103 @@ Then('群聊应提示尚无成稿且后台仍保留执行记录', function (this
   model(this).assertStoppedWithoutDraft();
 });
 
+Given('启用协作成稿核检的群聊正在处理普通协助', function (this: SpecWorld) {
+  const service = new WebService({ ...intentConfig(), inputAnalysis: { enabled: false }, reviewCollaborativeDelivery: true }, ':memory:');
+  const room = service.createRoom().id;
+  const result = service.engine.submit(room, { id: 'private-task', text: '制定核对方案' });
+  assert(result.taskId);
+  retryRooms.set(this, { service, room, task: result.taskId });
+  assert(service.engine.send(room, result.taskId, { type: 'HELP', id: 'help', at: Date.now(), requestId: 'private-help',
+    caller: 'A', target: 'B', question: privateNotes, expected: '核对结果' }).ok);
+});
+
 When('普通协助已提交但执行失败', function (this: SpecWorld) {
-  model(this).failOrdinaryHelp();
+  const { service, room, task } = retryRooms.get(this)!;
+  const work = service.engine.pending(room, task).find(work => work.kind === 'assistance');
+  assert(work && service.engine.claim(room, task, work.id));
+  assert(service.engine.send(room, task, { type: 'WORK_FAILED', id: 'failure', at: Date.now(),
+    intentId: work.id, reason: privateNotes, transient: false }).ok);
 });
 
 Then('群聊应显示请求状态和原重试入口，后台应保留实际分工与失败原因', function (this: SpecWorld) {
-  model(this).assertPrivateHelpFailure();
+  const { service, room, task } = retryRooms.get(this)!;
+  const snapshot = service.snapshot(room);
+  const help = snapshot.tasks.find(item => item.id === task)?.assists?.find(item => item.id === 'private-help');
+  assert(help?.retryable);
+  assert(snapshot.messages.some(message => message.requestId === help.id && message.text === '协作未完成。'));
+  assert(!snapshot.messages.some(message => message.text.includes(privateNotes)));
+  const control = renderToStaticMarkup(createElement(AssistanceRetry, { help, connected: true, sending: false, onRetry() {} }));
+  assert.match(control, /重试 B 的这次协助/);
+  assert.doesNotMatch(control, /disabled/);
+  assert.deepEqual(assistanceRetrySubmission(help, 'retry'), { id: 'retry', text: '重试 B 的这次协助',
+    intent: 'retry', replyToTaskId: task, retryAssistanceId: 'private-help' });
+  const saved = service.engine.view(room, task)?.context.assists.find(item => item.id === help.id);
+  assert.partialDeepStrictEqual(saved, { question: privateNotes, reason: privateNotes });
 });
 
-After(function (this: SpecWorld) { fixtures.get(this)?.close(); });
+After(async function (this: SpecWorld) {
+  fixtures.get(this)?.close();
+  await retryRooms.get(this)?.service.close();
+});
+
+Given('启用协作成稿核检且用户明确要求随成稿提供成员分工说明', function (this: SpecWorld) {
+  const config = { ...intentConfig(), deliveryReport: 'summary' as const, reviewCollaborativeDelivery: true, inputAnalysis: { enabled: false } };
+  config.bots.push({ id: 'review-c', name: '审查员', instructions: '', tools: [] });
+  const run = new InputIntentFixture(config, true);
+  fixtures.set(this, run);
+  assert(run.submit(auditRequest, { goal: { text: auditRequest, constraints: [], criteria: [auditRequest], requiredArtifacts: 1 } }).ok);
+});
+
+When('主笔先后获得两名成员的普通协助答复', async function (this: SpecWorld) {
+  const run = fixture(this);
+  for (const [index, target] of ['B', 'review-c'].entries()) {
+    run.replies.push({ type: 'help', target, question: `核对资料 ${index + 1}`, expected: '可确认事实' },
+      { type: 'answer', status: 'success', text: supportAnswers[index] });
+    assert(await run.run());
+    assert(await run.run());
+    run.engine.flushResults(run.room, run.task);
+    assert.equal(run.context().assists.at(-1)?.answer, supportAnswers[index]);
+  }
+});
+
+Then('主笔应收到两份有效答复，群聊只显示简短协助状态', function (this: SpecWorld) {
+  const run = fixture(this);
+  const owner = run.engine.pending(run.room, run.task).find(work => work.kind === 'owner');
+  const [first] = run.context().assists;
+  assert(first);
+  assert.deepEqual(owner?.payload.priorAssistance, [{ requestId: first.id, target: 'B', status: 'success', answer: supportAnswers[0], artifactIds: [] }]);
+  assert.equal(owner?.payload.answer, supportAnswers[1]);
+  const publicText = run.context().messages.map(message => message.text).join('\n');
+  assert(publicText.includes('协作结果已保存在任务详情。'));
+  assert(supportAnswers.every(answer => !publicText.includes(answer)));
+});
+
+When('主笔提交按要求撰写的审计附录且核检确认当前成稿通过', async function (this: SpecWorld) {
+  const run = fixture(this);
+  run.response = request => {
+    const prompt = request.messages[0]!.content;
+    assert.match(prompt, /audit evidence.*explicitly requested/i);
+    if (request.kind === 'owner') {
+      assert.deepEqual((request.context.priorAssistance as { answer: string }[]).map(item => item.answer), supportAnswers.slice(0, 1));
+      assert.equal(request.context.answer, supportAnswers[1]);
+      return modelResponse({ type: 'deliver', text: '核对完成', artifactIds: [], artifacts: [{ name: 'audit.md', content: auditContent }] });
+    }
+    assert.equal(request.kind, 'check');
+    const requirements = request.context.requirements as { id: string; text: string }[];
+    assert.match(requirements.find(item => item.id.endsWith(':publication'))!.text, /明确要求.*审计/);
+    assert.deepEqual((request.context.artifacts as { name: string; content: string }[]).map(item => item.content), [auditContent]);
+    return modelResponse({ type: 'check', criteriaResults: requirements.map(({ id }) => ({ criterionId: id, status: 'passed' })) });
+  };
+  assert(await run.run());
+  assert(await run.run());
+});
+
+Then('发布应保留指定的分工说明，成员原始答复仍可在后台查阅', function (this: SpecWorld) {
+  const context = fixture(this).context();
+  assert.equal(context.outcome, 'complete');
+  assert.deepEqual(context.artifacts.filter(item => publicationIds(context)?.includes(item.id)).map(item => item.content), [auditContent]);
+  assert.deepEqual(context.assists.map(item => item.answer), supportAnswers);
+});
 
 Given('启用协作成稿核检且两个成员已交回实际材料', async function (this: SpecWorld) {
   const run = new InputIntentFixture({ ...intentConfig(), deliveryReport: 'summary', reviewCollaborativeDelivery: true }, true);

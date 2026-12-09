@@ -113,6 +113,11 @@ export function owner(c: TaskContext, e: TaskEvent, payload: Record<string, unkn
   const summaryPayload = top && (payload.summaryHandoff || onSummaryPath) ? summaryHandoffPayload(c, top) : undefined;
   if (!summaryPayload && onSummaryPath && corpusBodiesExceedPage(c)) return;
   const aggregatePayload = summaryPayload ?? (!c.discussion?.stage || payload.stageHandoff ? resultAggregationHandoff(c) : undefined);
+  const priorAssistance = c.config.reviewCollaborativeDelivery ? c.assists.filter(help => !help.reviewId && help.consumed
+    && help.goalVersion === c.goalVersion && (summaryPayload || help.id !== payload.requestId)
+    && (help.status === 'success' || help.status === 'partial'))
+    .map(help => ({ requestId: help.id, target: help.target, status: help.status, answer: help.answer, artifactIds: help.artifactIds ?? [] })) : [];
+  const assistanceInput = priorAssistance.length ? { priorAssistance } : {};
   const stage = stageOwnerContext(c);
   const artifacts = deliveryArtifacts(c, Array.isArray(payload.artifactIds) ? payload.artifactIds as string[] : []);
   if (stage.stageProgress) {
@@ -122,9 +127,9 @@ export function owner(c: TaskContext, e: TaskEvent, payload: Record<string, unkn
   // Pending instructions are superseded, not executed in parallel.
   for (const i of c.intents) if (i.kind === 'owner' && i.status === 'pending') i.status = 'cancelled';
   const work = intent(c, e.at, 'owner', c.owner, aggregatePayload
-    ? { ...(summaryPayload ? {} : payload), ...aggregatePayload, ...stage, inputs: c.inputs.filter(note => note.applied) }
+    ? { ...(summaryPayload ? {} : payload), ...aggregatePayload, ...stage, ...assistanceInput, inputs: c.inputs.filter(note => note.applied) }
     : { ...payload, goal: c.goal, inputs: c.inputs.filter(n => n.applied),
-      board: c.board, ...artifacts, ...stage, repeat: c.repeat, ...conversationInput(c),
+      board: c.board, ...artifacts, ...stage, ...assistanceInput, repeat: c.repeat, ...conversationInput(c),
       capabilities: capabilities(c), roster: c.config.bots.map(b => ({ id: b.id, name: b.name, instructions: b.instructions, tools: b.tools })) });
   c.nextCheckAt = e.at + c.config.limits.progressIntervalMs;
   return work;

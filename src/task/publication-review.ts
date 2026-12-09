@@ -1,6 +1,6 @@
 import type { Candidate, TaskContext } from '../types.js';
 
-export const publicationCriterion = '发布正文、摘要和附件只保留面向读者的成稿、必要来源和使用限制。执行日志、工具回执细节、成员分工与合稿过程留在后台。';
+export const publicationCriterion = '发布正文、摘要和附件保留面向读者的成稿、必要来源和使用限制。仅在用户明确要求时纳入指定的审计证据，其余执行日志、工具回执细节、成员分工与合稿过程留在后台。';
 
 export function reviewsCollaborativePublication(c: TaskContext): boolean {
   if (!c.config.reviewCollaborativeDelivery) return false;
