@@ -62,7 +62,7 @@
     "src/local-stdin.ts": "3ba3b53ee6583598f78edc2abb1e164897e0fc0b5523cb6344ebffb7e1faaf6d",
     "src/measurement-report.ts": "ab1a8463b2b3664ca4172809f0d94b826496539481916ea12d12167f438f0a0e",
     "src/measurement.ts": "86fc4d8e4e0981a6679b160298dabe978c2f1c67fe922b3c8f2658f051975729",
-    "src/model-adapter.ts": "bdab1151715537f04f921ea3e3ed006608cc283bdbe9c1a2782fb41b5a4c2485",
+    "src/model-adapter.ts": "ec1dd2f575f32a3f8956843afee37138fdc5c68aada095268b979c89058efa8e",
     "src/model-config.ts": "154ff18366132b4acd963767d2a522b0b37e1f960442ecb3e6eabd036d2b321e",
     "src/model-env.ts": "eba7d8b4bf4c8425b7ab84e6a7d5ae6af5c5933a813f2127a0d2702a87ff4523",
     "src/model-inventory-format.ts": "6f22e2ef4319c1b7a1cbb7a5f7995277f7022cb2eeac4d4cd7298a0128744b23",

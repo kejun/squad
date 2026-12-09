@@ -245,6 +245,17 @@ Then('行动提醒只在一处完整说明，其他位置可指向对应日次�
   }
 });
 
+Then('初版攻略只在确有需要时提供改线或预算档次，预订和核实合用一条时间线', function(this: SpecWorld) {
+  const { requests } = runs.get(this)!;
+  const closeout = JSON.parse(requests.at(-1)!.messages.at(-1)!.content);
+  for (const prompt of [requests[0]!.messages[0]!.content, String(closeout.instruction)]) {
+    assert.match(prompt, /add an alternative route or budget tier only when the user requests it or an established constraint requires it/i);
+    assert.match(prompt, /use one chronological preparation list for booking and verification steps/i);
+    assert.match(prompt, /keep generic price and availability caveats in one short assumptions note/i);
+    assert.match(prompt, /omit empty sourceItems and null replacesArtifactId/i);
+  }
+});
+
 Given('目录已确认某个命令属于宿主环境', function(this: SpecWorld) { hostEntries.set(this, { ...hostInventoryEntry }); });
 When('模型以「{word}」申请该命令且用户「{word}」', { timeout: 15000 }, async function(this: SpecWorld, selection: string, decision: string) {
   hostRuns.set(this, await directHostInventoryAcceptance(decision === '批准' ? '明确批准' : '明确拒绝', selection === '省略环境' ? 'omitted' : 'sandbox', hostEntries.get(this)!));
