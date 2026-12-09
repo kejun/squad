@@ -118,3 +118,21 @@ Then('前台应说明核检尚未通过，后台应保留候选和记录', funct
   assert.match(run.context.messages.at(-1)!.text, /尚未通过发布核检/);
   assert(run.context.candidate && run.context.resilience?.frozen);
 });
+
+Given('协作成稿需要核检且用户所要求的实际验证还未完成', function (this: SpecWorld) {
+  const run = new CollaborativePublicationModel(true);
+  models.set(this, run);
+  run.submit(combined);
+});
+
+When('核检员称所有判据通过', function (this: SpecWorld) {
+  const run = model(this);
+  assert(run.review(run.claimCheck(), true).ok);
+});
+
+Then('群聊应提示尚未通过发布核检，保留后台候选和记录', function (this: SpecWorld) {
+  const run = model(this);
+  run.assertPrivate();
+  assert.equal(run.context.candidate?.deliveryIssue?.code, 'CHECK_VERIFICATION_UNCONFIRMED');
+  assert.match(run.context.messages.at(-1)!.text, /尚未通过发布核检/);
+});

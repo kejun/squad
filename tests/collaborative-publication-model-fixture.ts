@@ -10,8 +10,12 @@ const cleanText = '合成稿说明已知事实和需读者确认的安排。';
 const artifactName = 'guide.md';
 
 export class CollaborativePublicationModel extends MapModel {
-  constructor() {
-    super(input => { input.config.deliveryReport = 'summary'; input.config.reviewCollaborativeDelivery = true; });
+  constructor(validationRequired = false) {
+    super(input => {
+      input.config.deliveryReport = 'summary';
+      input.config.reviewCollaborativeDelivery = true;
+      if (validationRequired) input.goal.constraints.push('请运行测试');
+    });
     this.interpret();
     for (const partition of this.pending('assistance')) {
       assert(finishPartition(this, this.claim(partition), internalText, 'success',
@@ -100,7 +104,12 @@ export function collaborativePublicationModelGate() {
     blocked.assertPrivate();
     assert.match(blocked.context.messages.at(-1)!.text, /尚未通过发布核检/);
   }
-  return { approvals: 2, staleRejected: 1, privateOnIncomplete: 3 };
+  const unverified = new CollaborativePublicationModel(true);
+  unverified.submit(internalText);
+  assert(unverified.review(unverified.claimCheck(), true).ok);
+  unverified.assertPrivate();
+  assert.equal(unverified.context.candidate?.deliveryIssue?.code, 'CHECK_VERIFICATION_UNCONFIRMED');
+  return { approvals: 2, staleRejected: 1, privateOnIncomplete: 4 };
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) console.log(JSON.stringify(collaborativePublicationModelGate()));

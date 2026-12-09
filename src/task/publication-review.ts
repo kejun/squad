@@ -11,8 +11,9 @@ export function reviewsCollaborativePublication(c: TaskContext): boolean {
 export function awaitsPublicationReview(c: TaskContext): boolean {
   if (!reviewsCollaborativePublication(c)) return false;
   const revision = c.candidate?.revision;
+  if (revision && c.publishedDelivery?.revision === revision && c.publishedDelivery.goalVersion === c.goalVersion) return false;
   return !revision || !c.intents.some(work => work.kind === 'check' && work.payload.publicationReview === true
-    && work.goalVersion === c.goalVersion && work.status === 'done'
+    && work.payload.publicationApproved === true && work.goalVersion === c.goalVersion && work.status === 'done'
     && (work.payload.candidate as Candidate | undefined)?.revision === revision
     && work.criteriaResults?.length && work.criteriaResults.every(result => result.status === 'passed'));
 }

@@ -428,6 +428,7 @@ export function reduce(original: TaskContext, e: TaskEvent): TaskContext {
       release(c, work.id);
       if (outcome.kind === 'handoff') { deliveryCandidate(c); break; }
       if (outcome.checked) work.criteriaResults = e.criteriaResults!;
+      if (work.payload.publicationReview === true && outcome.kind === 'complete' && !outcome.code) work.payload.publicationApproved = true;
       if (outcome.kind === 'revise') {
         resetDeliveryMaterials(c);
         ownerWithEvidenceHandoff(c, e, { publicationRevision: true, previousBlocker: outcome.detail,
