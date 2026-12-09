@@ -23,8 +23,9 @@ const auditRequest = '请综合两名成员的意见，并在成稿附录列出�
 const auditContent = '核对结论\n\n## 分工\n\n- B 核对甲资料\n- 审查员核对乙资料';
 const supportAnswers = ['甲资料中的日期已经确认。', '乙资料中的金额已经确认。'];
 const travelRequest = '制定一份三人 14 天的欧洲自由行攻略';
-const travelDraft = '## 逐日行程\n' + '每天安排一项主要活动，并按所列地点办理入住。\n'.repeat(220) + '\n## 夜数自检\n晚数已复算。';
-const travelEdit = '## 逐日行程\n按所列地点安排三人的 14 天行程。';
+const travelTransfer = '| D5 | 巴黎→布鲁塞尔，火车约 2 小时 | 布鲁塞尔 |';
+const travelDraft = `## 逐日行程\n${travelTransfer}\n` + '每天安排一项主要活动，并按所列地点办理入住。\n'.repeat(220) + '\n## 夜数自检\n晚数已复算。';
+const travelEdit = `## 逐日行程\n按所列地点安排三人的 14 天行程。\n${travelTransfer}`;
 
 Given('启用协作成稿核检且主笔尚未提交候选稿', function (this: SpecWorld) {
   models.set(this, new CollaborativePublicationModel());
@@ -185,6 +186,7 @@ When('主笔写成长攻略且编辑请求返回「{word}」', async function (t
     assert.equal(run.context().candidate?.revision, previous?.revision);
     if (reply === '接口失败') return new Response('{"error":{"code":"service_unavailable"}}', { status: 503 });
     if (reply === '新增审计') return modelResponse({ text: '三人行程', summary: '行程已列出。', content: '## 公开审计\n汇总了成员工作。' });
+    if (reply === '缺转场时间') return modelResponse({ text: '三人行程', summary: '同一条路线。', content: travelEdit.replace('约 2 小时', '') });
     return modelResponse(reply === '编辑稿' || reply === '修订替换'
       ? { text: '三人行程', summary: '行程已列出。', content: travelEdit }
       : { type: 'invokeSkill', name: 'system.readArtifact', inputs: { artifactId: 'notes.md' } });
@@ -201,6 +203,7 @@ Then('编辑请求只带原始要求和待编辑稿，系统提交「{word}」�
   assert.equal(edit.messages.length, 2);
   assert.deepEqual(Object.keys(edit.context).sort(), ['draft', 'userInputs']);
   assert.deepEqual(edit.context.userInputs, [travelRequest]);
+  assert.deepEqual((edit.context.draft as { transferDays: number[] }).transferDays, [5]);
   assert(!JSON.stringify(edit.messages).includes(privateNotes));
   assert.equal(run.view().phase, 'checking');
   assert(!run.context().intents.some(work => work.localOperations?.length));
