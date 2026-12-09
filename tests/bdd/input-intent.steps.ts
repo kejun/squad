@@ -494,6 +494,31 @@ function interpretationPrompt(world: SpecWorld): string {
   assert(system, '模型请求应携带输入理解指引');
   return system.content;
 }
+
+Given('用户请求一份三人欧洲攻略并且「{word}」', function(this: SpecWorld, request: string) {
+  const f = setup(this);
+  const comparison = request === '要求两档预算';
+  const text = '制定一份三人 14 天的欧洲自由行攻略';
+  assert(f.submit(comparison ? `${text}，按经济和舒适两档列预算。` : text).ok);
+  const budget = comparison ? '两档预算估算' : '一份预算估算';
+  f.replies.push({ type: 'interpretation', spec: parsedIntent('request', {
+    objective: text, constraints: ['三人，14 天'], expectedOutputs: ['一份欧洲自由行攻略', budget],
+    acceptanceCriteria: ['覆盖 14 天的行程', `含${budget}`],
+  }) });
+});
+
+Then('解析应按原始要求交付「{word}」，可调整的偏好作为规划假设', function(this: SpecWorld, budget: string) {
+  const f = state(this).f;
+  const spec = f.context().inputAnalyses?.at(-1)?.spec;
+  assert.deepEqual(spec?.expectedOutputs, ['一份欧洲自由行攻略', budget]);
+  assert.deepEqual(spec?.constraints, ['三人，14 天']);
+  const prompt = interpretationPrompt(this);
+  assert.match(prompt, /treat an unspecified preference as a flexible planning assumption/i);
+  assert.match(prompt, /one practical budget estimate/i);
+  assert.match(prompt, /preserve comparisons explicitly requested by the user/i);
+  assert.match(prompt, /recheck earlier inferred requirements against the actual user inputs/i);
+});
+
 Then('模型应收到各项取证单独归属且依赖其他分片的最终决定由主笔归并的指引', function(this: SpecWorld) {
   const prompt = interpretationPrompt(this);
   assert(/each start now from common facts.*?independently checkable evidence/i.test(prompt), '取证能独立开始的判据未传给模型');
