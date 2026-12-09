@@ -67,6 +67,9 @@ python3 scripts/europe-completion-judge.py "$round" grade
 | 37 | 3 | 10／2 | 274,312 | 发布 532.028 秒 | 四项 5.0，简洁易读 4.0 |
 | 38 | 4 | 9／4 | 225,321 | 发布 370.726 秒 | 完成率、重点、可执行性 5.0，干净度和简洁易读 3.5 |
 | 39 | 4 | 11／1 | 275,348 | 发布 506.734 秒 | 完成率、干净度、可执行性 5.0，重点和简洁易读 4.0 |
+| 40 | 4 | 10／1 | 227,609 | 发布 417.185 秒 | 新口径完成率、干净度、重点 5.0，简洁易读 4.0 |
+
+第 40 轮独立核检用时 39.549 秒，25 条判据均通过。两次 `qwen4-max` 评分耗时 16.731 秒，计 8,661 token。两位评审均给简洁易读 4 分，扣分见 D6 与 D12 的重复转场时长、D12 时间节点集中于一个单元格。其余三项均为 5 分。得分 96.47／100，按四项各自 4.5 的条件判定未通过。轮次在第 40 轮上限结束。 [第 40 轮评分记录](../../reports/europe-live-optimization/40-qwen-advisory/qwen4-max-intent-v3-judge/quality-scores.json)
 
 第 20 轮两次 Qwen4-Max 评分耗时 19.899 秒，计 12,846 token。两位评审均指出早班车、离境日和保险前置提醒重复出现，部分表格单格偏密。 [评分和扣分理由](../../reports/europe-live-optimization/20-qwen-advisory/qwen4-max-completion-judge/quality-scores.json)
 
