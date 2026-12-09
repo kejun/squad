@@ -173,6 +173,21 @@ When('独立核检确认当前成稿通过', async function (this: SpecWorld) {
   assert(await run.run());
 });
 
+Then('核检应根据索引确认成员成果，核对交付范围和所用来源，并按明确要求查读细节', function (this: SpecWorld) {
+  const run = fixture(this);
+  const request = run.requests.find(entry => entry.kind === 'check');
+  assert(request);
+  const prompt = request.messages[0]!.content;
+  assert.match(prompt, /check whether the requested deliverables are complete/i);
+  assert.match(prompt, /intended source and version/i);
+  assert.match(prompt, /inspect individual figures, values, or excerpts only if explicitly requested/i);
+  assert.doesNotMatch(prompt, /recompute nights and disclosed budget totals/i);
+  const sources = request.context.sourceIndex as { kind: string; contribution?: { member: string; usable: boolean } }[];
+  assert.deepEqual(sources.filter(source => source.kind === 'review').map(source => source.contribution),
+    run.context().discussion!.results.map(result => ({ member: result.target, usable: true })));
+  assert(!JSON.stringify(request.context).includes(privateNotes), '核检先收到可确认成员的索引');
+});
+
 Then('群聊只发布该版本的合成稿，原始成员材料与执行过程仍可追溯', function (this: SpecWorld) {
   const run = fixture(this);
   const context = run.context();

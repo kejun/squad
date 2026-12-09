@@ -16,7 +16,12 @@ export type CriterionJudgment = { criterionId: string; source?: { id: string; qu
 );
 export type DeliveryAcceptance = { revision: string; criteria: AcceptanceCriterion[] };
 export type CheckReferenceSource = { id: string; taskId: string; kind: InputReference['kind']; content: string; unavailable?: true };
-export interface CheckReviewSource { id: string; content: string; stdout?: string }
+export interface CheckReviewSource {
+  id: string;
+  content: string;
+  stdout?: string;
+  contribution?: { member: string; usable: boolean };
+}
 
 /** Host-generated location only: never retain rejected model text or unknown IDs. */
 export interface CheckDiagnostic {
@@ -43,6 +48,8 @@ function mapReviewSources(c: TaskContext): CheckReviewSource[] {
     const artifacts = c.artifacts.filter(item => result.artifactIds.includes(item.id) && item.goalVersion === round.goalVersion)
       .map(({ id, name, content }) => ({ id, name, content }));
     return [{ id: result.id ?? `${round.id}:member:${result.target}`,
+      contribution: { member: result.target, usable: (result.status === 'success' || result.status === 'partial')
+        && Boolean(result.answer?.trim() || artifacts.length) },
       stdout: ['Question:', partition.objective, 'Expected:', partition.expectedOutput, 'Answer:', result.answer,
         ...artifacts.flatMap(item => ['Artifact:', item.name, item.content])].join('\n'),
       content: JSON.stringify({ discussionId: round.id, member: result.target, status: result.status,
@@ -56,14 +63,20 @@ function mapReviewSources(c: TaskContext): CheckReviewSource[] {
 export function checkReviewSources(c: TaskContext): CheckReviewSource[] {
   const reviews = c.assists.filter(review => review.goalVersion === c.goalVersion && review.consumed
     && review.resultId && review.answer !== undefined && ['success', 'partial', 'failed'].includes(review.status))
-    .map(review => ({ id: review.resultId!, stdout: ['Question:', review.question, 'Expected:', review.expected, 'Answer:', review.answer!,
-      ...c.artifacts.filter(artifact => review.artifactIds?.includes(artifact.id) && artifact.goalVersion === c.goalVersion)
-        .flatMap(artifact => ['Artifact:', artifact.name, artifact.content])].join('\n'), content: JSON.stringify({ requestId: review.id, member: review.target,
-      status: review.status, goalVersion: review.goalVersion, epoch: review.epoch, question: review.question,
-      expected: review.expected, answer: review.answer, reason: review.reason,
-      artifacts: c.artifacts.filter(artifact => review.artifactIds?.includes(artifact.id) && artifact.goalVersion === c.goalVersion)
-        .map(({ id, name, content }) => ({ id, name, content })),
-    }) }));
+    .map(review => {
+      const artifacts = c.artifacts.filter(artifact => review.artifactIds?.includes(artifact.id) && artifact.goalVersion === c.goalVersion)
+        .map(({ id, name, content }) => ({ id, name, content }));
+      return {
+        id: review.resultId!,
+        contribution: { member: review.target, usable: (review.status === 'success' || review.status === 'partial')
+          && Boolean(review.answer?.trim() || artifacts.length) },
+        stdout: ['Question:', review.question, 'Expected:', review.expected, 'Answer:', review.answer!,
+          ...artifacts.flatMap(artifact => ['Artifact:', artifact.name, artifact.content])].join('\n'),
+        content: JSON.stringify({ requestId: review.id, member: review.target, status: review.status,
+          goalVersion: review.goalVersion, epoch: review.epoch, question: review.question, expected: review.expected,
+          answer: review.answer, reason: review.reason, artifacts }),
+      };
+    });
   const stages = stageSources(c);
   const stageReviews = stages.results.map(result => {
     const artifacts = c.artifacts.filter(artifact => result.artifactIds.includes(artifact.id) && stages.readable.has(artifact.id))
