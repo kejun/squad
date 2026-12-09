@@ -60,6 +60,22 @@
 2. **两轮改动约束了提示和交付数量。** 第九、十轮的最终请求均包含排除工作日志和工具回执的指令。第十轮进一步要求只交一份攻略，实际发布文件从两份减为一份，攻略从 8,111 字符减为 7,074 字符。第九轮的来源状态与成员说明，在第十轮出现于同一稿的附录与预算、交通段。评审将估算条件、官网查询入口和简短贡献归属视为可保留信息，成段的查询经过和原稿争议仍影响干净度。 [交付提示](../../src/model-adapter.ts:39) · [第九轮来源状态](../../reports/europe-live-optimization/09-traveler-facing/published-4.md:126) · [第十轮预算取舍](../../reports/europe-live-optimization/10-verified-single-guide/published-4.md:88)
 3. **发布前没有执行文稿干净度核检。** 第八至第十轮的真实快照均使用 `deliveryReport: 'summary'`，检查意图数为零。该分支在必需结果等条件满足后发布模型返回的稿件。定向测试断言正常请求和收尾请求里存在交付指令，因此通过了提示回归；成稿的过程噪声只在发布后的独立评分中被发现。 [交付配置](../../team.config.ts:35) · [发布分支](../../src/task/reducer.ts:377) · [定向断言](../../tests/bdd/evidence-pagination.steps.ts:210)
 
+## 续测的发布核检与评分
+
+第十一轮起，Claude Fable 5.2 对协作候选的正文、摘要和拟发布附件给出逐项判定，发现问题时记录理由和具体修订。宿主只发布通过核检的同一版本。GPT‑6.2 Astra 在发布后以原 Markdown、同一题目和评分规则做两次独立盲评，每项取均分。准确性另由两次独立调用根据同一份官方资料和复算证据重判。成绩采用复裁后的准确性及盲评的其余四项。每项下限为 4.5。首次核检和修订稿核检的版本与评分原稿哈希都存入清单。 [第十二轮版本绑定](../../reports/europe-live-optimization/12-focused-checked-guide/astra-judge/manifest.json)
+
+第十一轮在观察窗口内未提交候选，因此没有发布前核检或发布后评分。第十二轮首稿在群聊发布正文出现「这一点已修正」。Fable 认为这是给合稿人员看的过程说明，要求删除。修订版本只保留签证递交结论，Fable 通过全部发布判据。可调整的车程和预约信息继续保留查询条件。 [两次 Fable 判据与理由](../../reports/europe-live-optimization/12-focused-checked-guide/astra-judge/manifest.json)
+
+| 第十二轮维度 | Astra 第一次 | Astra 第二次 | 均分 | 扣分依据 |
+| --- | ---: | ---: | ---: | --- |
+| 准确性 | 4 | 4 | 4.0 | 两家博物馆允许无预约排队或现场购票，原稿误写必须预约。申根保险的地域和保障范围未列全。波波里花园的周一开放及两次跨日备选需要更明确的条件。 |
+| 内容干净度 | 5 | 5 | 5.0 | 两次均未扣分。正文无执行日志和成员分工，估价条件和官方网站按用途集中。 |
+| 重点突出 | 5 | 5 | 5.0 | 两次均未扣分。首节可找到路线、总预算和优先预约，备选保留在日程对应行。 |
+| 排版易读 | 4 | 5 | 4.5 | 一次评审认为日程表的部分单格同时承载预约、闭馆和换日，扫读略费力。 |
+| 可执行性 | 4 | 4 | 4.0 | 佛罗伦萨的换日没算抵达后的入场窗口，投保核对缺紧急医疗、住院及遣返。 |
+
+第十二轮综合分为 88.5／100。准确性复裁认可夜数、境内最长停留国、三人总价及主要车程。两次盲评另指出「Lyria 越早买越便宜」缺少票价条件。复裁和盲评的原始理由均保留。两批评审各自并发，单次最长 17.648 秒与 5.151 秒，四次共计 14,330 个供应商计量 token，均在发布之后。 [原始扣分记录](../../reports/europe-live-optimization/12-focused-checked-guide/astra-judge/quality-scores.json) · [事实复核](../../reports/europe-live-optimization/12-focused-checked-guide/astra-judge/accuracy-evidence.md)
+
 ## 性能复算
 
 观察耗时从首条任务提交到测试观察到结束。停止轮次的这一列是观察时间。端到端发布时点取宿主的 `delivery.published` 事件。模型数按 HTTP 传输启动计，HTTP 200 见第二个数字。网页是搜索与抓取操作启动数，查读指已保存证据的读取启动数。token 是供应商对已返回响应报告的量，包含已计量的缓存输入。
@@ -76,6 +92,8 @@
 | 8 | 多人协作发布 | 16 分 33 秒 | 38／38 | 3／17／11 | 67 | 1,106,049 |
 | 9 | 多人协作发布 | 10 分 01 秒 | 39／39 | 8／9／12 | 67 | 944,128 |
 | 10 | 多人协作发布单稿 | 8 分 04 秒 | 18／18 | 6／5／0 | 29 | 414,226 |
+| 11 | 多人材料交接，停止前未提交稿件 | 18 分 02 秒 | 55／54 | 7／23／15 | 98 | 1,537,711 |
+| 12 | Fable 退回一次，修订后发布 | 7 分 43 秒 | 24／24 | 0／0／0 | 18 | 563,899 |
 
 第八轮的发布事件发生在 992.3 秒，观察器在 993.4 秒收到终态。单轮观察窗口由 13 分钟延至 18 分钟。本轮 38 次响应的传输至完整响应体的中位数为 9.9 秒，经验 P95 为 181.8 秒，后者采用最近秩计算。这组分位数只描述单轮各请求，模型、工具和成员之间存在并行。第八轮消耗 1,012,923 输入 token 和 93,126 输出 token，输入中 781,824 来自缓存读取。没有供应商实付账单。 [逐轮可复算数据](../../reports/europe-live-optimization/judge-2026-12-09/performance.json)
 
@@ -92,6 +110,8 @@
 
 第十轮在 483.0 秒发布，观察到终态为 484.0 秒。相对第八轮节省 509.4 秒（51.3%）。输入 345,491、输出 68,735 个 token，输入中 203,264 来自缓存，计量总量少 62.5%。18 次响应的中位数 36.0 秒、经验 P95 98.2 秒。请求数和总耗时下降，单次响应中位数较第九轮上升。以上统计来自单个任务中的请求与阶段。 [第十轮原始计量](../../reports/europe-live-optimization/10-verified-single-guide/measurements.json) · [十轮性能复算](../../reports/europe-live-optimization/performance.json)
 
+第十一轮在 18 分钟达到观察上限，耗时反映停止前的工作。第十二轮从提交到发布为 462.037 秒。两次发布核检合计约 164 秒，包括 8 次从后台读取成员记录和 2 次评分结论生成。模型响应中位数为 4.6 秒，经验 P95 为 78.2 秒。第十二轮另有 4 次读成员产物的操作，已在对应模型工作中计量，和历史列的证据查读分开。第十二轮没有网页操作，发布后事实复核的独立取证不计入运行耗时。与第十轮相比，观察耗时少约 21 秒，模型请求多 6 次，已计量 token 多 149,673。期间改变了生成模型与发布流程。 [执行与评分性能复算数据](../../reports/europe-live-optimization/performance.json)
+
 ## 复验入口与范围
 
 每份稿件取每名评审首份可解析的完整结果，准确性由每名评审复裁一次。样本均来自同一个旅行任务，差异同时涉及路线、协作要求、模型响应时延和版本。排版查看 Markdown 原文，未测浏览器中的攻略呈现。事实查证覆盖高影响点，具体班次、报价和规则仍依赖出行日期和证件。 [首次四份稿件和评审绑定](../../reports/europe-live-optimization/judge-2026-12-09/judge-manifest.json) · [独立官方查证](../../reports/europe-live-optimization/judge-2026-12-09/independent-fact-checks.json) · [GLM 准确性复裁](../../reports/europe-live-optimization/judge-2026-12-09/accuracy-glm-5.3.json) · [Qwen 准确性复裁](../../reports/europe-live-optimization/judge-2026-12-09/accuracy-qwen3.6-plus.json)
@@ -107,4 +127,6 @@ python3 reports/europe-live-optimization/judge-followup.py 10-verified-single-gu
 python3 reports/europe-live-optimization/judge-followup.py 10-verified-single-guide V8 accuracy
 python3 reports/europe-live-optimization/judge-followup.py 10-verified-single-guide V8 summarize
 python3 reports/europe-live-optimization/rescore-with-senior-judges.py summarize gpt-6.2-astra claude-fable-5-2
+python3 reports/europe-live-optimization/astra-publication-grade.py 12-focused-checked-guide audit
+python3 reports/europe-live-optimization/astra-publication-grade.py 12-focused-checked-guide summarize
 ```

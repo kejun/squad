@@ -1,6 +1,6 @@
 # Squad 真实模型迭代测试与效果评估
 
-十轮云端实测已结束。第十轮的三名成员均有实际产出经协调员交给负责人 A，最终发布一份攻略。GPT‑6.2 Astra 与 Claude Fable 5.2 的复评综合分为 70.5／100，准确性 3.5、内容干净度 3.0、重点突出 4.0、排版易读 4.0、可执行性 3.0。初评综合分为 83.5，两批评审均未达到五项各 4.5 的门槛。生成实验按原定十轮上限结束。代码及本报告仅提交到本地 `codex/squad-live-optimization` 分支。 [第十轮发布稿](../../reports/europe-live-optimization/10-verified-single-guide/published-4.md) · [复评结果](../../reports/europe-live-optimization/frontier-judge-2026-12-09/quality-scores.json)
+初测在原定第十轮上限结束。第十轮的三名成员均有实际产出经协调员交给负责人 A，最终发布一份攻略。GPT‑6.2 Astra 与 Claude Fable 5.2 的历史复评综合分为 70.5／100，准确性 3.5、内容干净度 3.0、重点突出 4.0、排版易读 4.0、可执行性 3.0。初评综合分为 83.5，两批评审均未达到五项各 4.5 的门槛。第十一轮起取消轮数限制，改用 Fable 发布前核检及 Astra 发布后评分。代码与报告仅在本地 `codex/squad-live-optimization` 分支提交。 [第十轮发布稿](../../reports/europe-live-optimization/10-verified-single-guide/published-4.md) · [历史复评结果](../../reports/europe-live-optimization/frontier-judge-2026-12-09/quality-scores.json)
 
 第十轮耗时 8 分 04 秒，比首次多人发布的第八轮缩短 51.3%。真实模型请求由 38 减至 18，普通额度由 67 减至 29，已计量 token 由 1,106,049 降至 414,226。 [成稿质量评审与性能复算](europe-live-judge.md)
 
@@ -37,6 +37,8 @@
 **EL-P21 普通预约写成强制，备选日与转场冲突。** 第十二轮的两次 Astra 评审都给准确性、可执行性 4.0。主要问题是乌菲兹与学院美术馆的建议预约写成强制、保险没有列全保障和覆盖范围、闭馆换期用到了刚抵达的下午。早订更便宜的表述缺少价格条件。第十三轮保持模型配置，用主笔交付和 Fable 核检两处既有指引区分官方硬要求与预订建议。需要签证时，投保步骤明确覆盖地理、日期与保障项目。闭馆备选须按到达和入场窗口判断可行性。验收仍按同一量表、真实攻略与公开资料。 [第十二轮评分](../../reports/europe-live-optimization/12-focused-checked-guide/astra-judge/quality-scores.json)
 
 **EL-P22 协助原文的隐藏影响重试入口。** 浏览器 BT_U01、BT_U02 依赖普通协助的状态卡片，前端用卡片指向原请求以便重试。第十一轮停止在提交成稿前，状态还误称候选已经保存。沿用协助和停止状态，只把群聊消息压缩成状态卡，保留已有重试绑定，后台仍记录完整请求、结果和失败原因。按当前是否有候选生成停止提示。验收沿用两个浏览器场景，并覆盖后台原件、前台状态和无候选停止。 [第十二轮项目回归](../../reports/europe-live-optimization/offline/round12-project-tests.log)
+
+**EL-P23 预约提醒重复，额外票务细节引入事实错误。** 第十三轮修正了第十二轮的强制预约、投保和换日问题，仍因铁塔电梯票开售天数、退税适用边界、重复提醒、密集表格与预算调整困难失分。第十四轮要求主笔将每个操作细节放在一个位置，逐日表保留该日一个主要安排和简短备选。没有日期时以营业日、预约入口和改期条件为先。未取得官方依据的可变售票窗口、通票定价或附带制度细节不进入发布稿。预算按餐饮、市内交通、门票和有显著差价的可选开支分别估算。出发前先按每名旅客的证件与居留情况确认签证流程。Fable 同时核对这些实际可用性和可读性问题，主笔改稿时保留已通过的内容。 [第十三轮 Astra 扣分依据](../../reports/europe-live-optimization/13-practical-checked-guide/astra-judge/quality-scores.json)
 
 ## 测试方法
 
@@ -187,6 +189,20 @@
 | EL-P19 重叠取证与格式 | 四段交通集中交路线分片处理，另两份分片分别处理费用和准备。18 次传输均成功，协议不合规从 3 次降为 0，证据续读从 12 次降为 0。预算分片与主笔仍曾各自尝试查询阿姆斯特丹住宿税。 |
 
 第十轮最初由 GLM-5.3 与 Qwen3.6-Plus 评审，得到准确性 4.0、干净度 3.0、重点突出 4.5、排版 4.5、可执行性 5.0。相对第九轮，端到端快 19.4%、模型请求少 53.8%、已计量 token 少 56.1%。存在发布过程噪声和事实边界的实质缺口，五项质量验收未通过。替换评审模型后的评分与干净度原因另见复评报告。 [事实复核材料](../../reports/europe-live-optimization/10-verified-single-guide/judge/accuracy-evidence.md) · [完整执行回读](../../reports/europe-live-optimization/10-verified-single-guide/analysis.log) · [复评报告](europe-live-judge.md)
+
+## 第十一轮协作核检上线
+
+提交 `03a710f` 使用 DeepSeek V4.1 Flash 生成，配置 Fable 核检。分片 B 提交日程和铁路衔接，Builder 1 提交住宿、三人预算与准备清单，两个结果均被接受并交给 A。B 的第一个分片已经覆盖铁路耗时，主笔取得汇总后仍再次请 B 核查三段铁路耗时和订座规则。重复协助在终止前完成，但主笔未在 18 分钟观察窗口内提交候选。观察到停止用时 1,082.206 秒，55 次模型请求，54 次返回，末次由停止中断。普通额度 98，网页搜索 7、抓取 23、证据查读 15 次，已计量 token 1,537,711。未发生文稿核检或发布，这轮无评分。第十二轮在修正重复委派指引的同时切换生成模型。 [完整执行回读](../../reports/europe-live-optimization/11-guarded-collaboration/analysis.log) · [成员交接核对](../../reports/europe-live-optimization/11-guarded-collaboration/collaboration-evidence.json)
+
+另一个定向用例发现，模型称全部判据通过时，宿主仍可能发现必需验证实际缺少回执。`7b04347` 将发布许可绑定到已结算、没有验证缺口的具体版本。候选仍可以保留在后台。 [发布守卫](../../src/task/publication-review.ts)
+
+## 第十二轮通过发布核检，两个维度待提高
+
+提交 `7ba913b` 用 Claude Opus 5.5 处理生成与合稿。B 实际给出四段火车、机场交通和 D1–D14 日程，Builder 1 给出 13 晚住宿和三人费用。两份原件在宿主验收后保留。两条归并请求因响应含 JSON 之外的前言触发重写，可用摘要仍有缺口。A 在首稿和修订时都通过原件标识读取两份完整正文。最终保留四段交通和各城房价，重新计算日常花费、签证递交国与三人总额。 [完整执行回读](../../reports/europe-live-optimization/12-focused-checked-guide/analysis.log) · [两位成员原件交接](../../reports/europe-live-optimization/12-focused-checked-guide/collaboration-evidence.json)
+
+Fable 首次核检发现群聊正文带有「这一点已修正」，即便文件内没有成员分工或日志，仍以公开合稿过程为由拦截。修订后的同一任务保留签证结论，并重新计算预算为三人 €9,281–18,619。Fable 核对新候选的正文、摘要和附件均符合发布要求，宿主发布唯一一份 Markdown。Fable 提到卢塞恩至威尼斯的当日换乘可能超过估计上限，稿件给了查实际班次的条件。 [两版核检及发布绑定](../../reports/europe-live-optimization/12-focused-checked-guide/astra-judge/manifest.json) · [发布原稿](../../reports/europe-live-optimization/12-focused-checked-guide/published-7.md)
+
+提交到发布 462.037 秒，观察到结束 462.642 秒。24 次模型传输全部返回，含 Fable 的 10 次调用，归并有 2 次协议错误并恢复。普通额度 18，已计量 token 563,899。Astra 五项均分为 4.0、5.0、5.0、4.5、4.0，综合分 88.5／100。准确性和可执行性仍未达标，相关预约、保险与换日问题进入第十三轮。 [分项分数及扣分理由](../../reports/europe-live-optimization/12-focused-checked-guide/astra-judge/quality-scores.json)
 
 ## 效果与停止依据
 
