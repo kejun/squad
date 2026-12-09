@@ -15,6 +15,26 @@ const models = new WeakMap<SpecWorld, CollaborativePublicationModel>();
 const fixture = (world: SpecWorld) => fixtures.get(world)!;
 const model = (world: SpecWorld) => models.get(world)!;
 
+Given('启用协作成稿核检且主笔尚未提交候选稿', function (this: SpecWorld) {
+  models.set(this, new CollaborativePublicationModel());
+});
+
+When('该协作任务停止', function (this: SpecWorld) {
+  assert(model(this).send({ type: 'STOP' }).ok);
+});
+
+Then('群聊应提示尚无成稿且后台仍保留执行记录', function (this: SpecWorld) {
+  model(this).assertStoppedWithoutDraft();
+});
+
+When('普通协助已提交但执行失败', function (this: SpecWorld) {
+  model(this).failOrdinaryHelp();
+});
+
+Then('群聊应显示请求状态和原重试入口，后台应保留实际分工与失败原因', function (this: SpecWorld) {
+  model(this).assertPrivateHelpFailure();
+});
+
 After(function (this: SpecWorld) { fixtures.get(this)?.close(); });
 
 Given('启用协作成稿核检且两个成员已交回实际材料', async function (this: SpecWorld) {

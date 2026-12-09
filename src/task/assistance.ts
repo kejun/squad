@@ -34,7 +34,8 @@ function queueHelp(c: TaskContext, e: TaskEvent, id: string, target: string, que
     c.intents.find(predecessor => predecessor.id === e.workId),
     c.intents.find(predecessor => retryOf !== undefined && predecessor.payload.requestId === retryOf));
   const background = c.config.reviewCollaborativeDelivery && !reviewId;
-  if (!background) message(c, e, system ? 'facilitator' : c.owner, system ? `已为 ${c.owner} 安排 ${target} 协助：${question}` : question,
+  const visibleRequest = background ? '已请求协作。' : system ? `已为 ${c.owner} 安排 ${target} 协助：${question}` : question;
+  message(c, e, system ? 'facilitator' : c.owner, visibleRequest,
     system ? 'notice' : 'help', { requestId: id, recipient: target });
   c.reason = background ? '等待协作结果' : `Waiting for ${target}: ${id}`;
 }
@@ -207,7 +208,9 @@ export function acceptHelpResult(c: TaskContext, e: Extract<TaskEvent, { type: '
   c.consumedResults.push(e.resultId);
   if (recorded) recorded.consumed = true;
   for (const i of c.intents.filter(i => i.payload.requestId === h.id)) release(c, i.id);
-  if (!c.config.reviewCollaborativeDelivery || h.reviewId) message(c, e, h.target, failed ? `子 Agent ${e.status}：${h.reason}` : answer,
+  if (c.config.reviewCollaborativeDelivery && !h.reviewId) {
+    message(c, e, h.target, failed ? '协作未完成。' : '协作结果已保存在任务详情。', failed ? 'notice' : 'answer', { requestId: h.id });
+  } else message(c, e, h.target, failed ? `子 Agent ${e.status}：${h.reason}` : answer,
     failed ? 'notice' : 'answer', { requestId: h.id, artifactIds, ...(recorded?.workId ? { workId: recorded.workId } : {}) }, summary);
   if (settleReplacedReviewHelp(c, e, h)) return;
   if (h.reviewId && h.reviewId === c.review?.id && c.review.parallel) {

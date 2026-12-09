@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { pathToFileURL } from 'node:url';
+import { assistanceRetryProblem } from '../src/task/assistance.js';
 import { publicationIds } from '../src/task/delivery.js';
 import type { Intent } from '../src/types.js';
 import { MapModel } from './map-model-gate-fixture.js';
@@ -53,6 +54,33 @@ export class CollaborativePublicationModel extends MapModel {
     assert(this.context.discussion!.results.every(result => result.answer === internalText));
     assert(!this.context.messages.some(message => (message.detailText ?? message.text).includes(internalText)));
     assert(this.context.artifacts.some(artifact => artifact.content === internalText));
+  }
+
+  assertStoppedWithoutDraft() {
+    assert.equal(this.context.outcome, 'stopped');
+    assert.equal(this.context.candidate, null);
+    assert.match(this.context.messages.at(-1)!.text, /尚未形成成稿/);
+    assert(this.context.resilience?.frozen);
+    this.assertPrivate();
+  }
+
+  failOrdinaryHelp() {
+    const owner = this.claim(this.pending('owner')[0]!);
+    assert(this.send({ type: 'HELP', workId: owner.id, fence: owner, caller: 'A', target: 'B', requestId: 'private-help',
+      question: internalText, expected: '核对后的材料' }).ok);
+    const work = this.claim(this.pending('assistance')[0]!);
+    assert(this.send({ type: 'WORK_FAILED', intentId: work.id, reason: internalText, transient: false }).ok);
+  }
+
+  assertPrivateHelpFailure() {
+    const help = this.context.assists.find(item => item.id === 'private-help');
+    assert(help && help.status === 'failed');
+    assert.equal(help.question, internalText);
+    assert.equal(help.reason, internalText);
+    assert.equal(assistanceRetryProblem(this.context, help.id), null);
+    assert(this.context.messages.some(message => message.kind === 'help' && message.requestId === help.id && message.recipient === help.target));
+    assert.match(this.context.messages.at(-1)!.text, /协作未完成/);
+    this.assertPrivate();
   }
 
   assertFinal(text: string) {
@@ -109,7 +137,15 @@ export function collaborativePublicationModelGate() {
   assert(unverified.review(unverified.claimCheck(), true).ok);
   unverified.assertPrivate();
   assert.equal(unverified.context.candidate?.deliveryIssue?.code, 'CHECK_VERIFICATION_UNCONFIRMED');
-  return { approvals: 2, staleRejected: 1, privateOnIncomplete: 4 };
+
+  const beforeDraft = new CollaborativePublicationModel();
+  assert(beforeDraft.send({ type: 'STOP' }).ok);
+  beforeDraft.assertStoppedWithoutDraft();
+
+  const helpFailed = new CollaborativePublicationModel();
+  helpFailed.failOrdinaryHelp();
+  helpFailed.assertPrivateHelpFailure();
+  return { approvals: 2, staleRejected: 1, privateOnIncomplete: 5, helpRetryVisible: 1 };
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) console.log(JSON.stringify(collaborativePublicationModelGate()));

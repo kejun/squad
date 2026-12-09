@@ -25,4 +25,8 @@ export function collaborationArtifacts(c: TaskContext): Set<string> {
   return new Set([...assigned, ...c.artifacts.filter(a => a.workId && workIds.has(a.workId)).map(a => a.id)]);
 }
 
-export const unpublishedCollaborationNotice = '协作稿尚未通过发布核检，候选和执行记录已保存在任务详情。';
+export function unpublishedCollaborationNotice(c: TaskContext): string {
+  return c.candidate?.goalVersion === c.goalVersion
+    ? '协作稿尚未通过发布核检，候选和执行记录已保存在任务详情。'
+    : '协作尚未形成成稿，执行记录已保存在任务详情。';
+}
