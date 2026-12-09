@@ -219,6 +219,16 @@ Then('行程交付和收尾指引均应优先呈现关键决策并核对路线�
   }
 });
 
+Then('单篇攻略的交付指引应只发布合成稿并给无法确定开放的景点提供同日替代', function(this: SpecWorld) {
+  const { requests } = runs.get(this)!;
+  const closeout = JSON.parse(requests.at(-1)!.messages.at(-1)!.content);
+  for (const prompt of [requests[0]!.messages[0]!.content, String(closeout.instruction)]) {
+    assert.match(prompt, /publish a single integrated guide/i);
+    assert.match(prompt, /same-day fallback in the same city/i);
+    assert.match(prompt, /work backward from the flight/i);
+  }
+});
+
 Given('目录已确认某个命令属于宿主环境', function(this: SpecWorld) { hostEntries.set(this, { ...hostInventoryEntry }); });
 When('模型以「{word}」申请该命令且用户「{word}」', { timeout: 15000 }, async function(this: SpecWorld, selection: string, decision: string) {
   hostRuns.set(this, await directHostInventoryAcceptance(decision === '批准' ? '明确批准' : '明确拒绝', selection === '省略环境' ? 'omitted' : 'sandbox', hostEntries.get(this)!));

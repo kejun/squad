@@ -87,9 +87,10 @@ Then('模型应收到比较分工开销、识别可直做草案并优先保留�
   assert.match(prompt, /choose parallel even if an owner could draft alone/i);
 });
 
-Then('多人旅行草案的分工指引应要求共享同一候选路线及各城市晚数', function (this: SpecWorld) {
+Then('多人旅行草案的分工指引应共享候选路线与各城市晚数，并集中分配同一交通事实', function (this: SpecWorld) {
   const request = fixture(this).requests.at(-1)!;
   assert.match(request.messages[0]!.content, /set one workable provisional route and the nights per overnight city in sharedInputs/i);
+  assert.match(request.messages[0]!.content, /give one partition responsibility for every transfer's duration and ticket checks/i);
 });
 
 Then('宿主应保留全部要求并按计划派发「一次主笔工作」', function (this: SpecWorld) {
