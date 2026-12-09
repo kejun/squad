@@ -15,6 +15,10 @@ export const checkSourceFields = ['sourceId', 'stream', 'cursor'] as const;
 export function checkModelInput(materials: CheckMaterials, publicationReview = false) {
   const { requirements, candidate, artifacts, rawInputs, evidence, references, reviewRecords, verification,
     sourceArtifact, missingResources, retryDiagnostic } = materials;
+  const directInputIds = new Set(rawInputs.map(input => input.id));
+  const modelRequirements = publicationReview ? requirements.map(item =>
+    item.sources.length && item.sources.every(source => source.kind === 'input' && directInputIds.has(source.id))
+      ? { ...item, text: '' } : item) : requirements;
   const sourceIndex = [
     ...evidence.map(({ id, metadata }) => ({ id, kind: metadata?.command?.type ?? 'evidence',
       resourceId: metadata?.resourceId, completeness: metadata?.completeness,
@@ -26,7 +30,7 @@ export function checkModelInput(materials: CheckMaterials, publicationReview = f
     ...artifacts.filter(item => item.background).map(({ id, name }) => ({ id, kind: 'backgroundArtifact', name })),
     ...(verification ? [{ id: verification.id, kind: 'verification', status: verification.status, code: verification.code }] : []),
   ];
-  return { requirements, candidate, artifacts: artifacts.filter(item => !item.background), rawInputs, sourceIndex,
+  return { requirements: modelRequirements, candidate, artifacts: artifacts.filter(item => !item.background), rawInputs, sourceIndex,
     ...(sourceArtifact ? { sourceArtifact } : {}), ...(missingResources?.length ? { missingResources } : {}),
     ...(retryDiagnostic ? { retryDiagnostic } : {}) };
 }

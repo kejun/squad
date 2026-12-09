@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { After, Given, Then, When } from '@cucumber/cucumber';
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
+import type { AcceptanceCriterion } from '../../src/delivery-acceptance.js';
 import { publicationIds } from '../../src/task/delivery.js';
 import { WebService } from '../../src/web/service.js';
 import { AssistanceRetry, assistanceRetrySubmission } from '../../web/src/AssistanceRetry.js';
@@ -31,6 +32,7 @@ const itineraryFixtureTable = [
   ...Array.from({ length: 14 }, (_, index) => index === 4 ? travelTransfer : `| D${index + 1} | 上午参观景点，下午安排步行 | 当地住宿 |`),
 ].join('\n');
 const travelDraftWithTable = travelDraft.replace(travelTransfer, itineraryFixtureTable);
+const travelDraftWithOverview = `## 转场概览\n| 日期 | 用时 |\n| --- | --- |\n| D5 | 火车约 2 小时 |\n\n${travelDraftWithTable}`;
 
 Given('启用协作成稿核检且主笔尚未提交候选稿', function (this: SpecWorld) {
   models.set(this, new CollaborativePublicationModel());
@@ -128,6 +130,7 @@ When('主笔提交按要求撰写的审计附录且核检确认当前成稿通�
     assert.equal(request.kind, 'check');
     const requirements = request.context.requirements as { id: string; text: string }[];
     assert.match(requirements.find(item => item.id.endsWith(':publication'))!.text, /明确要求.*审计/);
+    assert((request.context.rawInputs as { text: string }[]).some(input => input.text === auditRequest));
     assert.deepEqual((request.context.artifacts as { name: string; content: string }[]).map(item => item.content), [auditContent]);
     return modelResponse({ type: 'check', criteriaResults: requirements.map(({ id }) => ({ criterionId: id, status: 'passed' })) });
   };
@@ -179,7 +182,8 @@ async function rejectPublication(run: InputIntentFixture, reason: string) {
 
 When('主笔写成长攻略且编辑请求返回「{word}」', async function (this: SpecWorld, reply: string) {
   const run = fixture(this);
-  const draftBody = ['固定日程', '丢失日程'].includes(reply) ? travelDraftWithTable : travelDraft;
+  const draftBody = reply === '转场概览' ? travelDraftWithOverview
+    : ['固定日程', '丢失日程'].includes(reply) ? travelDraftWithTable : travelDraft;
   if (reply === '修订替换') {
     run.response = () => modelResponse({ type: 'deliver', text: privateNotes, artifactIds: [], artifacts: [{ name: 'guide.md', content: privateNotes }] });
     assert(await run.run());
@@ -193,7 +197,7 @@ When('主笔写成长攻略且编辑请求返回「{word}」', async function (t
     if (reply === '接口失败') return new Response('{"error":{"code":"service_unavailable"}}', { status: 503 });
     if (reply === '新增审计') return modelResponse({ text: '三人行程', summary: '行程已列出。', content: '## 公开审计\n汇总了成员工作。' });
     if (reply === '缺转场时间') return modelResponse({ text: '三人行程', summary: '同一条路线。', content: travelEdit.replace('约 2 小时', '') });
-    if (reply === '固定日程') return modelResponse({ text: '三人行程', summary: '同一条路线。', content: '## 逐日行程\n[[SQUAD_DAILY_SCHEDULE]]' });
+    if (['固定日程', '转场概览'].includes(reply)) return modelResponse({ text: '三人行程', summary: '同一条路线。', content: '## 逐日行程\n[[SQUAD_DAILY_SCHEDULE]]' });
     if (reply === '丢失日程') return modelResponse({ text: '三人行程', summary: '同一条路线。', content: itineraryFixtureTable.replace('上午参观景点', '上午在酒店') });
     return modelResponse(reply === '编辑稿' || reply === '修订替换'
       ? { text: '三人行程', summary: '行程已列出。', content: travelEdit }
@@ -280,12 +284,20 @@ Then('核检应确认成员成果、方向和关键交付，次要问题不阻�
   assert(!JSON.stringify(request.context).includes(privateNotes), '核检先收到可确认成员的索引');
 });
 
-Then('核检应以原始目标判断判据，可选建议的细节留给评分', function (this: SpecWorld) {
-  const check = fixture(this).requests.find(entry => entry.kind === 'check');
+Then('核检应依据原始输入和宿主判据复核，保留原判据标识', function (this: SpecWorld) {
+  const run = fixture(this);
+  const check = run.requests.find(entry => entry.kind === 'check');
   assert(check);
-  const prompt = check.messages[0]!.content;
-  assert.match(prompt, /apply an inferred criterion as a publication requirement only when/i);
-  assert.match(prompt, /let issues confined to unrequested alternatives pass/i);
+  const requirements = check.context.requirements as AcceptanceCriterion[];
+  const saved = run.context().candidate!.acceptance!.criteria;
+  assert.deepEqual(requirements.map(item => item.id), saved.map(item => item.id));
+  const generated = saved.find(item => item.text === mapIntent().acceptanceCriteria[0]);
+  const user = (check.context.rawInputs as { id: string; text: string }[]).find(item => item.text === '分别核对甲乙两份公开资料并汇总成稿');
+  assert(generated && user);
+  const projected = requirements.find(item => item.id === generated.id)!;
+  assert.equal(projected.text, '', '核检请求不带解析器自行添加的成本和风险判据文字');
+  assert(projected.sources.some(source => source.id === user.id));
+  assert.deepEqual(requirements.find(item => item.id.endsWith(':publication')), saved.find(item => item.id.endsWith(':publication')));
 });
 
 Then('群聊只发布该版本的合成稿，原始成员材料与执行过程仍可追溯', function (this: SpecWorld) {
