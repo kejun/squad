@@ -289,6 +289,15 @@ Then('普通成稿只收到一套行程编排指引，预算使用一张表和�
   assert.doesNotMatch(system, /before delivering, reconcile schedules, prerequisites and totals across the draft and its summary/i);
 });
 
+Then('普通游览日应有时段和必要衔接，预约事项对应实际安排日', function(this: SpecWorld) {
+  const { requests } = runs.get(this)!;
+  const closeout = JSON.parse(requests.at(-1)!.messages.at(-1)!.content);
+  for (const prompt of [requests[0]!.messages[0]!.content, String(closeout.instruction)]) {
+    assert.match(prompt, /use a short morning and afternoon sequence on full sightseeing days/i);
+    assert.match(prompt, /tie each specific reservation to its day in the schedule/i);
+  }
+});
+
 Given('目录已确认某个命令属于宿主环境', function(this: SpecWorld) { hostEntries.set(this, { ...hostInventoryEntry }); });
 When('模型以「{word}」申请该命令且用户「{word}」', { timeout: 15000 }, async function(this: SpecWorld, selection: string, decision: string) {
   hostRuns.set(this, await directHostInventoryAcceptance(decision === '批准' ? '明确批准' : '明确拒绝', selection === '省略环境' ? 'omitted' : 'sandbox', hostEntries.get(this)!));
