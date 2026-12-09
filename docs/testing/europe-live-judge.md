@@ -51,12 +51,15 @@ python3 scripts/europe-completion-judge.py "$round" grade
 | 23 | 4 | 10／0 | 309,057 | 观察 521.734 秒 | 主笔输出截断 |
 | 24 | 3 | 9／5 | 378,409 | 发布 581.280 秒 | 新评分中重点突出、简洁易读均为 4.0，其余三项 5.0 |
 | 25 | 2 | 8／6 | 427,592 | 发布 698.256 秒 | 重点突出 4.0，简洁易读 3.5，其余三项 5.0 |
+| 26 | 3 | 8／5 | 321,000 | 发布 494.278 秒 | 干净度和简洁易读 4.0，其余三项 5.0 |
 
 第 20 轮两次 Qwen4-Max 评分耗时 19.899 秒，计 12,846 token。两位评审均指出早班车、离境日和保险前置提醒重复出现，部分表格单格偏密。 [评分和扣分理由](../../reports/europe-live-optimization/20-qwen-advisory/qwen4-max-completion-judge/quality-scores.json)
 
 第 24 轮核检累计 139.607 秒，两次发布后评分耗时 26.216 秒，计 12,426 token。两位评审指出假设性的跨国改线可以删去，通用估算声明和行前核实步骤可以归并。 [评分和扣分理由](../../reports/europe-live-optimization/24-qwen-advisory/qwen4-max-intent-v2-judge/quality-scores.json)
 
 第 25 轮核检累计 208.493 秒，两次评分耗时 22.614 秒，计 18,885 token。两位均指出可裁去替换城市和落选住宿地的比价，进出点、转场与预约提醒在多处重复。 [评分和扣分理由](../../reports/europe-live-optimization/25-qwen-advisory/qwen4-max-intent-v2-judge/quality-scores.json)
+
+第 26 轮核检累计 148.433 秒，两次评分耗时 34.766 秒，计 14,947 token。两位都指出「夜数自检」、编辑备注和密集的费用依据可以精简，必要的估算条件有助于使用。 [评分和扣分理由](../../reports/europe-live-optimization/26-qwen-advisory/qwen4-max-intent-v2-judge/quality-scores.json)
 
 ## 样本与评分办法
 

@@ -256,6 +256,17 @@ Then('初版攻略只在确有需要时提供改线或预算档次，预订和�
   }
 });
 
+Then('初版攻略保留旅客所需的结论与行动，费用依据放在对应表格行', function(this: SpecWorld) {
+  const { requests } = runs.get(this)!;
+  const closeout = JSON.parse(requests.at(-1)!.messages.at(-1)!.content);
+  for (const prompt of [requests[0]!.messages[0]!.content, String(closeout.instruction)]) {
+    assert.match(prompt, /write follow-up actions for the traveler, never directions to edit the guide/i);
+    assert.match(prompt, /keep self-check notes private/i);
+    assert.match(prompt, /put each useful unit price or estimate basis in its budget row/i);
+    assert.match(prompt, /show the country-by-country night totals when they help a visa or entry decision/i);
+  }
+});
+
 Given('目录已确认某个命令属于宿主环境', function(this: SpecWorld) { hostEntries.set(this, { ...hostInventoryEntry }); });
 When('模型以「{word}」申请该命令且用户「{word}」', { timeout: 15000 }, async function(this: SpecWorld, selection: string, decision: string) {
   hostRuns.set(this, await directHostInventoryAcceptance(decision === '批准' ? '明确批准' : '明确拒绝', selection === '省略环境' ? 'omitted' : 'sandbox', hostEntries.get(this)!));
