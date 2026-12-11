@@ -10,12 +10,14 @@ import type { SpecWorld } from './steps.js';
 
 const goal = '请汇总两份班次通知，摘要说明生效日，附件说明末班车时刻。';
 const changeRequest = '请在附录列出改动。';
+const summaryChangeRequest = '请在摘要中列出本次改动。';
 const scope = `只修摘要和时刻表中的说明，保留原来的票价。${changeRequest}`;
 const continueButton = '继续执行当前任务';
 const cancelAppendix = '这次取消原先要求的变更附录，其余要求照旧。';
 const title = '夜间班次调整';
 const fare = '票价维持 2 元。';
 const date = '7 月 1 日生效（来源：运营公告第 12 号）。';
+const changeSummary = `已按核检意见修订：补入生效日期和末班车时刻。${date}`;
 const time = '末班车 22:40 发车（来源：夏季时刻表第 3 页）。';
 const appendix = '\n\n## 附录：变更说明\n摘要补入生效日期，时刻表补入末班车发车时间。';
 const file = '夜间时刻表.md';
@@ -44,10 +46,10 @@ const lastOwner = (run: InputIntentFixture) => run.requests.filter(item => item.
 const lastCheck = (run: InputIntentFixture) => run.context().intents.filter(work => work.kind === 'check' && work.criteriaResults).at(-1)!;
 const checkRequirements = (request: IntentRequest) => request.context.requirements as AcceptanceCriterion[];
 
-async function draft(world: SpecWorld, changes: boolean) {
+async function draft(world: SpecWorld, additionalRequest = '') {
   const run = new InputIntentFixture({ ...intentConfig({ ordinary: 40, checks: 6 }), deliveryReport: 'summary', reviewCollaborativeDelivery: true }, true);
   runs.set(world, run);
-  const text = changes ? `${goal}${changeRequest}` : goal;
+  const text = goal + additionalRequest;
   assert(run.submit(text, { goal: { text, constraints: [], criteria: [summaryRequirement, fileRequirement], requiredArtifacts: 1 } }).ok);
   run.response = ({ kind, context }) => {
     if (kind === 'interpretation') return modelResponse({ type: 'interpretation', spec: { ...mapIntent(), objective: goal } });
@@ -94,11 +96,12 @@ function revisedDelivery(request: IntentRequest) {
   };
   const summary = supportedEdit(summaryRequirement, candidate.summary === wrongDate ? dateIssue : summaryIssue, 'alpha.md') ?? candidate.summary;
   const departure = supportedEdit(fileRequirement, fileIssue, 'beta.md');
-  const requested = wantsAppendix([...(context.inputIntents as { rawText: string }[]).map(input => input.rawText),
-    ...(handoff?.userInputs ?? []).map(input => input.text)]);
+  const inputs = [...(context.inputIntents as { rawText: string }[]).map(input => input.rawText),
+    ...(handoff?.userInputs ?? []).map(input => input.text)];
   const body = original.content.replace(appendix, '');
-  const content = (departure ? body.replace(fileLog, departure) : body) + (requested ? appendix : '');
-  return { type: 'deliver', text: title, summary, artifactIds: content === original.content ? [original.id] : [],
+  const content = (departure ? body.replace(fileLog, departure) : body) + (wantsAppendix(inputs) ? appendix : '');
+  return { type: 'deliver', text: title, summary: summary === date && inputs.some(input => input.includes(summaryChangeRequest)) ? changeSummary : summary,
+    artifactIds: content === original.content ? [original.id] : [],
     ...(content === original.content ? {} : { artifacts: [{ name: original.name, replacesArtifactId: original.id, content }] }) };
 }
 
@@ -114,10 +117,11 @@ async function acceptCorrected(run: InputIntentFixture) {
   assert.deepEqual(publicationIds(run.context()), []);
   run.response = request => {
     const reviewed = request.context.candidate as Candidate;
-    const requested = wantsAppendix((request.context.rawInputs as UserInput[]).map(input => input.text));
+    const instructions = (request.context.rawInputs as UserInput[]).map(input => input.text);
     const reports = request.context.artifacts as Artifact[];
-    const valid = reviewed.text === title && reviewed.summary === date && reports.length === 1 && reports[0]!.name === file
-      && reports[0]!.content === afterBody + (requested ? appendix : '');
+    const expectedSummary = instructions.some(input => input.includes(summaryChangeRequest)) ? changeSummary : date;
+    const valid = reviewed.text === title && reviewed.summary === expectedSummary && reports.length === 1 && reports[0]!.name === file
+      && reports[0]!.content === afterBody + (wantsAppendix(instructions) ? appendix : '');
     return modelResponse({ type: 'check', criteriaResults: checkRequirements(request).map(({ id }) =>
       valid ? { criterionId: id, status: 'passed' } : { criterionId: id, status: 'failed', reason: '摘要或正式附件中的问题尚未落实。' }) });
   };
@@ -128,7 +132,7 @@ async function acceptCorrected(run: InputIntentFixture) {
 }
 
 async function blockedAfterAutomaticRevision(world: SpecWorld) {
-  const run = await draft(world, false);
+  const run = await draft(world);
   run.response = request => modelResponse({ type: 'check', criteriaResults: checkRequirements(request).map(({ id }) => id.endsWith(':publication')
     ? { criterionId: id, status: 'failed', reason: firstIssue } : { criterionId: id, status: 'passed' }) });
   assert(await run.run());
@@ -233,7 +237,9 @@ Then('本次主笔和核检均能按「{word}」核对修订范围并发布新�
 });
 
 Given('主笔收到用户对修订记录的要求「{word}」', async function (this: SpecWorld, request: string) {
-  await draft(this, request === '在附录列出改动');
+  const requests: Record<string, string> = { 未要求: '', 在附录列出改动: changeRequest, 在摘要列出改动: summaryChangeRequest };
+  assert(Object.hasOwn(requests, request));
+  await draft(this, requests[request]);
 });
 
 When('主笔按核检意见修订并提交成稿', async function (this: SpecWorld) {
@@ -257,7 +263,9 @@ Then('公开稿应「{word}」且保留事实和必要来源', function (this: S
   const context = run.context();
   const published = context.artifacts.filter(item => publicationIds(context)?.includes(item.id));
   assert.equal(context.candidate?.text, title);
-  assert.equal(context.candidate?.summary, date);
+  const expectedSummary = expected === '在指定摘要保留修订记录' ? changeSummary : date;
+  assert.equal(context.candidate?.summary, expectedSummary);
+  assert.equal(context.messages.filter(message => message.kind === 'final').at(-1)?.text, expectedSummary);
   assert.deepEqual(published.map(item => [item.name, item.content]), [[file, afterBody + (expected === '在指定附录保留修订记录' ? appendix : '')]]);
   assert.equal(context.artifacts.find(item => item.id === published[0]?.replacesArtifactId)?.content, beforeBody);
 });

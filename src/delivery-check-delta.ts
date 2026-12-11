@@ -14,6 +14,7 @@ function completeMaterials(c: TaskContext, work: Intent): CheckMaterials | undef
     ...(sourceItems?.length ? { sourceItems } : {}),
     ...(!candidate.artifactIds.includes(id) ? { background: true } : {}) }));
   const previousResults = work.payload.priorFindings as CriterionJudgment[];
+  const reviewHandoff = work.payload.reviewHandoff as CheckMaterials['reviewHandoff'];
   const references = work.payload.references as CheckMaterials['references'];
   const reviewRecords = work.payload.reviewRecords as CheckMaterials['reviewRecords'];
   const verification = deliveryVerificationEvidence(work);
@@ -28,7 +29,7 @@ function completeMaterials(c: TaskContext, work: Intent): CheckMaterials | undef
     evidence, rawInputs: work.payload.rawInputs as CheckMaterials['rawInputs'], previousResults,
     ...(missingResources.length ? { missingResources } : {}),
     ...(references?.length ? { references } : {}), ...(reviewRecords?.length ? { reviewRecords } : {}),
-    ...(previousResults.length && candidate.summary ? { revisionNotes: candidate.summary } : {}), ...(verification ? { verification } : {}),
+    ...(reviewHandoff ? { reviewHandoff } : {}), ...(verification ? { verification } : {}),
     ...(retryDiagnostic ? { retryDiagnostic } : {}) };
 }
 

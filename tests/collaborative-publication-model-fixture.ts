@@ -152,6 +152,49 @@ function manualPublicationRevision() {
   run.assertFinal(cleanText, priorFinalMessages);
 }
 
+function summaryRevisionWithPrivateNotes() {
+  const run = new CollaborativePublicationModel();
+  const body = '本月按客户签约日期统计新增合同，详细金额见分项。\n'.repeat(32);
+  const files = [{ name: '来源清单.md', content: '合同登记表，11 月归档。' }, { name: '统计口径.md', content: '按首次签约日归属。' }];
+  const originalNotes = '首稿交接，请检查本月合同登记表。';
+  const notes = '返工交接：请按上次摘要意见核对本月统计。';
+  const owner = run.claim(run.pending('owner')[0]!);
+  assert(run.send({ type: 'DELIVER', workId: owner.id, fence: owner, text: body, summary: '已按要求整理。',
+    artifacts: files, artifactIds: [], reviewNotes: originalNotes }).ok);
+  const candidate = run.context.candidate!;
+  const first = run.claimCheck();
+  assert.deepEqual(first.payload.reviewHandoff, { candidateRevision: candidate.revision, notes: originalNotes });
+  const issue = '摘要需要直接列出本月业务结论。';
+  assert(run.review(first, false, issue).ok);
+  const revision = run.claim(run.pending('owner')[0]!);
+  const summary = '本月签约金额按首次签约日归属。';
+  assert(run.send({ type: 'DELIVER', workId: revision.id, fence: revision, text: body, summary,
+    artifactIds: candidate.artifactIds, reviewNotes: notes }).ok);
+  run.snapshot = restoreTask(persistTask(run.snapshot));
+  const current = run.context.candidate!;
+  assert.notEqual(current.revision, candidate.revision);
+  assert.deepEqual(current.artifactIds, candidate.artifactIds);
+  assert.equal(current.text, body);
+  assert(!JSON.stringify(current).includes(notes));
+  const previousFindings = run.context.intents.find(work => work.id === first.id)!.criteriaResults!.filter(item => item.status !== 'passed');
+  assert.deepEqual(previousFindings.map(item => item.reason), [issue]);
+  const handoff = { candidateRevision: current.revision, notes, previousRevision: candidate.revision, previousFindings };
+  const check = run.claimCheck();
+  assert.deepEqual(check.payload.reviewHandoff, handoff);
+  assert(!run.review(first, true).ok);
+  assert(run.send({ type: 'WORK_FAILED', intentId: check.id, fence: check, code: 'INVALID_TOOL_REQUEST', transient: false,
+    reason: '检查连接故障' }).ok);
+  assert(run.send({ type: 'CONTINUE' }).ok);
+  const retry = run.claimCheck();
+  assert.deepEqual(retry.payload.reviewHandoff, handoff);
+  assert(run.review(retry, true).ok);
+  assert.deepEqual(publicationIds(run.context), candidate.artifactIds);
+  assert.deepEqual(run.context.artifacts.filter(file => candidate.artifactIds.includes(file.id)).map(({ name, content }) => ({ name, content })), files);
+  const message = run.context.messages.filter(item => item.kind === 'final').at(-1)!;
+  assert.deepEqual([message.text, message.detailText, message.artifactIds], [summary, body.trim(), candidate.artifactIds]);
+  for (const privateNote of [originalNotes, notes]) assert(!JSON.stringify(run.context.messages).includes(privateNote));
+}
+
 function consecutiveManualPublicationRevisions(secondRequest: string) {
   const { run } = firstPublicationFinding();
   const firstRequest = '把修订记录放在附录，并保留原始引文。';
@@ -235,6 +278,7 @@ export function assertPublicationFindingIsolated(run: CollaborativePublicationMo
 }
 
 export function collaborativePublicationModelGate() {
+  summaryRevisionWithPrivateNotes();
   consecutiveManualPublicationRevisions('继续执行当前任务');
   consecutiveManualPublicationRevisions('将修订记录改放单独附件，继续保留原始引文。');
   manualPublicationRevision();
@@ -319,7 +363,8 @@ export function collaborativePublicationModelGate() {
   const helpFailed = new CollaborativePublicationModel();
   helpFailed.failOrdinaryHelp();
   helpFailed.assertPrivateHelpFailure();
-  return { approvals: 6, staleRejected: 4, manualRevisionAfterRestore: true, consecutiveManualRevisionCases: 2,
+  return { approvals: 6, staleRejected: 4, privateNotesOnRetry: true, summaryRevisionReusedFiles: 2,
+    manualRevisionAfterRestore: true, consecutiveManualRevisionCases: 2,
     privateOnIncomplete: 5, helpRetryVisible: 1 };
 }
 

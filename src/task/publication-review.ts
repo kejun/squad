@@ -1,4 +1,5 @@
 import type { Candidate, TaskContext } from '../types.js';
+import type { CriterionJudgment } from '../delivery-acceptance.js';
 
 export const publicationCriterion = '发布正文、摘要和附件保留面向读者的成稿、必要来源和使用限制。仅在用户明确要求时纳入指定的审计证据，其余执行日志、工具回执细节、成员分工与合稿过程留在后台。';
 
@@ -6,6 +7,12 @@ export function reviewsCollaborativePublication(c: TaskContext): boolean {
   if (!c.config.reviewCollaborativeDelivery) return false;
   return !!c.discussion?.mapReduce && c.discussion.goalVersion === c.goalVersion
     || c.assists.some(assist => !assist.reviewId && assist.goalVersion === c.goalVersion);
+}
+
+export function submittedPublicationReview(c: TaskContext, authorId?: string) {
+  const author = c.intents.find(work => work.id === authorId && work.kind === 'owner' && work.goalVersion === c.goalVersion);
+  const review = author?.payload.publicationReviewHandoff as { candidateRevision: string; criteriaResults: CriterionJudgment[] } | undefined;
+  if (review && review.candidateRevision === c.candidate?.revision) return review;
 }
 
 export function awaitsPublicationReview(c: TaskContext): boolean {

@@ -2,7 +2,7 @@ import { z } from 'zod';
 import { requestedFiles, type RequestedFile } from './artifact-request.js';
 import { isLongResult } from './presentation.js';
 import type { DeliveryEvidenceSource } from './task/evidence.js';
-import type { ArtifactSourceMetadata, Candidate, InputAnalysis, InputReference, TaskContext, TaskEvent } from './types.js';
+import type { ArtifactSourceMetadata, Candidate, InputAnalysis, InputReference, ReviewHandoff, TaskContext, TaskEvent } from './types.js';
 import type { SourceItem } from './source-items.js';
 import type { ResourceRequirement } from './resource-acquisition.js';
 import { stageSources } from './task/stages.js';
@@ -100,7 +100,7 @@ export interface CheckMaterials {
   reviewRecords?: CheckReviewSource[];
   rawInputs: { id: string; text: string }[];
   previousResults: CriterionJudgment[];
-  revisionNotes?: string;
+  reviewHandoff?: ReviewHandoff;
   verification?: { id: string; stdout?: string; stderr?: string; workspaceRevision?: string; status?: 'passed' | 'failed'; code?: string };
   retryDiagnostic?: CheckDiagnostic;
 }
@@ -262,9 +262,10 @@ function currentFileInputs(c: TaskContext): string[] {
   return inputs;
 }
 
-export function deliveryPreflight(c: TaskContext, e: Delivery) {
+export function deliveryPreflight(c: TaskContext, e: Delivery, reuseCandidateFiles = false) {
   const revision = deliveryRevision(c, e);
-  const drafts = e.artifacts?.length ? e.artifacts : !c.sourceArtifact && isLongResult(e.text) ? [{ name: 'result.md', content: e.text }] : [];
+  const drafts = e.artifacts?.length ? e.artifacts : !c.sourceArtifact && !reuseCandidateFiles && isLongResult(e.text)
+    ? [{ name: 'result.md', content: e.text }] : [];
   const listed = new Set(e.artifactIds);
   const gaps: DeliveryGap[] = [];
   const available = c.artifacts.filter(artifact => listed.has(artifact.id) && artifact.goalVersion === c.goalVersion
@@ -282,7 +283,7 @@ export function deliveryPreflight(c: TaskContext, e: Delivery) {
   }
   if (c.sourceArtifact && c.sourceArtifact.purpose !== 'extract' && ![...drafts, ...available].some(isMarkdownRevision))
     gaps.push(gap(revision, 'missing_requirement', 'MISSING_MARKDOWN_REVISION'));
-  return { gaps, missingRequestedFiles: missing.size > 0, acceptance: { revision, criteria: acceptanceCriteria(c) } satisfies DeliveryAcceptance };
+  return { drafts, gaps, missingRequestedFiles: missing.size > 0, acceptance: { revision, criteria: acceptanceCriteria(c) } satisfies DeliveryAcceptance };
 }
 
 export function isMarkdownRevision(artifact: { name: string; content: string }): boolean {

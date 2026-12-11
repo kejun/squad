@@ -19,6 +19,7 @@ export async function createCollaborativePublication(root: string, backend: Deli
   let continued = false;
   let retiredReview: Intent | undefined;
   const revisionRequest = '请把本轮改动记录放入附录。';
+  const reviewerOnly = 'Private note for the reviewer of publication ';
   let revisionInput: { id: string; text: string } | undefined;
   let lastCheck: ReturnType<typeof host.bodyFor> | undefined;
   const revisionNumber = (revision: string | undefined) => {
@@ -35,6 +36,11 @@ export async function createCollaborativePublication(root: string, backend: Deli
     const approvedCandidate = approved?.payload.candidate as { revision?: string } | undefined;
     const visible = !!publicationIds(context)?.length;
     assert.equal(visible, !!publication, 'PrivateUntilApproved: a draft became selectable without publication');
+    const visibleContents = [context.candidate?.text, context.candidate?.summary,
+      ...context.messages.flatMap(message => [message.text, message.detailText]),
+      ...context.artifacts.filter(file => context.candidate?.artifactIds.includes(file.id)).map(file => file.content)];
+    assert(!visibleContents.some(value => value?.includes(reviewerOnly)),
+      'PrivateReviewNotes: internal notes must stay out of public text, summary and files');
     if (publication) {
       const finals = context.messages.filter(item => item.kind === 'final');
       assert.equal(context.outcome, 'complete', 'CurrentReview: approved publication must be complete');
@@ -79,8 +85,15 @@ export async function createCollaborativePublication(root: string, backend: Deli
   const apply = (action: string) => {
     switch (action) {
       case 'Submit': {
-        review = host.deliver();
+        const previousRevision = submitted.at(-1);
+        const notes = submitted.length < 2 ? reviewerOnly + (submitted.length + 1) : undefined;
+        host.submitDraft(host.claim('owner'), undefined, notes);
+        review = host.claim('check');
         assert(review.payload.publicationReview === true, 'ReachablePrefix: expected the collaborative reviewer');
+        assert.deepEqual(review.payload.reviewHandoff, notes ? {
+          candidateRevision: host.context().candidate!.revision, notes,
+          ...(previousRevision ? { previousRevision, previousFindings: lastCheck!.criteriaResults.filter(item => item.status !== 'passed') } : {}),
+        } : undefined, 'PrivateReviewNotes: handoff must bind this submission and only its own prior findings');
         if (revisionInput) {
           const inputs = review.payload.rawInputs as { id: string; text: string }[];
           assert(inputs.some(item => item.id === revisionInput!.id && item.text === revisionInput!.text),
@@ -112,6 +125,8 @@ export async function createCollaborativePublication(root: string, backend: Deli
         assert.equal(pending.filter(work => work.kind === 'check').length, 1, 'SameDraftRecheck: dispatch exactly one check');
         assert(!pending.some(work => work.kind === 'owner'), 'SameDraftRecheck: a technical failure must not request a rewrite');
         review = host.claim('check');
+        assert.deepEqual(review.payload.reviewHandoff, previous.payload.reviewHandoff,
+          'PrivateReviewNotes: a same-version technical recheck must retain the original handoff');
         assert(review.id !== previous.id && review.epoch > previous.epoch && review.payload.publicationReview === true,
           'SameDraftRecheck: the continuation must dispatch a fresh independent reviewer');
         assert.equal(host.context().candidate?.revision, oldRevision, 'SameDraftRecheck: candidate revision changed');

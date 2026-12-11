@@ -46,7 +46,7 @@ export type WorkOutput =
   | { type: 'stage'; step: StageStep }
   | { type: 'help'; requestId: string; target: string; question: string; expected: string; refs?: string[] }
   | { type: 'answer'; text: string; status?: 'success' | 'partial' | 'failed'; summary?: string; artifacts?: ArtifactDraft[]; deliveryFindings?: unknown }
-  | { type: 'deliver'; text: string; artifactIds: string[]; backgroundArtifactIds?: string[]; summary?: string; artifacts?: ArtifactDraft[]; deliveryFindings?: unknown }
+  | { type: 'deliver'; text: string; artifactIds: string[]; backgroundArtifactIds?: string[]; summary?: string; artifacts?: ArtifactDraft[]; deliveryFindings?: unknown; reviewNotes?: string }
   | { type: 'decision'; decision: Decision }
   | { type: 'check'; criteriaResults: CriterionJudgment[]; repair?: { text: string; artifacts: ArtifactDraft[] } }
   | { type: 'blocked'; reason: string }
@@ -196,7 +196,8 @@ export function validWorkOutput(value: unknown): value is WorkOutput {
     case 'stage': return Object.keys(v).every(key => key === 'type' || key === 'step') && stageStepSchema.safeParse(v.step).success;
     case 'help': return ['requestId', 'target', 'question', 'expected'].every(k => typeof v[k] === 'string' && (v[k] as string).trim().length > 0) && (v.refs === undefined || strings(v.refs));
     case 'answer': return typeof v.text === 'string' && (v.status === 'failed' || validSummary(v.summary) && validArtifactDrafts(v.artifacts)) && (v.status === undefined || ['success', 'partial', 'failed'].includes(String(v.status)));
-    case 'deliver': return typeof v.text === 'string' && strings(v.artifactIds) && (v.backgroundArtifactIds === undefined || strings(v.backgroundArtifactIds)) && validSummary(v.summary) && validArtifactDrafts(v.artifacts);
+    case 'deliver': return typeof v.text === 'string' && strings(v.artifactIds) && (v.backgroundArtifactIds === undefined || strings(v.backgroundArtifactIds))
+      && validSummary(v.summary) && validSummary(v.reviewNotes) && validArtifactDrafts(v.artifacts);
     case 'decision': return !!v.decision && typeof v.decision === 'object';
     case 'check': {
       const repair = v.repair as Record<string, unknown> | undefined;
@@ -1294,6 +1295,7 @@ export class WorkRunner {
             ...(output.status === 'partial' || output.status === 'failed' ? { incomplete: output.status } : {}) };
         break;
       case 'deliver': event = { ...base, ...presentation, ...advisory, type: 'DELIVER', text: output.text, artifactIds: output.artifactIds,
+        ...(output.reviewNotes === undefined ? {} : { reviewNotes: output.reviewNotes }),
         ...(output.backgroundArtifactIds?.length ? { backgroundArtifactIds: output.backgroundArtifactIds } : {}) }; break;
       case 'decision': event = { ...base, type: 'COORDINATE', decision: output.decision }; break;
       case 'check': {
