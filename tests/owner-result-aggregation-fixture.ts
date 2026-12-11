@@ -38,7 +38,12 @@ export class OwnerAggregationFixture extends InputIntentFixture {
 
   private reply(request: IntentRequest) {
     const { context } = request;
-    if (request.kind === 'interpretation') return modelResponse({ type: 'interpretation', spec: mapIntent() });
+    if (request.kind === 'interpretation') {
+      const spec = mapIntent();
+      spec.decomposition!.partitions[0]!.criterionRefs = ['仅使用公开资料并保留出处'];
+      spec.decomposition!.partitions[1]!.criterionRefs = ['分别说明成本与恢复风险'];
+      return modelResponse({ type: 'interpretation', spec });
+    }
     if (context.resultAggregation === 'group') {
       if (this.failGroup) return modelResponse(command);
       const pages = receiptMessages(request, 'ARTIFACT_PAGE');

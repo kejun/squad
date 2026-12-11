@@ -27,6 +27,8 @@ function completeMaterials(c: TaskContext, work: Intent): CheckMaterials | undef
     ...(executionNotes.length ? { executionNotes } : {}),
     ...(work.payload.sourceArtifact ? { sourceArtifact: work.payload.sourceArtifact as NonNullable<CheckMaterials['sourceArtifact']> } : {}),
     evidence, rawInputs: work.payload.rawInputs as CheckMaterials['rawInputs'], previousResults,
+    ...(work.payload.publicationReview === true && typeof work.payload.summaryChangedFrom === 'string'
+      ? { summaryChangedFrom: work.payload.summaryChangedFrom } : {}),
     ...(missingResources.length ? { missingResources } : {}),
     ...(references?.length ? { references } : {}), ...(reviewRecords?.length ? { reviewRecords } : {}),
     ...(reviewHandoff ? { reviewHandoff } : {}), ...(verification ? { verification } : {}),

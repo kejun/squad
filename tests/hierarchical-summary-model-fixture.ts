@@ -77,6 +77,9 @@ export class SummaryModel {
     const work = this.context.intents.find(item => item.id === pending.id)!;
     const ids = work.payload.sourceIds as string[];
     assert(ids?.length);
+    assert.deepEqual(work.payload.acceptanceCriteria, []);
+    assert.deepEqual(work.payload.goal, { text: this.context.goal.text });
+    assert.equal(work.payload.inputIntents, undefined);
     assert(!JSON.stringify(work.payload).includes(token));
     assert(this.send({ type: 'DISCUSSION_RESULT', discussionId: work.discussionId!, workId: work.id, fence: work,
       text: draft(ids), status: 'success' }).ok);

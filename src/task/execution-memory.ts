@@ -2,6 +2,7 @@ import { sameResourceIdentity, savedAcquisitions, requiredResources, verifiedRes
 import { localEnabled, type Artifact, type Intent, type TaskContext } from '../types.js';
 import { mapConfigurationKey } from './map-scheduling.js';
 import { partitionResources } from './partition-resources.js';
+import { partitionAcceptanceCriteria } from './partition-criteria.js';
 import type { ToolInventorySnapshot } from '../tool-inventory.js';
 import type { MapReducePlan } from '../input-intent.js';
 
@@ -96,9 +97,10 @@ export function partitionContract(c: TaskContext, part: MapReducePlan['partition
   const request = withoutPins(c.goal.text).replace(/^[ \t]*https?:\/\/[^\s]+[ \t]*\r?$/gm, '').replace(/\n{2,}/g, '\n').trim();
   const sharedInputs = c.discussion?.mapReduce?.sharedInputs;
   const stageInputs = c.discussion?.stage?.inputs[part.id];
+  const criteria = c.discussion ? partitionAcceptanceCriteria(c.discussion, part.id).map(item => item.text).sort() : [];
   return JSON.stringify([request, c.goal.constraints, c.goal.criteria, c.goal.requiredArtifacts,
     withoutPins(part.objective), withoutPins(part.expectedOutput), ...(sharedInputs?.length ? [sharedInputs] : []),
-    ...(stageInputs ? [stageInputs] : [])]);
+    ...(stageInputs ? [stageInputs] : []), ...(criteria.length ? [{ criteria }] : [])]);
 }
 
 export function readingDocumentId(resource: ResourceIdentity, prefix: string): string | undefined {

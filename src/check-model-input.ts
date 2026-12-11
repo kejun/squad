@@ -16,10 +16,14 @@ export const checkSourceFields = ['sourceId', 'stream', 'cursor'] as const;
 export function checkModelInput(materials: CheckMaterials, publicationReview = false) {
   const { requirements, candidate, artifacts, rawInputs, evidence, references, reviewRecords, verification,
     sourceArtifact, missingResources, retryDiagnostic, reviewHandoff } = materials;
-  const directInputIds = new Set(rawInputs.map(input => input.id));
-  const modelRequirements = publicationReview ? requirements.map(item =>
-    item.sources.length && item.sources.every(source => source.kind === 'input' && directInputIds.has(source.id))
-      ? { ...item, text: '' } : item) : requirements;
+  const directInputs = new Map(rawInputs.map(input => [input.id, input.text]));
+  const modelRequirements = publicationReview ? requirements.map(item => {
+    const fromParser = item.sources.length > 0 && item.sources.every(source => source.kind === 'input' && directInputs.has(source.id));
+    if (fromParser && !item.sources.some(source => directInputs.get(source.id)?.includes(item.text))) {
+      return { ...item, text: '' }; // Retain the ID and point the checker to what the user actually requested.
+    }
+    return item;
+  }) : requirements;
   const sourceIndex = [
     ...evidence.map(({ id, metadata }) => ({ id, kind: metadata?.command?.type ?? 'evidence',
       resourceId: metadata?.resourceId, completeness: metadata?.completeness,
@@ -32,6 +36,7 @@ export function checkModelInput(materials: CheckMaterials, publicationReview = f
     ...(verification ? [{ id: verification.id, kind: 'verification', status: verification.status, code: verification.code }] : []),
   ];
   return { requirements: modelRequirements, candidate, artifacts: artifacts.filter(item => !item.background), rawInputs, sourceIndex,
+    ...(publicationReview && materials.summaryChangedFrom ? { summaryChangedFrom: materials.summaryChangedFrom } : {}),
     ...(publicationReview && reviewHandoff?.candidateRevision === candidate.revision ? { reviewHandoff } : {}),
     ...(sourceArtifact ? { sourceArtifact } : {}), ...(missingResources?.length ? { missingResources } : {}),
     ...(retryDiagnostic ? { retryDiagnostic } : {}) };

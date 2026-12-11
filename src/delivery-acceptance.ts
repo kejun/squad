@@ -100,6 +100,7 @@ export interface CheckMaterials {
   reviewRecords?: CheckReviewSource[];
   rawInputs: { id: string; text: string }[];
   previousResults: CriterionJudgment[];
+  summaryChangedFrom?: string;
   reviewHandoff?: ReviewHandoff;
   verification?: { id: string; stdout?: string; stderr?: string; workspaceRevision?: string; status?: 'passed' | 'failed'; code?: string };
   retryDiagnostic?: CheckDiagnostic;
@@ -141,7 +142,10 @@ export function acceptanceCriteria(c: TaskContext): AcceptanceCriterion[] {
   const criteria = new Map<string, AcceptanceCriterion>();
   const inputs = (c.inputAnalyses ?? []).filter(input => input.goalVersion === c.goalVersion && input.status === 'resolved' && input.action !== 'review');
   const initial = inputs.find(input => input.action === 'request');
-  const goalSource: CriterionSource = { kind: 'goal', id: initial?.id ?? c.messages[0]?.id ?? c.taskId };
+  const legacyOrigin = !c.goalInputId && c.goalVersion > 1
+    ? c.inputAnalyses?.find(input => input.goalVersion === c.goalVersion) : undefined;
+  const goalSource: CriterionSource = { kind: 'goal', id: c.goalInputId ?? initial?.id
+    ?? (legacyOrigin?.action === 'supplement' && legacyOrigin.rawText === c.goal.text ? legacyOrigin.id : c.messages[0]?.id ?? c.taskId) };
   const add: AddCriterion = (text, source, key) => {
     const normalized = text.trim();
     if (!normalized) return;
@@ -283,7 +287,10 @@ export function deliveryPreflight(c: TaskContext, e: Delivery, reuseCandidateFil
   }
   if (c.sourceArtifact && c.sourceArtifact.purpose !== 'extract' && ![...drafts, ...available].some(isMarkdownRevision))
     gaps.push(gap(revision, 'missing_requirement', 'MISSING_MARKDOWN_REVISION'));
-  return { drafts, gaps, missingRequestedFiles: missing.size > 0, acceptance: { revision, criteria: acceptanceCriteria(c) } satisfies DeliveryAcceptance };
+  const author = c.intents.find(work => work.id === e.workId && work.kind === 'owner'
+    && work.epoch === c.epoch && work.goalVersion === c.goalVersion);
+  const criteria = structuredClone(author?.payload.acceptanceCriteria ?? acceptanceCriteria(c));
+  return { drafts, gaps, missingRequestedFiles: missing.size > 0, acceptance: { revision, criteria } satisfies DeliveryAcceptance };
 }
 
 export function isMarkdownRevision(artifact: { name: string; content: string }): boolean {

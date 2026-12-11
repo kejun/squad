@@ -61,6 +61,10 @@ Then('组材料及主笔首轮均应有界且原始材料仍可核对', function
   const groupRequestsBySource = new Map(groupRequests.map(request => [(request.context.sources as Group['sources'])[0]!.resultRef, request]));
   assert.equal(groupRequestsBySource.size, 2);
   for (const request of groupRequestsBySource.values()) {
+    const [{ partitionId }] = request.context.sources as [{ partitionId: string }];
+    assert.deepEqual((request.context.acceptanceCriteria as { text: string }[]).map(item => item.text),
+      [partitionId === 'alpha' ? '仅使用公开资料并保留出处' : '分别说明成本与恢复风险']);
+    assert.equal(request.context.inputIntents, undefined);
     const sourceIds = (request.context.sources as Group['sources']).flatMap(source => source.artifactIds);
     assert.deepEqual((request.context.artifacts as ArtifactRef[]).map(artifact => artifact.id), sourceIds);
     assert(!request.context.discussion);

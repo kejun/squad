@@ -19,6 +19,8 @@ export function settledMap(variant = '多来源调研', limit?: string) {
   const plan = modelMapIntent();
   plan.decomposition!.partitions[0]!.objective = `${variant}一`;
   plan.decomposition!.partitions[1]!.objective = `${variant}二`;
+  plan.decomposition!.partitions[0]!.criterionRefs = ['仅使用公开资料'];
+  plan.decomposition!.partitions[1]!.criterionRefs = ['标明每个来源'];
   model.interpret(plan);
   for (let index = 0; index < 2; index++) {
     const work = model.claim(model.pending('assistance')[0]!);
@@ -47,7 +49,11 @@ export function ownerAggregationModelGate() {
     const originals = model.context.discussion!.results.map(result => result.id);
     for (const group of groups.map(group => model.claim(group))) {
       assert.equal(group.payload.resultAggregation, 'group');
-      assert.equal((group.payload.sources as unknown[]).length, 1);
+      const sources = group.payload.sources as { partitionId: string }[];
+      assert.equal(sources.length, 1);
+      assert.deepEqual((group.payload.acceptanceCriteria as { text: string }[]).map(item => item.text),
+        [sources[0]!.partitionId === 'alpha' ? '仅使用公开资料' : '标明每个来源']);
+      assert.equal(group.payload.inputIntents, undefined);
       assert(!group.payload.discussion);
       assert(finishPartition(model, group, '组事实和冲突说明').ok);
     }

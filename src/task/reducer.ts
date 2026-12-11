@@ -21,7 +21,7 @@ import { acceptHelpResult, advanceReview, cancelUnclaimedReplacedReview, helpToo
 import { recordInput } from './input.js';
 import { canCoordinateIncompleteDelivery, checkDisposition, checkReferenceSources, currentDeliveryCheck, deliveryInterruptionPending, deliverySubmissionProblem, deliveryVersionProblem, hasDeliveryRetryPermit, isBoundedCheck, needsCheckRecoveryRetry, newDeliveryCycle, normalizeDeliveryArtifacts, publicationCheckForTechnicalRetry, recoveryCheckExhausted, retainLegacyPublication, saveCheckDiagnostic, settlingDeliveryCheck } from './delivery.js';
 import { canRetryDeliveryCheck, canRetryWork, reserveDeliveryRetry } from './budget.js';
-import { checkReviewSources, deliveryJudgments, deliveryPreflight, deliveryGapMessage } from '../delivery-acceptance.js';
+import { acceptanceCriteria, checkReviewSources, deliveryJudgments, deliveryPreflight, deliveryGapMessage } from '../delivery-acceptance.js';
 import { adoptLegacyTerminalConfig } from './protocol.js';
 import { applyHostRetry, cancelHostRetries, claimHostRetryOwner, expireHostRetry, pendingHostRetry, settleHostRetryOperation } from '../host-retry.js';
 import { deliveryEvidence } from './evidence.js';
@@ -34,7 +34,7 @@ import { recordAcquisition, resourceAcquisitionProblem } from '../resource-acqui
 import { activateReadProgress, beginReadFinalization, observeReadAcquisition, observeSavedWebPage, observeSettledRead } from './read-progress.js';
 import { applyToolLoopEvent, retireToolLoopAdmission } from './tool-loop.js';
 import { savedEvidenceArtifactSource } from './evidence-artifact.js';
-import { awaitsPublicationReview, reviewsCollaborativePublication, submittedPublicationReview } from './publication-review.js';
+import { awaitsPublicationReview, reviewsCollaborativePublication, submittedPublicationReview, summaryChangedFrom } from './publication-review.js';
 
 function saveCliArtifact(c: TaskContext, event: TaskEvent & LocalEvent, work: Intent): TaskEvent & LocalEvent {
   if (event.type !== 'LOCAL_RESULT' && event.type !== 'LOCAL_RECONCILE' || !event.artifact || !event.result) return event;
@@ -293,7 +293,7 @@ export function reduce(original: TaskContext, e: TaskEvent): TaskContext {
       else {
         c.inputs.push({ id: e.id, text: e.text, applied: false });
         if (e.goal) {
-          c.goal = e.goal; c.goalVersion++; c.localSkillVersions = []; c.candidate = null; delete c.deliveryGaps;
+          c.goal = e.goal; c.goalInputId = e.id; c.goalVersion++; c.localSkillVersions = []; c.candidate = null; delete c.deliveryGaps;
           resetDeliveryMaterials(c);
           cancelWork(c, e, true); cancelHostRetries(c, 'STALE_WORK');
           for (const input of c.inputAnalyses ?? []) if (['pending', 'inflight', 'clarification', 'failed'].includes(input.status)) input.status = 'cancelled';
@@ -371,9 +371,9 @@ export function reduce(original: TaskContext, e: TaskEvent): TaskContext {
       const { acceptance, drafts, gaps: submissionGaps, missingRequestedFiles } = deliveryPreflight(c, delivery, reuseCandidateFiles);
       const artifactIds = saveReports(c, e, '', c.owner, drafts);
       const priorFindings = summaryOnly ? [] : deliveryJudgments(c, c.candidate?.revision).filter(item => item.status !== 'passed');
-      const baselineCheckId = summaryOnly ? undefined : [...c.intents].reverse().find(work => work.kind === 'check' && work.criteriaResults
-        && work.epoch === c.epoch && work.goalVersion === c.goalVersion
-        && (work.payload.candidate as TaskContext['candidate'])?.revision === c.candidate?.revision)?.id;
+      const previousCheck = summaryOnly ? undefined : [...c.intents].reverse().find(work => work.kind === 'check' && work.criteriaResults?.length
+        && work.goalVersion === c.goalVersion && (work.payload.candidate as TaskContext['candidate'])?.revision === previous?.revision);
+      const baselineCheckId = previousCheck?.epoch === c.epoch ? previousCheck.id : undefined;
       const references = summaryOnly ? [] : checkReferenceSources(c);
       cancelWork(c, e);
       const existingIds = delivery.artifactIds.filter(id => c.artifacts.some(a => a.id === id && a.goalVersion === c.goalVersion));
@@ -418,6 +418,8 @@ export function reduce(original: TaskContext, e: TaskEvent): TaskContext {
       const rawInputs = new Map((c.inputAnalyses ?? []).filter(input => inputIds.has(input.id)).map(input => [input.id, input.rawText]));
       for (const item of c.messages) if (item.author === 'user' && inputIds.has(item.id) && !rawInputs.has(item.id)) rawInputs.set(item.id, item.text);
       if (publicationReview) for (const input of publicationRevisionInputs(c, e.workId)) rawInputs.set(input.id, input.text);
+      const directInputs = [...rawInputs].map(([id, text]) => ({ id, text }));
+      const summaryBaseline = previousReview ? summaryChangedFrom(previousCheck, c.candidate, directInputs, artifacts) : undefined;
       const verification = deliveryVerificationPlan(c);
       const reviewHandoff: ReviewHandoff | undefined = publicationReview && typeof e.reviewNotes === 'string' && e.reviewNotes.trim()
         ? { candidateRevision: acceptance.revision, notes: e.reviewNotes, ...(previousReview ? {
@@ -426,9 +428,10 @@ export function reduce(original: TaskContext, e: TaskEvent): TaskContext {
       const work = intent(c, e.at, 'check', 'facilitator', { deliveryProtocol: 'bounded', candidate: c.candidate, artifacts,
         ...(publicationReview ? { publicationReview: true } : {}),
         ...(reviewHandoff ? { reviewHandoff } : {}),
+        ...(summaryBaseline ? { summaryChangedFrom: summaryBaseline } : {}),
         ...(baselineCheckId ? { baselineCheckId } : {}),
         ...(c.sourceArtifact ? { sourceArtifact: artifactSourceMetadata(c.sourceArtifact) } : {}),
-        rawInputs: [...rawInputs].map(([id, text]) => ({ id, text })), priorFindings, reviewRecords: checkReviewSources(c),
+        rawInputs: directInputs, priorFindings, reviewRecords: checkReviewSources(c),
         capabilities: capabilities(c, 'facilitator'), executionNotes: [c.review?.incomplete, c.discussion?.incomplete, ...submissionGaps.map(gap => gap.reason),
           ...references.filter(ref => ref.unavailable).map(ref => `历史材料当前不可读取：${ref.id}`),
           ...(c.resilience?.skips.filter(skip => skip.goalVersion === c.goalVersion).map(skip => `已跳过 ${skip.targetId}：${skip.reason}`) ?? [])].filter(Boolean),
@@ -590,6 +593,7 @@ export function reduce(original: TaskContext, e: TaskEvent): TaskContext {
         ? mapDeadline : Math.min(mapDeadline, e.at + c.config.limits.workTimeoutMs);
       // Legacy work receives trusted identity in the same pure transition as its claim.
       if (work.kind === 'facilitator' && work.payload.owner === undefined) work.payload.owner = c.owner;
+      if (work.kind === 'owner') work.payload.acceptanceCriteria ??= acceptanceCriteria(c);
       work.localSkills = [...(work.localSkills ?? []).filter(s => !c.localSkillVersions?.some(p => p.skillId === s.skillId)), ...(c.localSkillVersions ?? [])];
       const previousRequests = work.requestCount;
       work.status = 'inflight'; work.attempt++;

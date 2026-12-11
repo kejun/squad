@@ -5,6 +5,7 @@ import { initialTask, stepTask, persistTask, restoreTask, taskMachine, type Task
 import { inspectInitialTask, inspectTask, type DebugEvidence } from '../src/task-inspection.js';
 import { taskGraph, type MachineGraph, type MachineTransition } from '../src/task-structure.js';
 import { capabilities, completeProblem } from '../src/task/facts.js';
+import { acceptanceCriteria, type AcceptanceCriterion } from '../src/delivery-acceptance.js';
 import { conversationInput, deliveryArtifacts } from '../src/task/operations.js';
 import { localEnabled } from '../src/local-operation.js';
 import type { Candidate, Intent, Phase, TaskContext, TaskEvent, TaskInput } from '../src/types.js';
@@ -195,7 +196,7 @@ function beforeResilienceEvidence(actual: DebugEvidence, label: string, salvage:
   return { ...actual, definition: extendedDefinition, evaluations, changed: changed(actual.changed),
     microsteps: actual.microsteps.map(step => ({ ...step, changed: changed(step.changed) })) };
 }
-function assertLegacyEvidence(actualRaw: DebugEvidence, expected: DebugEvidence, label: string, published = false, checkClaim = false, salvage = false) {
+function assertLegacyEvidence(actualRaw: DebugEvidence, expected: DebugEvidence, label: string, published = false, checkClaim = false, salvage = false, replacedGoal = false) {
   const actual = beforeResilienceEvidence(actualRaw, label, salvage);
   assert.equal(actual.definition, extendedDefinition);
   const evaluations = expected.evaluations.flatMap((evaluation, index) => {
@@ -231,7 +232,10 @@ function assertLegacyEvidence(actualRaw: DebugEvidence, expected: DebugEvidence,
     ...(evaluation.ruleId === '*:@always:0' ? lifecycleRules.map(rule => ({ ...evaluation, ruleId: rule.id, guard: rule.guards[0]!, passed: false })) : []),
     { ...evaluation, ruleId: shiftedGlobal(evaluation.ruleId) },
   ]);
-  const comparable = (keys: string[]) => keys.filter(key => key !== 'deliveryCycle');
+  const comparable = (keys: string[]) => {
+    assert.equal(keys.includes('goalInputId'), replacedGoal && keys.includes('goalVersion'), label);
+    return keys.filter(key => key !== 'deliveryCycle' && key !== 'goalInputId');
+  };
   const expectedKeys = (keys: string[]) => checkClaim ? keys.filter(key => key !== 'usage')
     : published && keys.includes('outcome') ? [...keys, 'publishedDelivery'] : keys;
   const microsteps = expected.microsteps.flatMap(step => step.from === null && step.phase === 'running'
@@ -326,13 +330,19 @@ function recordCreatedFacilitators(snapshot: TaskSnapshot, owners: FacilitatorOw
     if (work.kind === 'facilitator' && !owners.has(work.id)) owners.set(work.id, snapshot.context.owner);
   }
 }
-function assertFrame(snapshot: TaskSnapshot, expected: Frame, label: string, owners: FacilitatorOwners, checks: HistoricalChecks = new Map()) {
+function assertFrame(snapshot: TaskSnapshot, expected: Frame, label: string, owners: FacilitatorOwners, checks: HistoricalChecks = new Map(),
+  standards = new Map<string, AcceptanceCriterion[]>()) {
   assert.equal(snapshot.value, expected.phase, label);
   assert.deepEqual(snapshot.context.usage, expected.usage, label);
   assert.deepEqual(snapshot.context.reply, expected.reply, label);
   const value = businessSnapshot(snapshot) as { context: TaskContext };
   // Assert the new identifiers and publication, then compare all remaining legacy data byte-for-byte by digest.
   const { context } = value;
+  const trace = legacyTaskContract.traces.find(item => label.startsWith(item.name + ':'));
+  const goalInput = trace?.events.find(event => event.type === 'USER_INPUT' && event.goal
+    && context.trace.some(entry => entry.event === event.type && entry.detail === event.id));
+  assert.equal(context.goalInputId, goalInput?.id, label);
+  delete context.goalInputId;
   // KEJ-113 adds independently checked supervision facts. The retired frozen
   // model is unchanged: compare all old fields after validating this extension.
   const resilience = context.resilience;
@@ -426,6 +436,11 @@ function assertFrame(snapshot: TaskSnapshot, expected: Frame, label: string, own
   // KEJ-99 adds a host planning hint, not a change to these frozen business traces.
   // Validate only that explicit extension; every other payload field remains in the full digest.
   for (const work of context.intents) {
+    if (work.kind === 'owner') {
+      if (!standards.has(work.id)) standards.set(work.id, acceptanceCriteria(snapshot.context));
+      assert.deepEqual(work.payload.acceptanceCriteria, standards.get(work.id), `${label}: owner standards must remain bound to its assignment`);
+      delete work.payload.acceptanceCriteria;
+    }
     // Verify the exact fallback purpose before comparing the original CLI reconciliation receipt.
     if (label.startsWith('本地操作核对:')) for (const message of work.localCheckpoint?.messages ?? []) {
       if (message.role !== 'user') continue;
@@ -461,8 +476,9 @@ export function replayLegacyTrace(name: string, diagnostics = false, comparisons
   let snapshot = initialTask(input);
   const owners: FacilitatorOwners = new Map();
   const checks: HistoricalChecks = new Map();
+  const standards = new Map<string, AcceptanceCriterion[]>();
   recordCreatedFacilitators(snapshot, owners);
-  assertFrame(snapshot, trace.frames[0]!, `${name}:init`, owners);
+  assertFrame(snapshot, trace.frames[0]!, `${name}:init`, owners, checks, standards);
   if (diagnostics) {
     const initial = inspectInitialTask(input);
     assert.equal(snapshotDigest(initial.snapshot), snapshotDigest(snapshot));
@@ -483,7 +499,7 @@ export function replayLegacyTrace(name: string, diagnostics = false, comparisons
       comparisons?.push({ pureDigest: snapshotDigest(snapshot), inspectedDigest: snapshotDigest(inspected.snapshot), evidence: inspected.evidence });
       assertLegacyEvidence(inspected.evidence, frame.evidence, `${name}:${index}:diagnostics`,
         before.context.outcome !== 'complete' && snapshot.context.outcome === 'complete', !!consume,
-        !before.context.resilience?.frozen && !!snapshot.context.resilience?.frozen);
+        !before.context.resilience?.frozen && !!snapshot.context.resilience?.frozen, event.type === 'USER_INPUT' && !!event.goal);
     }
     if (consume) {
       assert.deepEqual(snapshot.context.usage, before.context.usage, 'Claiming a check does not charge a model request');
@@ -499,9 +515,9 @@ export function replayLegacyTrace(name: string, diagnostics = false, comparisons
         assert.deepEqual(inspected.evidence.changed, ['intents', 'trace', 'usage', 'deliveryCycle']);
       }
     }
-    assertFrame(snapshot, frame, `${name}:${index}:${event.type}`, owners, checks);
+    assertFrame(snapshot, frame, `${name}:${index}:${event.type}`, owners, checks, standards);
     snapshot = restoreTask(structuredClone(persistTask(snapshot)));
-    assertFrame(snapshot, frame, `${name}:${index}:persist/restore`, owners, checks);
+    assertFrame(snapshot, frame, `${name}:${index}:persist/restore`, owners, checks, standards);
   }
   assert.deepEqual(input, trace.input, 'Model must not mutate its input');
   return snapshot;

@@ -16,12 +16,15 @@ export async function createForwardDeliveryDriver(root, _variant, backend, direc
   assert(s.send({ type: 'INTERPRETATION_RESULT', ...identity(interpretation), inputId: interpretation.payload.input.id,
     spec: { action: 'request', objective: '归并甲乙资料', constraints: [], expectedOutputs: ['报告'], acceptanceCriteria: ['明确缺口'],
       references: [], confidence: 1, clarification: null, decomposition: { kind: 'mapReduce', partitions: [
-        { id: 'alpha', objective: '读取甲', expectedOutput: '甲正文' }, { id: 'beta', objective: '读取乙', expectedOutput: '乙正文' }], synthesis: '归并原始结果和缺口' } } }).ok);
+        { id: 'alpha', objective: '读取甲', expectedOutput: '甲正文', criterionRefs: ['明确缺口'] },
+        { id: 'beta', objective: '读取乙', expectedOutput: '乙正文' }], synthesis: '归并原始结果和缺口' } } }).ok);
   const round = s.context().discussion.id;
   const children = s.context().intents.filter(work => work.kind === 'assistance' && work.discussionId === round);
   assert.equal(children.length, 2);
   for (const [index, child] of children.entries()) {
     const work = s.claim(child);
+    assert.deepEqual(work.payload.acceptanceCriteria.map(item => item.text), index === 0 ? ['明确缺口'] : [],
+      'The assigned shard receives its criterion and the unbound shard receives none');
     assert(s.send({ type: 'DISCUSSION_RESULT', ...identity(work), discussionId: round,
       status: index === 0 ? 'success' : 'failed', text: index === 0 ? '甲正文' : '失败诊断不作为交付正文' }).ok);
     if (index === 1) {
@@ -33,6 +36,9 @@ export async function createForwardDeliveryDriver(root, _variant, backend, direc
   const summary = s.claim(s.find('discussionSummary'));
   assert(s.send({ type: 'DISCUSSION_RESULT', ...identity(summary), discussionId: round, status: 'partial', text: '乙资料暂缺' }).ok);
   const owner = s.claim(s.find('owner'));
+  const assigned = children[0].payload.acceptanceCriteria[0];
+  assert.deepEqual(owner.payload.acceptanceCriteria.find(item => item.id === assigned.id), assigned,
+    'The owner retains the assigned criterion, including goal version and sources');
   const history = () => JSON.stringify({ results: s.context().discussion.results, queue: s.context().discussion.mapReduce.queue });
   const originalHistory = history();
   const { artifactVerification } = await import(pathToFileURL(join(root, 'src/resource-acquisition.ts')).href);
@@ -54,6 +60,8 @@ export async function createForwardDeliveryDriver(root, _variant, backend, direc
       reopened, online, rolledBack, history: history() === originalHistory };
   };
   const properties = () => {
+    if (check()) assert.deepEqual(check().payload.candidate.acceptance.criteria, owner.payload.acceptanceCriteria,
+      'Checks of this revision retain the complete standards frozen for its owner');
     const c = s.context(), o = observe();
     assert.equal(o.owners, 1, 'NoReviewBackflow: downstream findings cannot create upstream work');
     assert(o.history, 'HistoryImmutable: original child outcomes cannot be rewritten');
