@@ -19,7 +19,7 @@ import { applyLocalEvent, cancelLocalOperations, cliArtifactIds, localEnabled, l
 import { acceptDiscussion, discussionFailed, planDiscussion, startDiscussion } from './discussion.js';
 import { acceptHelpResult, advanceReview, cancelUnclaimedReplacedReview, helpTools, refreshReviewFailures, requestReview, resetReviewAtBoundary, savedHelpResult, settleReplacedReviewHelp, startHelp } from './assistance.js';
 import { recordInput } from './input.js';
-import { canCoordinateIncompleteDelivery, checkDisposition, checkReferenceSources, currentDeliveryCheck, deliveryInterruptionPending, deliverySubmissionProblem, deliveryVersionProblem, hasDeliveryRetryPermit, isBoundedCheck, newDeliveryCycle, normalizeDeliveryArtifacts, recoveryCheckExhausted, retainLegacyPublication, saveCheckDiagnostic, settlingDeliveryCheck } from './delivery.js';
+import { canCoordinateIncompleteDelivery, checkDisposition, checkReferenceSources, currentDeliveryCheck, deliveryInterruptionPending, deliverySubmissionProblem, deliveryVersionProblem, hasDeliveryRetryPermit, isBoundedCheck, needsCheckRecoveryRetry, newDeliveryCycle, normalizeDeliveryArtifacts, recoveryCheckExhausted, retainLegacyPublication, saveCheckDiagnostic, settlingDeliveryCheck } from './delivery.js';
 import { canRetryDeliveryCheck, canRetryWork, reserveDeliveryRetry } from './budget.js';
 import { checkReviewSources, deliveryJudgments, deliveryPreflight, deliveryGapMessage } from '../delivery-acceptance.js';
 import { adoptLegacyTerminalConfig } from './protocol.js';
@@ -136,7 +136,7 @@ export function reduce(original: TaskContext, e: TaskEvent): TaskContext {
     syncLocalApprovalGate(c, local);
     if ((e.type === 'LOCAL_RESULT' || e.type === 'LOCAL_RECONCILE') && work && canRetireDiscussionWork(c, work)) release(c, work.id);
     if (resumeCheck && taskHumanGate(c)) return c;
-    if (resumeCheck && work.status === 'pending' && work.requestCount > 0 && !hasDeliveryRetryPermit(c, work)) {
+    if (resumeCheck && work.status === 'pending' && needsCheckRecoveryRetry(c, work)) {
       if (deliveryInterruptionPending(c)) release(c, work.id);
       else if (canRetryDeliveryCheck(c, work, e.at)) reserveDeliveryRetry(c, work);
       else finishDeliveryCheck(c, e, '检查未完成，无法重新授权中断的检查请求', 'CHECK_RECOVERY_EXHAUSTED', work);
@@ -759,7 +759,7 @@ export function reduce(original: TaskContext, e: TaskEvent): TaskContext {
         if (localPhysicalPending(work) || work.replay === 'unsafe') { work.status = 'uncertain'; c.reason = 'Reconcile uncertain external result'; }
         else if (isBoundedCheck(work) && deliveryInterruptionPending(c)) release(c, work.id);
         else {
-          if (isBoundedCheck(work) && !webRecoveryExhausted(work) && work.requestCount > 0 && !hasDeliveryRetryPermit(c, work)) reserveDeliveryRetry(c, work);
+          if (needsCheckRecoveryRetry(c, work) && !webRecoveryExhausted(work)) reserveDeliveryRetry(c, work);
           work.status = 'pending';
           recoverModelNetworkProbe(work);
           recoverReadPrerequisiteWork(c, work, e.at);

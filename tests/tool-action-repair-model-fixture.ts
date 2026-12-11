@@ -2,9 +2,14 @@ import assert from 'node:assert/strict';
 import { claimHandoff, reportHandoff, submitHandoff } from './downstream-handoff-model-fixture.js';
 import { LocalModel } from './local-model-fixture.js';
 import { CapacityModel } from './map-capacity-model-fixture.js';
+import type { Intent } from '../src/types.js';
 
-const setup = (checks: number) => {
-  const model = new LocalModel(input => { input.config.limits.checks = checks; });
+const setup = (checks: number, retries = 3) => {
+  const model = new LocalModel(input => {
+    input.config.limits.checks = checks;
+    input.config.limits.retries = retries;
+    input.goal.criteria = ['正文给出结论', '附运行证据'];
+  });
   submitHandoff(model);
   const work = claimHandoff(model, 'check');
   const repair = (issue = 'invalid_tool_request') => model.send({
@@ -80,6 +85,73 @@ assert.equal(manualTransport.c.usage.retries, 0);
 assert.equal(manualTransport.c.deliveryCycle?.retry, undefined);
 
 console.log('Structured check and tool repairs: two rewrites, original scope and deadline, persisted permit, budget and stop protected.');
+
+function closeCheck(model: LocalModel, work: Intent) {
+  return model.send({ type: 'BEGIN_READ_FINALIZATION', intentId: work.id, attempt: work.attempt, fence: work, reason: 'toolRequestRejected' });
+}
+function finalRequest(model: LocalModel, work: Intent) {
+  return model.send({ type: 'CONSUME', intentId: work.id, attempt: work.attempt, fence: work, readFinalization: true });
+}
+function reportEvidenceGap(model: LocalModel, work: Intent) {
+  const [first, ...remaining] = model.c.candidate!.acceptance!.criteria;
+  assert(first && remaining.length);
+  return reportHandoff(model, work, [{ criterionId: first.id, status: 'passed' }, ...remaining.map(item => ({
+    criterionId: item.id, status: 'unverified' as const, reason: '仍缺运行证据',
+  }))]);
+}
+
+for (const manual of [false, true]) {
+  const model = manual ? manualCheckModel() : new LocalModel(input => { input.goal.criteria = ['正文给出结论', '附运行证据']; });
+  if (!manual) submitHandoff(model);
+  const work = claimHandoff(model, 'check');
+  const { revision, artifactIds, text } = model.c.candidate!;
+  const finalCount = model.c.messages.filter(message => message.kind === 'final').length;
+  assert(closeCheck(model, work).ok);
+  assert(finalRequest(model, work).ok);
+  assert.equal(finalRequest(model, work).code, 'READ_FINALIZATION_UNAVAILABLE');
+  assert.equal(model.send({ type: 'CONSUME', intentId: work.id, fence: work, attempt: work.attempt, capability: 'web_fetch' }).code, 'READ_FINALIZATION_REQUIRED');
+  assert(reportEvidenceGap(model, work).ok);
+  assert.equal(model.c.outcome, 'complete');
+  assert.equal(model.c.publishedDelivery?.revision, revision);
+  assert.deepEqual(model.c.publishedDelivery?.artifactIds, artifactIds);
+  const results = model.c.intents.find(item => item.id === work.id)!.criteriaResults!;
+  assert.equal(results[0]?.status, 'passed');
+  assert(results.slice(1).every(result => result.status === 'unverified' && result.reason === '仍缺运行证据'));
+  assert.equal(model.c.messages.filter(message => message.kind === 'final').length, manual ? finalCount : finalCount + 1);
+  if (manual) assert.equal(model.c.candidate!.text, text);
+}
+
+for (const stage of ['available', 'spent', 'exhausted'] as const) {
+  const { model, work } = setup(stage === 'exhausted' ? 1 : 2, 0);
+  assert(closeCheck(model, work).ok);
+  if (stage === 'spent') assert(finalRequest(model, work).ok);
+  assert(model.send({ type: 'RECOVER', config: model.c.config }).ok);
+  assert.equal(model.snapshot.value, 'checking');
+  assert.equal(model.c.deliveryCycle?.retry, undefined);
+  assert(model.send({ type: 'CLAIM', intentId: work.id }).ok);
+  const resumed = model.c.intents.find(item => item.id === work.id)!;
+  assert.equal(resumed.readProgress?.finalization?.reason, 'toolRequestRejected');
+  assert.equal(resumed.deadline, work.deadline);
+  const reservation = finalRequest(model, resumed);
+  if (stage === 'available') assert(reservation.ok);
+  else assert.equal(reservation.code, stage === 'spent' ? 'READ_FINALIZATION_UNAVAILABLE' : 'CHECK_BUDGET_EXHAUSTED');
+  assert(!reportEvidenceGap(model, work).ok);
+  if (reservation.ok) assert(reportEvidenceGap(model, resumed).ok);
+  else assert(reportHandoff(model, resumed, model.c.candidate!.acceptance!.criteria.map(item => ({
+    criterionId: item.id, status: 'unverified', reason: '未取得有效的收尾结论',
+  }))).ok);
+  assert.equal(model.c.usage.checks, stage === 'exhausted' ? 1 : 2);
+  assert.equal(model.c.usage.retries, 0);
+  assert.equal(model.c.outcome, 'complete');
+}
+
+const stopDuringCloseout = setup(2);
+assert(closeCheck(stopDuringCloseout.model, stopDuringCloseout.work).ok);
+assert(stopDuringCloseout.model.send({ type: 'STOP' }).ok);
+assert(!finalRequest(stopDuringCloseout.model, stopDuringCloseout.work).ok);
+assert(!reportEvidenceGap(stopDuringCloseout.model, stopDuringCloseout.work).ok);
+assert.equal(stopDuringCloseout.model.c.usage.checks, 1);
+console.log('Tool-rejected checks: advisory/manual results, limited budget, stop and recovery before/after the single final request.');
 
 const map = new CapacityModel(input => { input.config.limits.retries = 1; });
 map.claim(); map.consume(); assert(map.interpret().ok);

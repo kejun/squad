@@ -3,7 +3,7 @@ import { cliOutputTruncated } from '../cli-output.js';
 import type { Intent, TaskContext } from '../types.js';
 
 type ValidationCommand = Extract<LocalAction, { type: 'runCli' }>;
-export type DeliveryVerificationPlan = { status: 'required'; action: ValidationCommand } | { status: 'unavailable' };
+export type DeliveryVerificationPlan = { status: 'required'; action: ValidationCommand; hostOperationId?: string } | { status: 'unavailable' };
 
 const script = '(?:test|build|check|lint|typecheck|verify)(?::[a-z0-9_.-]+)*';
 const command = `(?:npm|pnpm|yarn|bun)[ \\t]+(?:run[ \\t]+${script}|test)`
@@ -54,16 +54,33 @@ export function deliveryVerificationPlan(c: TaskContext): DeliveryVerificationPl
 
 const planFor = (work: Intent) => work.payload.verification as DeliveryVerificationPlan | undefined;
 
-function matchesCommand(action: LocalAction, plan: ValidationCommand): boolean {
-  return action.type === 'runCli' && action.executable === plan.executable && action.execution === 'sandbox'
+function matchesCommand(action: LocalAction, plan: ValidationCommand): action is ValidationCommand {
+  return action.type === 'runCli' && action.executable === plan.executable
     && action.args.length === plan.args.length && action.args.every((arg, index) => arg === plan.args[index])
-    && action.cwd === undefined && action.timeoutMs === undefined && action.skillId === undefined && action.reason === undefined && action.stdin === undefined;
+    && action.cwd === undefined && action.timeoutMs === undefined && action.skillId === undefined && action.stdin === undefined;
+}
+
+function matchesHostCommand(action: LocalAction, plan: ValidationCommand): boolean {
+  return matchesCommand(action, plan) && action.execution === 'host' && action.artifactPath === undefined;
+}
+
+/** The runner prepares the fixed command before the check's first model request. */
+export function bindHostValidationOperation(work: Intent, operation: LocalOperation, hasModelMessages: boolean): void {
+  if (work.kind !== 'check' || work.requestCount !== 0 || work.localOperations?.length || hasModelMessages) return;
+  const plan = planFor(work);
+  if (plan?.status === 'required' && matchesHostCommand(operation.action, plan.action)) plan.hostOperationId = operation.id;
 }
 
 export function deliveryValidationOperation(work: Intent): LocalOperation | undefined {
   const plan = planFor(work);
   if (plan?.status !== 'required') return undefined;
-  return [...(work.localOperations ?? [])].reverse().find(op => matchesCommand(op.action, plan.action));
+  const operations = work.localOperations ?? [];
+  if (plan.hostOperationId) return operations.find(op => op.id === plan.hostOperationId && matchesHostCommand(op.action, plan.action));
+  const sandbox = [...operations].reverse().find(({ action }) => matchesCommand(action, plan.action)
+    && action.execution === 'sandbox' && action.reason === undefined);
+  // On older snapshots the first routed command may already have run. Reuse it without granting verification credit.
+  const first = operations[0];
+  return sandbox ?? (first && matchesHostCommand(first.action, plan.action) ? first : undefined);
 }
 
 type ValidationReceipt = { ok: true; operation: LocalOperation; revision: string; result: LocalToolResult }
@@ -72,6 +89,12 @@ type ValidationReceipt = { ok: true; operation: LocalOperation; revision: string
 function validationReceipt(work: Intent): ValidationReceipt {
   const operation = deliveryValidationOperation(work);
   const result = operation?.result;
+  if (operation?.action.type === 'runCli' && operation.action.execution === 'host') {
+    const plan = planFor(work);
+    if (plan?.status !== 'required' || plan.hostOperationId !== operation.id
+      || result?.ok && (operation.approval?.status !== 'approved' || operation.startedAt === undefined || typeof result.data.validationInputsChanged !== 'boolean'))
+      return { ok: false, code: 'WORKSPACE_VALIDATION_REQUIRED' };
+  }
   if (result?.data.validationInputsChanged === true) return { ok: false, code: 'CHECK_INPUTS_CHANGED' };
   if (result?.ok === false) return { ok: false, code: result.code };
   if (operation?.status !== 'succeeded' || !operation.sessionId || !operation.isolated || !operation.workspaceRevision || result?.data.exitCode !== 0) {

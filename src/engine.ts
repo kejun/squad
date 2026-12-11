@@ -445,7 +445,7 @@ export class TeamEngine {
       intentId: receipt.workId, attempt: receipt.attempt, fence: { epoch: receipt.epoch, goalVersion: receipt.goalVersion }, receipt });
   }
   beginReadFinalization(roomId: string, taskId: string, work: Pick<Intent, 'id' | 'attempt' | 'epoch' | 'goalVersion'>,
-    reason?: 'evidenceProtocol'): CommandResult {
+    reason?: Extract<TaskEvent, { type: 'BEGIN_READ_FINALIZATION' }>['reason']): CommandResult {
     return this.dispatch(roomId, taskId, { type: 'BEGIN_READ_FINALIZATION', id: `read-finalization:${work.id}:${work.attempt}:${reason ?? 'due'}`,
       at: this.clock(), intentId: work.id, attempt: work.attempt, fence: { epoch: work.epoch, goalVersion: work.goalVersion },
       ...(reason ? { reason } : {}) });

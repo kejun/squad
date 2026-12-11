@@ -7,7 +7,7 @@ import { activeHelp, allInflight, d, discussionActive, fresh, hasOrdinary, incom
 import { localPhysicalPending } from '../local-operation.js';
 import { ownerWebRecoveryExhausted } from './tool-recovery.js';
 import { helpResultContinuesReview, nextReviewer, reviewCanDispatch, savedHelpResult } from './assistance.js';
-import { canCoordinateIncompleteDelivery, checkDisposition, deliveryInterruptionPending, deliverySubmissionProblem, hasDeliveryRetryPermit, isBoundedCheck, recoveryCheckExhausted, settlingDeliveryCheck } from './delivery.js';
+import { canCoordinateIncompleteDelivery, checkDisposition, deliveryInterruptionPending, deliverySubmissionProblem, isBoundedCheck, needsCheckRecoveryRetry, recoveryCheckExhausted, settlingDeliveryCheck } from './delivery.js';
 import { canRetryDeliveryCheck, canRetryWork } from './budget.js';
 import { reviewsCollaborativePublication } from './publication-review.js';
 
@@ -90,7 +90,7 @@ export const taskGuards = {
     localCheckExhausted: ({ context, event }) => {
       if ((event.type !== 'LOCAL_RECONCILE' && event.type !== 'LOCAL_RESULT') || localResumeKind(context, event) !== 'check') return false;
       const work = context.intents.find(item => item.id === event.intentId);
-      return isBoundedCheck(work) && work.status === 'uncertain' && work.requestCount > 0 && !hasDeliveryRetryPermit(context, work) && !deliveryInterruptionPending(context, work.id)
+      return needsCheckRecoveryRetry(context, work) && work.status === 'uncertain' && !deliveryInterruptionPending(context, work.id)
         && !canRetryDeliveryCheck(context, work, event.at);
     },
     uncertainLocalResult: args => valid(args) && !args.context.stopped && args.event.type === 'LOCAL_RESULT' && !args.context.intents.find(w => w.id === (args.event as Extract<TaskEvent, { type: 'LOCAL_RESULT' }>).intentId)?.discussionId && (!args.event.settled || !args.event.effectsKnown),

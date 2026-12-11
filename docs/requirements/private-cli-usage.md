@@ -55,3 +55,12 @@ Local effects 的 `scripts/check.py` 完成 24 个步骤。基线和恢复模型
 PCU-07 的偏差发生在运行器与目录之间。`discoverHost` 会解析明确查询的命令，旧版 `describeCli` 因目录缺少条目先返回不可用。范围限于获准工作对单个命令的环境提示。修复在 `src/local-runtime.ts` 复用原有路由的精确 PATH 校验，实际命令仍由原状态机领取和授权。[路径判断流程](../state-diagrams.md#私有-cli-用法与查询路由)
 
 以 `2e35758` 为基线，在具体实现前运行 `env -u MODEL_API_KEY node --import tsx tests/private-cli-model-fixture.ts`，状态机验证通过。直接执行 BT_L157–BT_L159 时，旧版仅 BT_L157 在预期的宿主提示断言失败。接入后，`features/69_tool_discovery_planning.feature` 的 50 个场景和 4,821 个步骤通过。夹具使用独立 PATH 和受控模型，验证明确发现、环境提示和原执行守卫。[验收场景](../../features/69_tool_discovery_planning.feature#L245)
+
+## 最终核检的宿主命令
+
+| 编号 | EARS 要求 | 核查 |
+| --- | --- | --- |
+| PCU-09 | 当最终核检的固定工程命令被识别为需要宿主时，系统应保存该次宿主操作，按现有权限批准后在独立工作区副本中执行一次，以该回执和最终版本复核判断验证结果。 | 对应“判断是宿主环境下的命令要在宿主环境下执行”。当前路由已在保存前执行。已复现批准后实际启动一次、沙箱零次，但检查遗漏该回执。 |
+| PCU-10 | 如果该操作被拒绝、失败或中断，则核检应沿用原操作和已知结果，说明缺口。如果旧记录无法确认与固定命令的绑定，则应保留未核实状态。 | 复用原审批、版本和恢复守卫。模型另行选择的宿主命令不能充当固定验证操作。验收见 BT_L219。 |
+
+在 `745a7bd` 的检查路径上，受控模型和 SQLite 中的“运行 npm run build”产生了批准后成功的宿主回执；当时结果仍显示 `WORKSPACE_VALIDATION_REQUIRED`。修正后，`node --import tsx tests/private-cli-model-fixture.ts` 在真实 XState 中复验了审批、模型发起操作的隔离和旧快照。BT_L219 从宿主路由到最终版本复核直接执行真实构建。首次核检结论无效后补试一次，批准与拒绝各只创建一次审批，沙箱启动均为零。批准后宿主启动一次，拒绝后报告 `HOST_APPROVAL_DENIED`。

@@ -149,6 +149,27 @@ export function collaborativePublicationModelGate() {
   unverified.assertPrivate();
   assert.equal(unverified.context.candidate?.deliveryIssue?.code, 'CHECK_VERIFICATION_UNCONFIRMED');
 
+  const missingEvidence = new CollaborativePublicationModel();
+  missingEvidence.submit(cleanText);
+  const check = missingEvidence.claimCheck();
+  const { revision, artifactIds } = missingEvidence.context.candidate!;
+  assert(revision);
+  assert(missingEvidence.send({ type: 'BEGIN_READ_FINALIZATION', intentId: check.id, attempt: check.attempt, fence: check, reason: 'toolRequestRejected' }).ok);
+  assert(missingEvidence.send({ type: 'CONSUME', intentId: check.id, attempt: check.attempt, fence: check, readFinalization: true }).ok);
+  const judgments = missingEvidence.context.candidate!.acceptance!.criteria.map(item => item.id.endsWith(':publication')
+    ? { criterionId: item.id, status: 'passed' as const }
+    : { criterionId: item.id, status: 'unverified' as const, reason: '已有材料缺少运行记录。' });
+  assert(missingEvidence.send({ type: 'CHECK_RESULT', workId: check.id, resultId: 'evidence-gap', attempt: check.attempt, fence: check,
+    candidateRevision: revision, criteriaResults: judgments }).ok);
+  assert.equal(missingEvidence.context.outcome, 'partial');
+  assert.equal(missingEvidence.pending('owner').length, 0);
+  assert.equal(missingEvidence.context.candidate?.revision, revision);
+  assert.equal(missingEvidence.context.candidate?.text, cleanText);
+  assert.deepEqual(missingEvidence.context.candidate?.artifactIds, artifactIds);
+  assert.deepEqual(missingEvidence.context.intents.find(work => work.id === check.id)?.criteriaResults, judgments);
+  assert.match(missingEvidence.context.candidate?.deliveryIssue?.detail ?? '', /缺少运行记录/);
+  missingEvidence.assertPrivate();
+
   const beforeDraft = new CollaborativePublicationModel();
   assert(beforeDraft.send({ type: 'STOP' }).ok);
   beforeDraft.assertStoppedWithoutDraft();

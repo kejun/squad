@@ -33,6 +33,11 @@ export function hasDeliveryRetryPermit(c: TaskContext, work: Intent): boolean {
   return c.deliveryCycle?.retry?.workId === work.id && c.deliveryCycle.retry.status === 'reserved';
 }
 
+export function needsCheckRecoveryRetry(c: TaskContext, work: Intent | undefined): work is BoundedCheck {
+  return isBoundedCheck(work) && work.requestCount > 0 && !hasDeliveryRetryPermit(c, work)
+    && work.readProgress?.finalization?.reason !== 'toolRequestRejected';
+}
+
 export function deliveryCheckBudgetProblem(c: TaskContext, _technical = false): string | null {
   if (!c.deliveryCycle) return 'CHECK_PROTOCOL_CHANGED';
   return c.usage.checks >= c.config.limits.checks ? 'CHECK_BUDGET_EXHAUSTED' : null;
@@ -168,6 +173,8 @@ function checkedDelivery(c: TaskContext, e: CheckResult, work: Intent): CheckDis
   }
   const detail = findings.map(item => item.reason).join('；');
   if (work.payload.publicationReview === true) {
+    if (work.readProgress?.finalization?.reason === 'toolRequestRejected' && findings.every(item => item.status === 'unverified'))
+      return { kind: 'finish', code: 'PUBLICATION_REVIEW_NOT_PASSED', checked: true, detail };
     const canRevise = hasOrdinary(c) && !deliveryCheckBudgetProblem(c) && !c.intents.some(intent => intent.kind === 'owner'
       && intent.goalVersion === c.goalVersion && intent.payload.publicationRevision === true);
     return { kind: canRevise ? 'revise' : 'finish', code: 'PUBLICATION_REVIEW_NOT_PASSED', checked: true, detail };
@@ -188,6 +195,7 @@ export function checkDisposition(c: TaskContext, e: CheckResult, work: Intent): 
   const diagnostic = e.passed !== undefined || e.gaps !== undefined ? { code: 'CHECK_INVALID_CRITERIA_RESULTS' }
     : e.repair && work.payload.manualCheck === true ? { code: 'CHECK_RETRY_CANNOT_REPLACE_DELIVERY' }
     : e.repair && work.payload.publicationReview === true ? { code: 'PUBLICATION_REVIEW_CANNOT_REPLACE_DRAFT' }
+    : e.repair && work.readProgress?.finalization?.reason === 'toolRequestRejected' ? { code: 'CHECK_CLOSEOUT_CANNOT_REPLACE_DELIVERY' }
     : judgmentsDiagnostic(c.candidate!.acceptance!.criteria, e.criteriaResults, sources);
   if (diagnostic) return { kind: canRetryDeliveryCheck(c, work, e.at, 'protocol') ? 'retry' : 'finish', code: diagnostic.code, diagnostic };
   return checkedDelivery(c, e, work);
@@ -199,7 +207,7 @@ export function recoveryCheckExhausted(c: TaskContext, at: number): Intent | und
   if (!work) return undefined;
   if (work.deadline !== null && at >= work.deadline) return work;
   if (webRecoveryExhausted(work)) return undefined;
-  if (work.status === 'inflight' && work.requestCount > 0 && !hasDeliveryRetryPermit(c, work) && !canRetryDeliveryCheck(c, work, at)) return work;
+  if (work.status === 'inflight' && needsCheckRecoveryRetry(c, work) && !canRetryDeliveryCheck(c, work, at)) return work;
   return undefined;
 }
 

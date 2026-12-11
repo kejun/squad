@@ -43,6 +43,7 @@ export function canRetryWork(c: TaskContext, e: TaskEvent): boolean {
 }
 
 export function canRetryDeliveryCheck(c: TaskContext, work: Intent, at: number, reason: 'transport' | 'protocol' | 'rewrite' = 'transport'): boolean {
+  if (work.readProgress?.finalization?.reason === 'toolRequestRejected') return false;
   const previous = c.deliveryCycle?.retry;
   const canReserve = !previous || previous.workId === work.id && previous.status === 'used'
     && (reason === 'rewrite' || reason === 'transport' && c.config.limits.retries === maximumCount);

@@ -27,14 +27,15 @@ const expected = (description: string): ToolExperience['expectedResult'] => ({ d
 /** Versioned, tested execution knowledge survives new tasks and process restarts without retaining private task material. */
 export function toolRecipes(): ToolExperience[] {
   return [
-    { id: 'workspace-intermediates:v1', condition: { description: '需要生成、转换或在后续工具调用中读取中间文件，尤其是沙盒与宿主之间交接文件时。' },
-      action: { description: '把中间产物写在当前工作区的相对路径，并把该相对路径传给后续工具。',
-        steps: ['使用工作区内的 .tmp/ 或明确的输出目录；先建立所需目录。',
-          '通过结构化 argv 传参；不要把 shell 管道或重定向写进一个参数。',
-          '跨调用复用同一工作区相对路径；不要依赖宿主全局 /tmp 或其他任务的文件。'] },
-      expectedResult: expected('后续调用能在允许的工作区内读取中间产物；本次仍需检查输出文件和内容。'),
-      evidence: { kind: 'verified_recipe', verificationLevel: 'execution_contract', version: 'workspace-files:v1',
-        verifier: { id: 'squad-cli-stdin-acceptance', version: 'BT_Y145' } }, ...observationBoundary },
+    { id: 'workspace-intermediates:v2', condition: { description: '需要在当前工作中复用临时文件，或把文件交给主笔或核检员。' },
+      action: { description: '按文件的使用者选择工作区相对路径，交接时列出实际文件名。',
+        steps: ['同一工作内的临时文件可放在 .tmp/。每个独立工作副本都有自己的 .tmp/。',
+          '主笔在提交核检前，将需要交接的原文和清洗稿保存到主工作区的普通目录，例如 handoff/docs/ 和 handoff/clean/。先创建目录，核对文件内容，再把两份文件的相对路径写进交接说明。',
+          '如果文件生成于协助者的独立副本，通过任务产物或已保存的正文回执交给主笔。',
+          '通过结构化 argv 传递工作区路径；不要把 shell 管道或重定向写进一个参数。'] },
+      expectedResult: expected('核检员可在自己的工作区副本按交接路径读取文件，并用实际内容核对交付。'),
+      evidence: { kind: 'verified_recipe', verificationLevel: 'execution_contract', version: 'workspace-files:v2',
+        verifier: { id: 'squad-workspace-handoff', version: 'BT_Y271' } }, ...observationBoundary },
     { id: 'ocr-stdin:v1', condition: { description: '已选择的 OCR 工具文档明确支持 stdin，且待识别文件已位于当前工作区；所需格式和语言包可用。' },
       action: { description: '通过 runCli.stdin.path 传入工作区文件，按该工具的 stdin 约定提供参数；识别结果写到 stdout 或工作区文件。',
         steps: ['stdin.path 相对工作区根目录，不随 cwd 改变。',

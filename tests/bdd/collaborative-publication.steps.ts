@@ -4,6 +4,7 @@ import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import type { AcceptanceCriterion } from '../../src/delivery-acceptance.js';
 import { publicationIds } from '../../src/task/delivery.js';
+import { OpenAICompatibleAdapter, WorkRunner } from '../../src/index.js';
 import { WebService } from '../../src/web/service.js';
 import { AssistanceRetry, assistanceRetrySubmission } from '../../web/src/AssistanceRetry.js';
 import { CollaborativePublicationModel } from '../collaborative-publication-model-fixture.js';
@@ -298,6 +299,30 @@ Then('群聊应等待独立核检，核检可查读后台成员材料', function
   assert.equal(run.view().phase, 'checking');
   assert.deepEqual(publicationIds(run.context()), []);
   assert.equal((work.payload.reviewRecords as unknown[]).length, 2);
+});
+
+When('核检员放弃错误调用并在收尾时再次要求使用工具', async function (this: SpecWorld) {
+  const run = fixture(this);
+  const replies = [{ type: 'invokeSkill', name: '', inputs: {} }, { type: 'unrepairable' },
+    { type: 'web_search', query: '继续搜索' }];
+  const adapter = new OpenAICompatibleAdapter(run.config, { clock: () => run.now, transport: async () => {
+    assert(replies.length, '核检不应发出更多请求');
+    return modelResponse(replies.shift());
+  } });
+  assert(await new WorkRunner(run.engine, adapter, () => run.now).runOne(run.room, run.task));
+  assert.equal(replies.length, 0);
+});
+
+Then('应为当前成稿保存未核实判定并在后台保留同一版本和文件', function (this: SpecWorld) {
+  const context = fixture(this).context();
+  const work = context.intents.find(item => item.kind === 'check')!;
+  const candidate = context.candidate!;
+  assert.equal((work.payload.candidate as { revision: string }).revision, candidate.revision);
+  assert.deepEqual(work.criteriaResults?.map(item => item.criterionId), candidate.acceptance!.criteria.map(item => item.id));
+  assert(work.criteriaResults!.every(item => item.status === 'unverified' && item.reason.includes('invokeSkill')));
+  assert.deepEqual(publicationIds(context), []);
+  assert.equal(candidate.text, combined);
+  assert(context.artifacts.some(item => candidate.artifactIds.includes(item.id) && item.content === guide.content));
 });
 
 When('独立核检确认当前成稿通过', async function (this: SpecWorld) {
