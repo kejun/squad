@@ -1681,6 +1681,10 @@ export class OpenAICompatibleAdapter implements WorkAdapter {
           || /^MODEL_HTTP_\d{3}$/.test(error.code ?? '')) return evidenceLimitResult();
         throw error;
       }
+      // This optional edit has a complete candidate to send to independent review if the model or edit budget is unavailable.
+      if (summaryDraft && error instanceof WorkFailure && !error.resultUncertain && !workSignal.aborted
+        && (error instanceof ModelNetworkFailure || /^MODEL_HTTP_\d{3}$/.test(error.code ?? '')
+          || error.code === 'MODEL_CONTEXT_LIMIT' || error.code === 'OUTPUT_REPAIR_EXHAUSTED' || error.code === 'BUDGET_EXHAUSTED')) return summaryDraft;
       if (publicationDraft && error instanceof WorkFailure && !error.resultUncertain && !workSignal.aborted) return publicationDraft;
       if (!signal.aborted && !(error instanceof WorkFailure && (error.resultUncertain
         || error.code === 'TOOL_RECOVERY_EXHAUSTED' || error.code === 'READ_PREREQUISITE_WAIT' || error.code === 'READ_PREREQUISITE_EXHAUSTED'))

@@ -372,7 +372,7 @@ Then('群聊应显示业务摘要并交付原正文及两个原附件', async fu
 async function rewriteMonthlySummary(world: SpecWorld, summary: string, editorResponse: object) {
   const run = fixture(world);
   run.response = ({ context }) => {
-    if (context.draft) return modelResponse(editorResponse);
+    if (context.draft) return editorResponse instanceof Response ? editorResponse : modelResponse(editorResponse);
     return modelResponse({ type: 'deliver', text: monthlyBody, summary, reviewNotes: '内部交接：原附件均可复用。',
       artifactIds: (context.candidate as Candidate).artifactIds });
   };
@@ -404,9 +404,13 @@ Then('本次摘要纠正应从公开稿件提炼业务结论并保留原正文�
 });
 
 When('摘要纠正返回「{word}」', async function (this: SpecWorld, result: string) {
-  const reply = result === '夹带附件改写'
-    ? { summary: monthlySummary, artifacts: [{ name: '统计口径.md', content: '未经确认的统计口径。' }] }
-    : { type: 'invokeSkill', name: 'system.readArtifact', inputs: { artifactId: monthlyOriginal.get(this)!.artifactIds[0] } };
+  const replies: Record<string, object> = {
+    夹带附件改写: { summary: monthlySummary, artifacts: [{ name: '统计口径.md', content: '未经确认的统计口径。' }] },
+    要求调用工具: { type: 'invokeSkill', name: 'system.readArtifact', inputs: { artifactId: monthlyOriginal.get(this)!.artifactIds[0] } },
+    编辑服务故障: new Response(null, { status: 503 }),
+  };
+  const reply = replies[result];
+  assert(reply);
   await rewriteMonthlySummary(this, monthlyRevisionNote, reply);
   assert(fixture(this).requests.at(-1)!.context.draft, '纠正器应在隔离请求中返回该结果');
 });

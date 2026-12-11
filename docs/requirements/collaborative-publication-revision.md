@@ -16,6 +16,6 @@ PRH-06、PRH-07 核查依据为月报连续两次退回：首轮修复了附件�
 
 PRH-05 核查：单次人工继续已经能把本次原话交给独立核检。再次退回后，若交接只取最后一次按钮文字，前一轮的附录要求就会丢失。延续本稿的真实用户消息即可保留范围及变更顺序；自动修订上限、核检额度和目标版本沿用既有规则。
 
-PRH-06、PRH-07 的模型回放使用 XState 6.0.0-beta.5。运行 `node --import tsx tests/collaborative-publication-model-fixture.ts` 可复验新旧版本的交接隔离、长正文及两附件的复用、恢复与迟到回执。第 78 和 83 号功能合计 52 个展开场景、6109 个步骤直接通过。月报场景使用 SQLite 和受控模型响应，检查实际提交、核检请求和房间消息；显式要求在摘要或附录交付修改记录的例外由 BT_F113 验收。
+PRH-06、PRH-07 的模型回放使用 XState 6.0.0-beta.5。运行 `node --import tsx tests/collaborative-publication-model-fixture.ts` 可复验新旧版本的交接隔离、长正文及两附件的复用、恢复与迟到回执。第 78 和 83 号功能合计 53 个展开场景、6226 个步骤直接通过。月报场景使用 SQLite 和受控模型响应，检查实际提交、核检请求和房间消息；显式要求在摘要或附录交付修改记录的例外由 BT_F113 验收。
 
 复验使用本次修改的任务状态机与 XState 6.0.0-beta.5。`node --import tsx tests/collaborative-publication-model-fixture.ts` 通过了自动修订、恢复后人工返工、迟到回执、同版技术复核和检查额度用尽的轨迹。第 78 和 83 号功能合计 46 个展开场景，全部通过。F110 核对实际主笔和核检请求，F111 执行真实状态转移，F112 经 HTTP 继续 SQLite 中的任务，F113 核对交付的修订说明及事实来源，F114 覆盖连续两次人工返工时保留或改变附录要求。 [状态图](../state-diagrams.md#协作成稿的发布核检bt_f96bt_f105) · [中文场景](../../features/83_collaborative_publication.feature)
