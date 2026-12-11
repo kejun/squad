@@ -9,7 +9,7 @@ export async function deliveryHost(root: string, backend: DeliveryBackend, direc
   const api = await import(pathToFileURL(join(root, 'src/index.ts')).href) as typeof import('../src/index.js');
   const { createTeamConfig } = await import(pathToFileURL(join(root, 'team.config.ts')).href) as typeof import('../team.config.js');
   const config = createTeamConfig({ SQUAD_INTENT_ANALYSIS_ENABLED: 'false' });
-  config.limits = { ...config.limits, ordinary: 100, checks: 20 };
+  config.limits = { ...config.limits, ordinary: 100, checks: publicationReview ? 4 : 20 };
   if (publicationReview) {
     config.deliveryReport = 'summary';
     config.reviewCollaborativeDelivery = true;

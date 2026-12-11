@@ -19,9 +19,13 @@ Delivery、Verification、Cycles 和 SourceLineage 继续通过公开 TeamEngine
 
 ## 协作稿的发布核检
 
-[`CollaborativePublication`](../../../../specs/tla/CollaborativePublication.tla) 从新任务已接收普通协助回执开始，启用摘要交付和协作稿核检。两个稿件版本、一次自动主笔修订、一次检查丢失或停止。`Submit` 包含主笔交稿、独立检查领取和调用准入。`Pass` 对应 `checkDisposition` 接受本版本后，由 `reducer` 保存许可并通过 `operations` 原子发布。`Fail` 在首稿返回主笔，第二稿进入未完成终态。工具请求确定被拒后，`RejectTool` 对应同一工作的收尾意图与一次核检请求准入。`Unverified` 覆盖仅有证据缺口的判据。`RetainUnverifiedDraft` 要求此时原稿保留为未发布，无新增主笔修订；确认不符合的判据继续走原有修订路径。BT_F109 额外验收通过模型适配器触发的收尾。
+该切片从普通协助已交回材料的摘要任务开始，最多涵盖三版候选、一次自动主笔修订、一次用户继续和四次核检请求。四个额度足以执行旧切片两份候选各自的一次核检和一次工具收尾，同时使继续时余额为零的边界可达。首次提交、修订提交和同版复核各以真实主笔交稿或用户继续、核检员领取和调用准入形成代表前缀。额外核检请求及工具收尾也须占用核检额度。[协作发布模型](../../../../specs/tla/CollaborativePublication.tla)
 
-以 TeamEngine 在 MemoryStore 与 SQLite 中重放同一事件顺序。`CurrentReview` 将发布绑定到当前候选和许可。`PrivateUntilApproved` 对照 `publicationIds`，覆盖核检丢失或停止后保存的稿件。`OneRevision` 限制自动返工次数。真实负对照分别移除旧回执版本比较、未核检文件的投影守卫和收尾仅有缺口时的修订限制。`Progress` 依赖主笔最终提交，以及核检最终得到结论或被结算。模型不覆盖旧任务及其历史发布、工程验证凭证、模型答案质量和真实外部效果。分片组合、必需验证缺口与原请求重试由 BT_F96–F101 补充验收。
+`Fail` 与正常核检中的缺口可以触发自动修订。再次形成实质意见后，`ContinueOwner` 经现实的 CONTINUE 事件把当前候选、同版本的完整判据及用户原话交回主笔。回放核实每项意见与宿主保存的结果相等，并查读新版本核检收到的用户消息标识和原文。只收到工具故障后的未核实判据或宿主记录的 INVALID_TOOL_REQUEST 时，候选保持私密。此时 `ContinueReview` 检查额度，有余量才启动新核检工作。已用尽时读回原候选、部分结果与原工作列表，并要求返回 CHECK_BUDGET_EXHAUSTED。模型的继续操作均来自用户。来源附件、目标切换与分组交接由关联的真实场景覆盖。[PRH-01 至 PRH-04](../../../../docs/requirements/collaborative-publication-revision.md)
+
+MemoryStore 与 SQLite 都回放 TLC 的每条标记边。发布只接受当前候选和当前核检的许可。重复结算、旧候选回执和旧复核工作回执均通过真实事务查验。六项负对照分别破坏版本拒绝、私稿隐藏、仅有工具证据缺口时保留候选、返工包的版本、技术故障的复核路由和耗尽时的预算拒绝。`Progress` 对工作启用提交和核检结论的弱公平假设，允许停在等待用户决定的部分结果。域外包括多次人工续办、先前的正式发布、真实模型回答质量及外部物理执行。[真实回放](../../../../tests/collaborative-publication-formal-fixture.ts)
+
+八处源码的对应审查包括 `delivery` 的受信故障分类、`policy` / `guards` 的续办准入、`reducer` 和 `operations` 的复核及返工交接。检查额度继续沿用任务原有用量和上限。`engine` 将预算拒绝原因返回提交者，`result-aggregation` 复用当前稿作者收到的分组原件，`model-adapter` 向主笔和核检员传递已绑定的用户范围。后三项的 HTTP、分组交接和模型请求分别由集成场景核验。其余八份形式化清单继续覆盖各自原有的有限轨迹。
 
 ## 附件交付与任务排队审查
 

@@ -37,9 +37,9 @@ MODELS = {
         'witnesses': ['NeverSourceReplaced', 'NeverDirectChild', 'NeverRejectedStale', 'NeverReopened'],
         'bounds': 'Three sequential tasks in one room, source A with two publications, frozen A1 in B, stop/resume B, B publication then direct B source in C; one reopen/recover excluding consumed check in flight; duplicate/conflicting source request.'},
     'CollaborativePublication': {
-        'properties': ['TypeOK', 'CurrentReview', 'PrivateUntilApproved', 'OneRevision', 'RetainUnverifiedDraft'],
-        'witnesses': ['NeverPublished', 'NeverResubmitted', 'NeverKeptPrivate', 'NeverRetainedToolGap'],
-        'bounds': 'One fresh assisted task in summary mode, two candidate revisions, one owner correction, current and stale check results, tool-rejection closeout with passed/failed/unverified findings, a lost check, stop and duplicate terminal input. Actual verification prerequisites, previous publications and physical effects are outside this slice.'},
+        'properties': ['TypeOK', 'CurrentReview', 'PrivateUntilApproved', 'OneRevision', 'RetainUnverifiedDraft', 'RevisionHandoff', 'SameDraftRecheck', 'CheckBudget'],
+        'witnesses': ['NeverPublished', 'NeverResubmitted', 'NeverKeptPrivate', 'NeverRetainedToolGap', 'NeverManualRevision', 'NeverSameDraftRecheck', 'NeverExhaustedTechnical'],
+        'bounds': 'One fresh assisted task in summary mode, up to three candidate revisions, one automatic owner correction, one explicit user continuation, four check requests, current and stale receipts, tool closeout with passed/failed/unverified findings, a host-reported invalid tool request, stop and duplicate terminal input. Actual verification prerequisites, previous publications and physical effects are outside this slice.'},
 }
 # Every source edit is made only in a disposable production-code copy.
 CONTROLS = [
@@ -69,7 +69,13 @@ CONTROLS = [
     ('accept-stale-collaborative-review', 'CollaborativePublication', 'CurrentReview', 'src/task/delivery.ts',
      'e.candidateRevision !== candidate.revision || ', '', 'accept-stale-review'),
     ('revise-on-tool-gap', 'CollaborativePublication', 'RetainUnverifiedDraft', 'src/task/delivery.ts',
-     "findings.every(item => item.status === 'unverified')", 'false', 'revise-on-tool-gap'),
+     'onlyUnverifiedAfterToolFailure(work, findings)', 'false', 'revise-on-tool-gap'),
+    ('drop-revision-handoff', 'CollaborativePublication', 'RevisionHandoff', 'src/task/operations.ts',
+     'publicationReviewHandoff: { candidateRevision: candidate.revision,', "publicationReviewHandoff: { candidateRevision: 'superseded',", 'drop-revision-handoff'),
+    ('misroute-technical-review', 'CollaborativePublication', 'SameDraftRecheck', 'src/task/reducer.ts',
+     'if (e.retryCheck || publicationCheckForTechnicalRetry(c))', 'if (e.retryCheck)', 'misroute-technical-review'),
+    ('admit-exhausted-recheck', 'CollaborativePublication', 'CheckBudget', 'src/task/policy.ts',
+     "return deliveryCheckBudgetProblem(c);\n      }\n      return hasOrdinary(c)", "return null;\n      }\n      return hasOrdinary(c)", 'admit-exhausted-recheck'),
     ('expose-unapproved-candidate', 'CollaborativePublication', 'PrivateUntilApproved', 'src/task/delivery.ts',
      '  if (awaitsPublicationReview(c)) return [];\n', '', 'expose-private-candidate'),
 ]

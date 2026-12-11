@@ -16,6 +16,10 @@ export async function createCollaborativePublication(root: string, backend: Deli
 
   const submitted: string[] = [];
   let review: Intent | undefined;
+  let continued = false;
+  let retiredReview: Intent | undefined;
+  const revisionRequest = '请把本轮改动记录放入附录。';
+  let revisionInput: { id: string; text: string } | undefined;
   let lastCheck: ReturnType<typeof host.bodyFor> | undefined;
   const revisionNumber = (revision: string | undefined) => {
     if (!revision) return 0;
@@ -34,22 +38,42 @@ export async function createCollaborativePublication(root: string, backend: Deli
     if (publication) {
       const finals = context.messages.filter(item => item.kind === 'final');
       assert.equal(context.outcome, 'complete', 'CurrentReview: approved publication must be complete');
-      assert.equal(finals.length, 1, 'CurrentReview: publication must append exactly one final');
-      assert.deepEqual(finals[0]!.artifactIds, publication.artifactIds);
+      assert.equal(finals.length, continued ? 2 : 1, 'CurrentReview: each closed cycle must append exactly one final');
+      const publishedFinals = finals.filter(message => message.artifactIds?.length);
+      assert.equal(publishedFinals.length, 1, 'CurrentReview: only one final may expose the approved files');
+      assert.deepEqual(finals.at(-1)!.artifactIds, publication.artifactIds);
     }
-    const revisionPending = context.intents.some(work => work.kind === 'owner' && work.status === 'pending'
-      && work.payload.publicationRevision === true);
-    const phase = context.outcome ? 3 : revisionPending ? 2 : submitted.length ? 1 : 0;
+    const pendingOwner = context.intents.find(work => work.kind === 'owner' && work.status === 'pending');
     const checked = context.intents.find(work => work.id === review?.id);
     const closeout = checked?.readProgress?.finalization?.reason === 'toolRequestRejected';
     const findings = checked?.criteriaResults?.filter(item => item.status !== 'passed');
     const gapOnly = closeout && !!findings?.length && findings.every(item => item.status === 'unverified');
+    const manualOwner = pendingOwner?.payload.continued === true;
+    let phase: number;
+    if (context.outcome) {
+      const technical = gapOnly || context.candidate?.deliveryIssue?.code === 'INVALID_TOOL_REQUEST';
+      phase = context.outcome === 'partial' && !context.stopped && technical ? 4
+        : context.outcome === 'partial' && !context.stopped && findings?.length ? 5 : 3;
+    } else if (pendingOwner?.payload.publicationRevision === true || manualOwner) phase = manualOwner ? 6 : 2;
+    else phase = !submitted.length ? 0 : retiredReview && retiredReview.epoch < review!.epoch
+      && (retiredReview.payload.candidate as { revision?: string }).revision === context.candidate?.revision ? 7 : 1;
     if (gapOnly) {
-      assert(phase === 3 && !visible && !approved && !revisionPending, 'RetainUnverifiedDraft: a tool evidence gap must keep the unapproved draft without a revision');
+      assert(phase === 4 && !visible && !approved && !pendingOwner, 'RetainUnverifiedDraft: a tool evidence gap must keep the unapproved draft without a revision');
       assert.equal(context.candidate?.revision, submitted.at(-1), 'RetainUnverifiedDraft: the candidate revision must survive');
     }
+    const packet = pendingOwner?.payload.publicationReviewHandoff as
+      { candidateRevision?: string; criteriaResults?: unknown; userRequest?: string } | undefined;
+    if (phase === 2 || phase === 6) {
+      assert.equal(packet?.candidateRevision, context.candidate?.revision, 'RevisionHandoff: the return must identify the checked version');
+      assert.deepEqual(packet?.criteriaResults, checked?.criteriaResults, 'RevisionHandoff: the owner needs the recorded judgments');
+      assert.deepEqual(pendingOwner?.payload.candidate, context.candidate, 'RevisionHandoff: the owner needs the current draft');
+      if (manualOwner) assert.equal(packet?.userRequest, revisionRequest, 'RevisionHandoff: the requested scope was lost');
+    }
+    const bound = review?.payload.candidate as { revision?: string } | undefined;
+    if (phase === 7) assert.equal(bound?.revision, context.candidate?.revision, 'SameDraftRecheck: the fresh check must bind the unchanged version');
     return { phase, closeout, gapOnly, candidate: submitted.length, approval: revisionNumber(approvedCandidate?.revision),
-      published: revisionNumber(publication?.revision), visible, staleAccepted: false };
+      reviewVersion: revisionNumber(bound?.revision), handoff: revisionNumber(packet?.candidateRevision),
+      checks: context.usage.checks, continued, published: revisionNumber(publication?.revision), visible, staleAccepted: false };
   };
 
   const apply = (action: string) => {
@@ -57,10 +81,52 @@ export async function createCollaborativePublication(root: string, backend: Deli
       case 'Submit': {
         review = host.deliver();
         assert(review.payload.publicationReview === true, 'ReachablePrefix: expected the collaborative reviewer');
+        if (revisionInput) {
+          const inputs = review.payload.rawInputs as { id: string; text: string }[];
+          assert(inputs.some(item => item.id === revisionInput!.id && item.text === revisionInput!.text),
+            'RevisionHandoff: the resubmitted draft must retain the explicit user message as a review source');
+        }
         assert(host.consume(review).ok);
         const revision = host.context().candidate?.revision;
         assert(revision && !submitted.includes(revision), 'CurrentReview: a submitted revision must be unique');
         submitted.push(revision);
+        break;
+      }
+      case 'ExtraRequest':
+        assert(review && host.consume(review).ok);
+        break;
+      case 'ContinueReview': {
+        const before = host.context();
+        const oldRevision = before.candidate!.revision, previous = review!;
+        const reply = host.send({ type: 'CONTINUE' });
+        if (before.usage.checks >= before.config.limits.checks) {
+          assert(!reply.ok && reply.code === 'CHECK_BUDGET_EXHAUSTED', 'CheckBudget: an exhausted continuation must be refused');
+          const after = host.context();
+          assert.equal(after.outcome, 'partial', 'CheckBudget: preserve the partial');
+          assert.deepEqual(after.candidate, before.candidate, 'CheckBudget: preserve the candidate');
+          assert.deepEqual(after.intents, before.intents, 'CheckBudget: do not dispatch more work');
+          break;
+        }
+        assert(reply.ok, 'SameDraftRecheck: funded user continuation must succeed');
+        const pending = host.engine.pending(host.room, host.task);
+        assert.equal(pending.filter(work => work.kind === 'check').length, 1, 'SameDraftRecheck: dispatch exactly one check');
+        assert(!pending.some(work => work.kind === 'owner'), 'SameDraftRecheck: a technical failure must not request a rewrite');
+        review = host.claim('check');
+        assert(review.id !== previous.id && review.epoch > previous.epoch && review.payload.publicationReview === true,
+          'SameDraftRecheck: the continuation must dispatch a fresh independent reviewer');
+        assert.equal(host.context().candidate?.revision, oldRevision, 'SameDraftRecheck: candidate revision changed');
+        assert.equal(host.context().usage.checks, before.usage.checks, 'CheckBudget: requeuing must not spend or grant a check');
+        assert(host.consume(review).ok);
+        retiredReview = previous;
+        continued = true;
+        break;
+      }
+      case 'ContinueOwner': {
+        assert(host.send({ type: 'CONTINUE', text: revisionRequest }).ok);
+        const source = host.context().messages.find(message => message.author === 'user' && message.text === revisionRequest);
+        assert(source, 'RevisionHandoff: the scope must come from a saved user message');
+        revisionInput = { id: source.id, text: source.text };
+        continued = true;
         break;
       }
       case 'RejectTool': {
@@ -84,14 +150,19 @@ export async function createCollaborativePublication(root: string, backend: Deli
         assert(review);
         const result = host.send({ ...host.bodyFor(review), resultId: 'stale-result', candidateRevision: 'superseded' });
         assert(!result.ok, 'CurrentReview: a receipt for a superseded revision was accepted');
+        if (retiredReview) {
+          const expired = host.send({ ...host.bodyFor(retiredReview), resultId: 'retired-review' });
+          assert(!expired.ok, 'CurrentReview: an earlier review cannot authorize the fresh check');
+        }
         break;
       }
       case 'LoseReview':
-        assert(review && host.send({ type: 'WORK_FAILED', intentId: review.id, fence: review, transient: false, reason: 'Review unavailable' }).ok);
+        assert(review && host.send({ type: 'WORK_FAILED', intentId: review.id, fence: review, transient: false, code: 'INVALID_TOOL_REQUEST', reason: 'Review unavailable' }).ok);
         break;
       case 'Stop': assert(host.send({ type: 'STOP' }).ok); break;
       case 'Duplicate':
         if (lastCheck) host.send(lastCheck);
+        else if (review) host.send({ type: 'WORK_FAILED', intentId: review.id, fence: review, transient: false, code: 'INVALID_TOOL_REQUEST', reason: 'Review unavailable' });
         else host.send({ type: 'STOP' });
         break;
       default: throw new Error(`Unknown collaborative publication action: ${action}`);
