@@ -4,6 +4,7 @@
 
 - Budget：单普通工作、两个用户 epoch，额度3后明确追加到5，重试1、一次安全恢复；PaidBudget、RetryBound 保留。
 - CheckBudget：一个检查工作、已配置 checks5、真实 MAX_SAFE_INTEGER 重试配置、两次恢复；覆盖五次请求与多次网络补试。CheckAccounting、BoundedChecks、RetryAccounting、ProtocolRetryOnce、DeclaredDelivery；有效失败判断结束交付，不创建作者修订。
+- 工具请求被拒的核检沿用 `CONSUME` 计费。恢复同一次收尾时，已领取的请求只结算结果，尚未领取的请求仍扣一次检查额度。CheckBudget 的既有轨迹不产生 `toolRequestRejected`，这一分支的单次领取、无余额、恢复与停止轨迹由 `tests/tool-action-repair-model-fixture.ts` 在真实 XState 核对。协作候选发布的对应范围见 [CollaborativePublication](../../verify-squad-delivery/references/correspondence.md)。
 - Shards：两分片，各 success/partial/failed，一次归并及 owner 交接，停止/一次目标变化/一次重开；保留原结果状态，Progress 依赖可执行动作弱公平。
 - ForwardDelivery：两分片已结算（成功/失败）的公共前缀；一 owner/check、三种结论、一次直接修正、旧候选、停止、换目标、一次重开及回滚。NoReviewBackflow、DeclaredGaps、CurrentVerdict、HistoryImmutable 和 Progress。新历史结论的两种快照输入独立列为探针，不混作 TLC 可达历史。
 - 其余组合：DiscussionBudget、review/retry/host 三种 ReservedRequests、help/check 两种 InputBoundary、ReviewQueue、DeferredCoordination、ToolRecovery、12 种 CancelledDiscussion，保持各自有限域及真实效果保护。

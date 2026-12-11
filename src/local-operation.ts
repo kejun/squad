@@ -3,7 +3,7 @@ import { localPhysicalPending, localUnsettled } from './local-operation-state.js
 import { artifactForWork } from './task/delivery.js';
 import { hostSessionMatches } from './host-session.js';
 import { evidencePageFeedback, evidenceSource, selectEvidenceReadPosition, type EvidenceStream } from './task/evidence.js';
-import { verificationActionProblem } from './task/verification.js';
+import { bindHostValidationOperation, verificationActionProblem } from './task/verification.js';
 import { countReadOperation, readFinalizationReason } from './task/read-progress.js';
 import { knownCliFailureLimit, repeatedCliFailures } from './cli-failure.js';
 import { unconfinedEffectsKey, type ResourceLease } from './local-resource-policy.js';
@@ -467,6 +467,7 @@ export function applyLocalEvent(c: TaskContext, e: TaskEvent & LocalEvent): void
         ...(e.gatewayBinding ? { skillBindings: [{ skillId: e.gatewayBinding.skillId, skillVersion: e.gatewayBinding.skillVersion }] } : {}),
         ...(e.workspaceId ? { workspaceId: e.workspaceId } : {}), ...(e.conflictKey ? { conflictKey: e.conflictKey } : {}),
         ...(e.resourceLeases ? { resourceLeases: structuredClone(e.resourceLeases) } : {}) };
+      bindHostValidationOperation(work, op, e.messages.length > 0);
       (work.localOperations ??= []).push(op);
       work.localCheckpoint = { messages: e.messages.map(message => projectCheckpointMessage(work, message)), nextOperation: (work.localCheckpoint?.nextOperation ?? 0) + 1, pendingOperationId: op.id };
       break;

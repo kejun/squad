@@ -1,7 +1,8 @@
 import type { CheckMaterials } from './delivery-acceptance.js';
 import { savedPage } from './evidence-reader.js';
 import type { LocalToolResult } from './local-operation.js';
-import { savedPageCursor } from './saved-page.js';
+import { savedPageCodePoints, savedPageCursor } from './saved-page.js';
+import { savedContextTextLimit } from './budget-defaults.js';
 import { evidenceMetadataForStream } from './task/evidence.js';
 
 export const checkSourceConstraints = {
@@ -33,6 +34,38 @@ export function checkModelInput(materials: CheckMaterials, publicationReview = f
   return { requirements: modelRequirements, candidate, artifacts: artifacts.filter(item => !item.background), rawInputs, sourceIndex,
     ...(sourceArtifact ? { sourceArtifact } : {}), ...(missingResources?.length ? { missingResources } : {}),
     ...(retryDiagnostic ? { retryDiagnostic } : {}) };
+}
+
+/** Bounded excerpts from the frozen sources for the final turn, when the checker can no longer page them. */
+export function checkCloseoutSources(materials: CheckMaterials) {
+  const excerpts: { sourceId: string; stream: string; text: string; excerptTruncated: boolean; status?: string; completeness?: string }[] = [];
+  let remaining = savedContextTextLimit;
+  const append = (sourceId: string, stream: string, body?: string, status?: string, completeness?: string) => {
+    if (!body || remaining <= 0) return;
+    const text = Array.from(body.slice(0, savedPageCodePoints * 2)).slice(0, savedPageCodePoints).join('');
+    const excerpt = { sourceId, stream, text, excerptTruncated: text.length < body.length,
+      ...(status ? { status } : {}), ...(completeness ? { completeness } : {}) };
+    const size = Buffer.byteLength(JSON.stringify(excerpt)) + 1;
+    if (size > remaining) return;
+    excerpts.push(excerpt);
+    remaining -= size;
+  };
+  for (const source of materials.evidence) {
+    append(source.id, 'stdout', source.stdout, source.metadata?.status, source.metadata?.completeness);
+    append(source.id, 'stderr', source.stderr, source.metadata?.status, source.metadata?.stderrCompleteness);
+  }
+  if (materials.verification) {
+    const { id, stdout, stderr, status } = materials.verification;
+    append(id, 'stdout', stdout, status);
+    append(id, 'stderr', stderr, status);
+  }
+  for (const source of materials.references ?? []) if (!source.unavailable) append(source.id, 'content', source.content);
+  for (const source of materials.reviewRecords ?? []) {
+    append(source.id, 'content', source.content);
+    append(source.id, 'stdout', source.stdout);
+  }
+  for (const artifact of materials.artifacts) if (artifact.background) append(artifact.id, 'content', artifact.content);
+  return excerpts;
 }
 
 export function checkSourceReadProblems(value: Record<string, unknown>): string[] {

@@ -40,7 +40,15 @@ export async function createCollaborativePublication(root: string, backend: Deli
     const revisionPending = context.intents.some(work => work.kind === 'owner' && work.status === 'pending'
       && work.payload.publicationRevision === true);
     const phase = context.outcome ? 3 : revisionPending ? 2 : submitted.length ? 1 : 0;
-    return { phase, candidate: submitted.length, approval: revisionNumber(approvedCandidate?.revision),
+    const checked = context.intents.find(work => work.id === review?.id);
+    const closeout = checked?.readProgress?.finalization?.reason === 'toolRequestRejected';
+    const findings = checked?.criteriaResults?.filter(item => item.status !== 'passed');
+    const gapOnly = closeout && !!findings?.length && findings.every(item => item.status === 'unverified');
+    if (gapOnly) {
+      assert(phase === 3 && !visible && !approved && !revisionPending, 'RetainUnverifiedDraft: a tool evidence gap must keep the unapproved draft without a revision');
+      assert.equal(context.candidate?.revision, submitted.at(-1), 'RetainUnverifiedDraft: the candidate revision must survive');
+    }
+    return { phase, closeout, gapOnly, candidate: submitted.length, approval: revisionNumber(approvedCandidate?.revision),
       published: revisionNumber(publication?.revision), visible, staleAccepted: false };
   };
 
@@ -55,12 +63,19 @@ export async function createCollaborativePublication(root: string, backend: Deli
         submitted.push(revision);
         break;
       }
-      case 'Pass': case 'Fail': {
+      case 'RejectTool': {
+        assert(review);
+        assert(host.engine.beginReadFinalization(host.room, host.task, review, 'toolRequestRejected').ok);
+        assert(host.send({ type: 'CONSUME', intentId: review.id, fence: review, attempt: review.attempt, readFinalization: true }).ok);
+        break;
+      }
+      case 'Pass': case 'Fail': case 'Unverified': {
         assert(review);
         const body = host.bodyFor(review);
         const criteriaResults = action === 'Pass' ? body.criteriaResults : body.criteriaResults.map(criterion =>
           criterion.criterionId.endsWith(':publication')
-            ? { ...criterion, status: 'failed', reason: 'Remove the internal handoff notes.' } : criterion);
+            ? { ...criterion, status: action === 'Fail' ? 'failed' : 'unverified',
+              reason: action === 'Fail' ? 'Remove the internal handoff notes.' : 'The requested evidence was unavailable.' } : criterion);
         lastCheck = { ...body, criteriaResults };
         assert(host.send(lastCheck).ok);
         break;

@@ -10,7 +10,7 @@ Delivery、Verification、Cycles 和 SourceLineage 继续通过公开 TeamEngine
 当前维护范围、逐文件分类、退休性质及版本链真实反例见 [本轮审查](../../../../docs/implementation/forward-delivery-formal.md) 与 [逐文件记录](../../../../docs/implementation/forward-delivery-formal-review.json)。精确源码和同步状态见 coverage.json。以下旧章节中的自动作者修订、MapRecovery、验证失败不交付等描述仅保留为历史；与当前流程冲突时采用本节及实际模型/配置。
 
 - Delivery：单任务、候选、文档及固定技能回执，goal1..2，一次崩溃/回滚。AtomicPublication、CurrentCandidate、VersionIsolation 与 Progress 保留；九种损坏回执是独立有限输入检查。
-- Verification：单检查、一次验证成功/失败、最多两次请求（含提前补救）、两个工作区版本、一次最终复核与回滚/重开。允许验证前请求模型；HonestVerification 要求缺失/失败/版本变化进入正文，OrderedPublication 保护停止及发布原子性。
+- Verification：单检查、一次验证成功/失败、最多两次请求（含提前补救）、两个工作区版本、一次最终复核与回滚/重开。允许验证前请求模型；HonestVerification 要求缺失/失败/版本变化进入正文，OrderedPublication 保护停止及发布原子性。逐边回放使用沙箱命令。固定命令走宿主时的操作绑定、审批和回执识别另由 BT_L219 验收。
 - Cycles：三个明确用户周期、四个文档修订、一次下游直接修正、一次回滚/重开。RetainedPublication、CurrentCandidate、OneFinalPerCycle 与 Progress 保留；不再经过作者自动修订。
 - SourceLineage：同群三个任务，A 两版，B 冻结 A1，C 只引用 B，包含停止/续办和一次重开。FrozenSource 与 DirectLineage 保留。
 - 主 check.py 自动运行四个组合切片，包含下述协作稿发布路径。临时开发可单独运行 composition-check.py，完整技能还须通过主入口和读回。
@@ -19,9 +19,9 @@ Delivery、Verification、Cycles 和 SourceLineage 继续通过公开 TeamEngine
 
 ## 协作稿的发布核检
 
-[`CollaborativePublication`](../../../../specs/tla/CollaborativePublication.tla) 从新任务已接收普通协助回执开始，启用摘要交付和协作稿核检。两个稿件版本、一次自动主笔修订、一次检查丢失或停止。`Submit` 包含主笔交稿、独立检查领取和调用准入。`Pass` 对应 `checkDisposition` 接受本版本后，由 `reducer` 保存许可并通过 `operations` 原子发布。`Fail` 在首稿返回主笔，第二稿进入未完成终态。
+[`CollaborativePublication`](../../../../specs/tla/CollaborativePublication.tla) 从新任务已接收普通协助回执开始，启用摘要交付和协作稿核检。两个稿件版本、一次自动主笔修订、一次检查丢失或停止。`Submit` 包含主笔交稿、独立检查领取和调用准入。`Pass` 对应 `checkDisposition` 接受本版本后，由 `reducer` 保存许可并通过 `operations` 原子发布。`Fail` 在首稿返回主笔，第二稿进入未完成终态。工具请求确定被拒后，`RejectTool` 对应同一工作的收尾意图与一次核检请求准入。`Unverified` 覆盖仅有证据缺口的判据。`RetainUnverifiedDraft` 要求此时原稿保留为未发布，无新增主笔修订；确认不符合的判据继续走原有修订路径。BT_F109 额外验收通过模型适配器触发的收尾。
 
-以 TeamEngine 在 MemoryStore 与 SQLite 中重放同一事件顺序。`CurrentReview` 将发布绑定到当前候选和许可。`PrivateUntilApproved` 对照 `publicationIds`，覆盖核检丢失或停止后保存的稿件。`OneRevision` 限制自动返工次数。真实负对照分别去掉旧回执版本比较与未核检文件的投影守卫。`Progress` 依赖主笔最终提交，以及核检最终得到结论或被结算。模型不覆盖旧任务及其历史发布、工程验证凭证、模型答案质量和真实外部效果。分片组合、必需验证缺口与原请求重试由 BT_F96–F101 补充验收。
+以 TeamEngine 在 MemoryStore 与 SQLite 中重放同一事件顺序。`CurrentReview` 将发布绑定到当前候选和许可。`PrivateUntilApproved` 对照 `publicationIds`，覆盖核检丢失或停止后保存的稿件。`OneRevision` 限制自动返工次数。真实负对照分别移除旧回执版本比较、未核检文件的投影守卫和收尾仅有缺口时的修订限制。`Progress` 依赖主笔最终提交，以及核检最终得到结论或被结算。模型不覆盖旧任务及其历史发布、工程验证凭证、模型答案质量和真实外部效果。分片组合、必需验证缺口与原请求重试由 BT_F96–F101 补充验收。
 
 ## 附件交付与任务排队审查
 

@@ -8,7 +8,7 @@ import type { SourceItem } from './source-items.js';
 import type { InputIntentSpec, MapReducePlan } from './input-intent.js';
 import type { StageHistory, StageRound, StageStep } from './task/stages.js';
 import type { ResilienceEvent, ResiliencePolicy, TaskResilience } from './task/resilience.js';
-import type { ReadProgress } from './task/read-progress.js';
+import type { ReadProgress, ReadProtocolFailure } from './task/read-progress.js';
 import type { ToolLoopEvent, ToolLoopState } from './task/tool-loop.js';
 import type { HostAcquisition, AcquisitionEvent, ResourceRequirement, ResourceIdentity } from './resource-acquisition.js';
 export type { InputIntentSpec, InputReference } from './input-intent.js';
@@ -308,7 +308,7 @@ export type TaskEvent = Envelope & (
   | { type: 'EXECUTION_START'; intentId: string; attempt: number }
   | { type: 'EXECUTION_RECONCILE' }
   | { type: 'CONSUME'; intentId: string; capability?: WebToolKind; webRoute?: string; readFinalization?: true }
-  | { type: 'BEGIN_READ_FINALIZATION'; intentId: string; attempt: number; reason?: 'evidenceProtocol' }
+  | { type: 'BEGIN_READ_FINALIZATION'; intentId: string; attempt: number; reason?: ReadProtocolFailure }
   | { type: 'READ_PREREQUISITE_CLAIM' | 'READ_PREREQUISITE_DEFER'; intentId: string; attempt: number; key: string }
   | { type: 'WORK_FAILED'; intentId: string; reason: string; transient: boolean; code?: string; resultUncertain?: boolean; checkDiagnostic?: CheckDiagnostic }
   | { type: 'MODEL_NETWORK_WAIT'; intentId: string; stage: ModelNetworkStage; code: string; retryAfterMs?: number; checkpoint?: LocalMessage[] }

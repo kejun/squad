@@ -357,3 +357,49 @@ Then('每次续办在受控缓存下复用至少百分之八十的输入且完�
     assert(rate >= 0.8, `续办 ${i} 可复用比例 ${rate}`);
   }
 });
+
+const hostValidations = new WeakMap<SpecWorld, { approvals: number; starts: number }>();
+Given('核检要求运行一个已确定属于宿主环境的工程命令', async function(this: SpecWorld) {
+  runs.set(this, await LocalFixture.create('最终检查', true, false, { runtimeOptions: {
+    cliCatalog: [{ command: 'npm', description: '工程构建', execution: 'host' }],
+  } }));
+  hostValidations.set(this, { approvals: 0, starts: 0 });
+});
+When('用户对该命令的宿主调用选择「{word}」且核检继续', { timeout: 20_000 }, async function(this: SpecWorld, decision: string) {
+  const fixture = runs.get(this)!, counts = hostValidations.get(this)!;
+  const work = fixture.h.context().intents.find(item => item.kind === 'check')!;
+  fixture.replies.push({ type: 'answer', text: '需要补试检查结论' });
+  const runner = fixture.runner({ type: 'check', passed: true, gaps: [] }, (_context, event) => {
+    if (event.phase === 'local.processStarted') counts.starts++;
+    if (event.phase !== 'local.approvalRequired') return;
+    const approved = fixture.h.engine.decideHostApproval(fixture.h.room, fixture.h.task, work.id, event.operationId,
+      event.approvalId, decision === '批准' ? 'approve' : 'deny', 'host-validation-decision-' + ++counts.approvals);
+    assert(approved.ok);
+    fixture.runtime.notifyWorkspace('approval:' + event.operationId);
+  });
+  await runner.runOne(fixture.h.room, fixture.h.task, work.id);
+  assert.equal(fixture.h.context().intents.find(item => item.id === work.id)?.status, 'pending');
+  await runner.runOne(fixture.h.room, fixture.h.task, work.id);
+});
+Then('沙箱尝试应为零且宿主命令「{word}」，核检应「{word}」', function(this: SpecWorld, execution: string, expected: string) {
+  const fixture = runs.get(this)!, counts = hostValidations.get(this)!;
+  const context = fixture.h.context(), check = context.intents.find(work => work.kind === 'check')!;
+  const operations = check.localOperations!;
+  assert.equal(fixture.backend.calls.length, 0);
+  assert.equal(counts.approvals, 1);
+  assert.equal(counts.starts, execution === '执行一次' ? 1 : 0);
+  assert.equal(context.outcome, 'complete');
+  assert.equal(context.publishedDelivery?.revision, context.candidate?.revision);
+  if (expected === '采用隔离副本回执并核对最终版本') {
+    assert.deepEqual(operations.map(op => op.action.type), ['runCli', 'verifyWorkspace']);
+    assert.equal(operations[0]?.result?.data.execution, 'host');
+    assert.equal(operations[0]?.isolated, true);
+    assert(operations.every(op => op.result?.ok));
+    assert.equal(context.candidate?.deliveryIssue, undefined);
+  } else {
+    assert.equal(expected, '说明宿主批准被拒并保留候选');
+    assert.equal(operations.length, 1);
+    assert.equal(operations[0]?.result?.code, 'HOST_APPROVAL_DENIED');
+    assert.match(context.candidate?.deliveryIssue?.detail ?? '', /HOST_APPROVAL_DENIED/);
+  }
+});

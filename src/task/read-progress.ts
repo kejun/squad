@@ -7,7 +7,8 @@ import type { SavedWebPage, ToolLoopFinalization } from './tool-loop.js';
 export const readExplorationLimit = 8;
 export const readStallMs = 90_000;
 export const evidencePageStallLimit = 2;
-export type ReadFinalizationReason = 'coverageComplete' | 'duplicateRead' | 'coverageStalled' | 'deadline' | 'evidenceProtocol' | ToolLoopFinalization;
+export type ReadProtocolFailure = 'evidenceProtocol' | 'toolRequestRejected';
+export type ReadFinalizationReason = 'coverageComplete' | 'duplicateRead' | 'coverageStalled' | 'deadline' | ReadProtocolFailure | ToolLoopFinalization;
 export interface ReadFinalization {
   reason: ReadFinalizationReason;
   requestUsed: boolean;
@@ -76,7 +77,7 @@ export function readFinalizationReason(work: Intent, at: number): ReadFinalizati
   if (deadline !== undefined && at >= deadline) return 'deadline';
 }
 
-export function beginReadFinalization(work: Intent, at: number, protocolFailure?: 'evidenceProtocol'): void {
+export function beginReadFinalization(work: Intent, at: number, protocolFailure?: ReadProtocolFailure): void {
   const reason = readFinalizationReason(work, at) ?? protocolFailure;
   if (reason) readProgress(work).finalization ??= { reason, requestUsed: false };
 }

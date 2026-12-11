@@ -6,7 +6,7 @@ import { deliveryObservations, initialModelRequestId, publishObservation, type E
 import { readSavedArtifact, readSavedEvidence } from './evidence-reader.js';
 import { canReadSourceWork, currentEvidencePages, deliveryCheckEvidence, deliveryEvidence, evidenceIndex, inheritedEvidencePages, savedCommandOutput, savedEvidencePageForModel, savedWebCapture,
   selectEvidenceReadPosition, unreadEvidenceAlternative } from './task/evidence.js';
-import { evidencePageStallLimit, readFinalizationReason, readStallDeadline, type ReadFinalization, type ReadProgress } from './task/read-progress.js';
+import { evidencePageStallLimit, readFinalizationReason, readStallDeadline, type ReadFinalization, type ReadProgress, type ReadProtocolFailure } from './task/read-progress.js';
 import { nextToolCallId, type SavedWebPage, type WebReadPrerequisite } from './task/tool-loop.js';
 import { recoverableWebFailure, webRecoveryExhausted } from './task/tool-recovery.js';
 import { toolLoopInputKey, toolLoopOutput } from './tool-loop-fingerprint.js';
@@ -84,7 +84,7 @@ export interface WorkScope {
   /** Persist admission and settlement for a model-selected tool handled inside the adapter. */
   runToolCall?<T>(tool: string, args: unknown, readOnly: boolean, run: () => Promise<T> | T, signal?: AbortSignal): Promise<T>;
   readFinalization?(): ReadFinalization | undefined;
-  beginReadFinalization?(): ReadFinalization | undefined;
+  beginReadFinalization?(reason?: ReadProtocolFailure): ReadFinalization | undefined;
   evidencePageStall?(): ReadProgress['evidencePageStall'];
   unreadEvidenceAlternative?(excludedSourceId: string): Extract<LocalAction, { type: 'readEvidence' }> | undefined;
   /** Authorize and persist a format repair before another request; absent hosts fail closed. */
@@ -115,7 +115,15 @@ export class ModelNetworkFailure extends WorkFailure {
   constructor(message: string, readonly recovery: Pick<Extract<TaskEvent, { type: 'MODEL_NETWORK_WAIT' }>,
     'stage' | 'code' | 'retryAfterMs' | 'checkpoint'>) { super(message, true, false, undefined, recovery.code); }
 }
+export function unverifiedCheckOutput(materials: CheckMaterials, reason: string): Extract<WorkOutput, { type: 'check' }> {
+  return { type: 'check', criteriaResults: materials.requirements.map(item => ({ criterionId: item.id, status: 'unverified', reason })) };
+}
+
 export function evidenceCloseoutOutput(work: Intent, scope: Pick<WorkScope, 'receiptSources' | 'readFinalization'>, contextGap?: string): WorkOutput {
+  const cause = scope.readFinalization?.()?.reason;
+  const materials = work.kind === 'check' ? work.payload.checkMaterials as CheckMaterials | undefined : undefined;
+  if (materials && cause === 'toolRequestRejected')
+    return unverifiedCheckOutput(materials, contextGap ?? '核检工具请求未执行，未取得该项的有效核检结论。');
   const sources = scope.receiptSources?.();
   const unavailable = new Set(sources?.unavailableEvidenceIds);
   const receipts = [...(sources?.inheritedPages ?? []), ...(sources?.operations ?? [])].filter(op => op.status === 'succeeded' && op.result?.ok
@@ -137,7 +145,6 @@ export function evidenceCloseoutOutput(work: Intent, scope: Pick<WorkScope, 'rec
   }
   const acquisitions = (sources?.acquisitions ?? []).filter(verifiedResourceAcquisition).map(item => item.id);
   const refs = [...new Set([...measured.reverse(), ...acquisitions.reverse(), ...(work.evidenceRefs ?? []).filter(id => !unavailable.has(id)), ...opaque.reverse()])].slice(0, 3);
-  const cause = scope.readFinalization?.()?.reason;
   const stopped = cause === 'toolCallRepeated' ? '工具调用反复使用同一操作，已停止。'
     : cause === 'toolCallOscillation' ? '工具调用反复在相同路线间切换，已停止。'
     : cause === 'toolCallStalled' ? '连续工具调用没有取得新进展，已停止。' : '证据读取已停止。';
@@ -146,10 +153,7 @@ export function evidenceCloseoutOutput(work: Intent, scope: Pick<WorkScope, 'rec
   if (work.kind === 'assistance') return { type: 'answer', text: reason, status: refs.length ? 'partial' : 'failed' };
   if (work.kind === 'owner') return { type: 'blocked', reason };
   if (work.kind === 'facilitator') return { type: 'decision', decision: { action: 'continue', reason } };
-  if (work.kind === 'check') {
-    const materials = work.payload.checkMaterials as CheckMaterials | undefined;
-    if (materials) return { type: 'check', criteriaResults: materials.requirements.map(item => ({ criterionId: item.id, status: 'unverified', reason })) };
-  }
+  if (materials) return unverifiedCheckOutput(materials, reason);
   throw new WorkFailure(reason);
 }
 
@@ -365,15 +369,19 @@ export class WorkRunner {
     const controller = new AbortController();
     this.controllers.set(executionKey, { roomId, taskId, intentId: work.id, controller });
     const currentWork = (context?: TaskContext) => { this.assertAttached(); return (context ?? this.engine.view(roomId, taskId)!.context).intents.find(i => i.id === work.id)!; };
-    const beginReadCloseout = (protocolFailure?: 'evidenceProtocol'): ReadFinalization | undefined => {
+    const beginReadCloseout = (protocolFailure?: ReadProtocolFailure): ReadFinalization | undefined => {
       controller.signal.throwIfAborted();
       const context = this.engine.view(roomId, taskId)!.context, member = currentWork(context);
       if (context.stopped || context.outcome !== null || member.status !== 'inflight' || member.attempt !== work.attempt
-        || member.epoch !== context.epoch || member.goalVersion !== context.goalVersion) return;
+        || member.epoch !== context.epoch || member.goalVersion !== context.goalVersion) {
+        if (protocolFailure === 'toolRequestRejected') throw new WorkFailure('STALE_WORK', false, false, undefined, 'STALE_WORK');
+        return;
+      }
       if (member.readProgress?.finalization) return member.readProgress.finalization;
       if (!protocolFailure && !readFinalizationReason(member, this.clock())) return;
       const started = this.engine.beginReadFinalization(roomId, taskId, work, protocolFailure);
       if (started.ok) return currentWork().readProgress?.finalization;
+      if (protocolFailure === 'toolRequestRejected') throw new WorkFailure(started.code, false, false, undefined, started.code);
     };
     const runToolCall = async <T>(tool: string, args: unknown, readOnly: boolean, run: () => Promise<T> | T, signal?: AbortSignal,
       project?: (result: T, work: Intent) => ToolLoopProjection): Promise<T> => {
@@ -501,7 +509,7 @@ export class WorkRunner {
         id: `model-recovered:${work.id}:${work.attempt}`, at: this.clock(), intentId: work.id, attempt: work.attempt,
         fence: { epoch: work.epoch, goalVersion: work.goalVersion } });
       if (result.ok) isNetworkProbe = false;
-    }, readFinalization: () => beginReadCloseout(), beginReadFinalization: () => beginReadCloseout('evidenceProtocol'),
+    }, readFinalization: () => beginReadCloseout(), beginReadFinalization: (reason = 'evidenceProtocol') => beginReadCloseout(reason),
     evidencePageStall: () => currentWork().readProgress?.evidencePageStall,
     authorizeAdditionalRequest: (requestId, purpose) => {
       controller.signal.throwIfAborted();
@@ -1223,7 +1231,8 @@ export class WorkRunner {
           return true;
         }
       }
-      const domainFailure = error instanceof WorkFailure && (error.code === 'TOOL_RECOVERY_EXHAUSTED'
+      const domainFailure = currentWork().readProgress?.finalization?.reason === 'toolRequestRejected'
+        || error instanceof WorkFailure && (error.code === 'TOOL_RECOVERY_EXHAUSTED'
         || error.code === 'READ_PREREQUISITE_EXHAUSTED' || !this.adapter.supportsReadFinalization && error.transient);
       if (work.kind !== 'tool' && !domainFailure && !controller.signal.aborted && !(error instanceof WorkFailure && error.resultUncertain) && !localPhysicalPending(currentWork())
         && scope.readFinalization?.()) {

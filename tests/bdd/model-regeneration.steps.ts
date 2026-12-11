@@ -92,6 +92,113 @@ Then('应带校验反馈重新生成且只应用合法动作', function (this: S
   else { assert.equal(f.h.view().phase, 'running'); assert.equal(c.trace.filter(t => t.event === 'COORDINATE').length, 1); }
 });
 
+const savedCheckReceipt = '已保存的命令回执：已导出方案。';
+const invalidCheckTool = { type: 'invokeSkill', name: '', inputs: {} };
+const declineCheckTool = { type: 'unrepairable' };
+const nextCheckTool = { type: 'web_search', query: '再次读取外部资料' };
+
+Given('当前核检已有候选和一份命令回执且可用检查请求为{int}次', function (this: SpecWorld, checks: number) {
+  const f = setup(this, 'check', { checks }, false, [savedCheckReceipt]);
+  assert.equal(f.h.view().phase, 'checking');
+  assert.equal(f.sources.length, 1);
+});
+
+When('核检请求的「{word}」无效并收到纠错提示', async function (this: SpecWorld, field: string) {
+  const f = state(this).fixture;
+  const badRequest = {
+    工具名: invalidCheckTool,
+    拼错的系统工具名: { type: 'invokeSkill', name: 'system.readChekSource', inputs: {} },
+    参数: { type: 'invokeSkill', name: 'system.readCheckSource', inputs: null },
+  }[field];
+  assert(badRequest);
+  f.replies = [badRequest, declineCheckTool, goodModelOutput('check')];
+  assert(await f.run());
+});
+
+function assertNoRejectedToolExecuted(f: RegenerationFixture) {
+  assert.equal(f.webCalls, 0);
+  assert.equal(f.searches, 0);
+  assert.equal(f.work.localOperations?.length ?? 0, 0);
+}
+
+Then('纠错应「{word}」且不执行被拒动作', function (this: SpecWorld, result: string) {
+  const f = state(this).fixture;
+  const feedback = JSON.parse(f.requests[1]!.messages.at(-1)!.content);
+  if (result === '列出本轮可选工具名') {
+    assert(Array.isArray(feedback.availableToolNames), '纠错提示应列出当前可选工具名');
+    assert.deepEqual(feedback.editableFields, ['name']);
+    assert(feedback.availableToolNames.includes('system.readCheckSource'));
+    assert(!feedback.availableToolNames.includes('system.findSkills'));
+  } else {
+    assert.equal(result, '固定原工具名');
+    assert.equal(feedback.currentFields.name, 'system.readCheckSource');
+    assert.deepEqual(feedback.editableFields, ['inputs']);
+    assert.equal(feedback.availableToolNames, undefined);
+  }
+  assertNoRejectedToolExecuted(f);
+});
+
+When('核检员明确放弃错误调用并依据已有材料提交逐项判定', async function (this: SpecWorld) {
+  const f = state(this).fixture;
+  const results = candidateJudgments(f.h.context().candidate, { index: 1, status: 'unverified', reason: '出处尚未给出。' });
+  results[0]!.source = { id: f.sources[0]!, quote: savedCheckReceipt };
+  f.replies = [{ type: 'readCheckSource', sourceId: f.sources[0] }, invalidCheckTool, declineCheckTool,
+    { type: 'check', criteriaResults: results }];
+  assert(await f.run());
+});
+
+function assertCandidateRetained(f: RegenerationFixture) {
+  const original = fixtureWorkInput(f.requests[0]).context.candidate as { revision: string; text: string };
+  assert.equal(f.h.context().candidate?.revision, original.revision);
+  assert(f.h.context().messages.some(message => message.kind === 'final' && (message.detailText ?? message.text).includes(original.text)));
+  assert.equal(f.h.context().outcome, 'complete');
+}
+
+Then('应仅再请求一次核检并保留通过项、未核实项及原候选', function (this: SpecWorld) {
+  const f = state(this).fixture;
+  assert.equal(f.requests.length, 4);
+  assert.equal(f.h.context().usage.retries, 1);
+  const final = f.requests[3]!;
+  assert.deepEqual(fixtureWorkInput(final), fixtureWorkInput(f.requests[0]));
+  assert(final.messages.some(message => message.role === 'user' && message.content.includes(savedCheckReceipt)));
+  const results = f.work.criteriaResults;
+  assert(results, '末次核检应留下逐项判定');
+  assert.deepEqual(results.map(item => item.status), ['passed', 'unverified', 'passed']);
+  assert.deepEqual(results[0]!.source, { id: f.sources[0], quote: savedCheckReceipt });
+  assert.equal(results[1]!.reason, '出处尚未给出。');
+  assertCandidateRetained(f);
+});
+
+Then('应保留最初的工具问题且不执行被拒动作', function (this: SpecWorld) {
+  const f = state(this).fixture;
+  const final = f.requests.at(-1)!;
+  const diagnostic = final.messages.filter(message => message.role === 'user').map(message => JSON.parse(message.content))
+    .find(item => item.type === 'tool_request_rejected');
+  assert.deepEqual(diagnostic?.invalidFields, ['invokeSkill.name']);
+  assertNoRejectedToolExecuted(f);
+});
+
+When('放弃错误调用后的核检遇到「{word}」', async function (this: SpecWorld, condition: string) {
+  const f = state(this).fixture;
+  const closeouts: Record<string, unknown[]> = { 再次请求工具: [nextCheckTool], 结论缺少判据: [{ type: 'check', criteriaResults: [] }], 检查额度已尽: [] };
+  assert(Object.hasOwn(closeouts, condition));
+  f.replies = [invalidCheckTool, declineCheckTool, ...closeouts[condition]!];
+  assert(await f.run());
+});
+
+Then('应逐项注明未核实原因并保留候选，收尾模型请求共{int}次', function (this: SpecWorld, closeoutRequests: number) {
+  const f = state(this).fixture;
+  assert.equal(f.requests.length, 2 + closeoutRequests);
+  assert.equal(f.h.context().usage.checks, f.requests.length);
+  if (closeoutRequests) assert(f.requests.at(-1)!.messages.some(message => message.role === 'user' && message.content.includes(savedCheckReceipt)));
+  const results = f.work.criteriaResults;
+  assert(results, '无有效模型结论时应留下未核实判定');
+  assert.deepEqual(results.map(item => item.criterionId), f.h.context().candidate!.acceptance!.criteria.map(item => item.id));
+  assert(results.every(item => item.status === 'unverified' && item.reason.includes('invokeSkill')));
+  assertNoRejectedToolExecuted(f);
+  assertCandidateRetained(f);
+});
+
 const rejectedMarker = 'private-invalid-model-output';
 Given('模型首先返回{string}且重写后提供合法结果', function (this: SpecWorld, issue: string) {
   if (issue === '协调员返回不存在的成员且漏写问题') {

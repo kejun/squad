@@ -173,6 +173,7 @@ export function permissionProblem(c: TaskContext, e: TaskEvent): string | null {
       if (localUnsettled(work)) return 'LOCAL_OPERATION_PENDING';
       if (work.toolLoop?.pending) return 'TOOL_CALL_PENDING';
       if (taskHumanGate(c)) return 'HUMAN_GATE_REQUIRED';
+      if (e.reason === 'toolRequestRejected') return isBoundedCheck(work) && work.requestCount > 0 ? null : 'READ_FINALIZATION_NOT_REQUIRED';
       return readFinalizationReason(work, e.at) || e.reason === 'evidenceProtocol' && ['owner', 'assistance', 'facilitator', 'check'].includes(work.kind)
         ? null : 'READ_FINALIZATION_NOT_REQUIRED';
     }

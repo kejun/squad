@@ -37,9 +37,9 @@ MODELS = {
         'witnesses': ['NeverSourceReplaced', 'NeverDirectChild', 'NeverRejectedStale', 'NeverReopened'],
         'bounds': 'Three sequential tasks in one room, source A with two publications, frozen A1 in B, stop/resume B, B publication then direct B source in C; one reopen/recover excluding consumed check in flight; duplicate/conflicting source request.'},
     'CollaborativePublication': {
-        'properties': ['TypeOK', 'CurrentReview', 'PrivateUntilApproved', 'OneRevision'],
-        'witnesses': ['NeverPublished', 'NeverResubmitted', 'NeverKeptPrivate'],
-        'bounds': 'One fresh assisted task in summary mode, two candidate revisions, one owner correction, current and stale check results, a lost check, stop and duplicate terminal input. Actual verification prerequisites, previous publications and physical effects are outside this slice.'},
+        'properties': ['TypeOK', 'CurrentReview', 'PrivateUntilApproved', 'OneRevision', 'RetainUnverifiedDraft'],
+        'witnesses': ['NeverPublished', 'NeverResubmitted', 'NeverKeptPrivate', 'NeverRetainedToolGap'],
+        'bounds': 'One fresh assisted task in summary mode, two candidate revisions, one owner correction, current and stale check results, tool-rejection closeout with passed/failed/unverified findings, a lost check, stop and duplicate terminal input. Actual verification prerequisites, previous publications and physical effects are outside this slice.'},
 }
 # Every source edit is made only in a disposable production-code copy.
 CONTROLS = [
@@ -68,6 +68,8 @@ CONTROLS = [
      'sourceTaskId: c.sourceArtifact?.sourceTaskId ?? c.taskId, artifactId: artifact.id,', 'transitive-source'),
     ('accept-stale-collaborative-review', 'CollaborativePublication', 'CurrentReview', 'src/task/delivery.ts',
      'e.candidateRevision !== candidate.revision || ', '', 'accept-stale-review'),
+    ('revise-on-tool-gap', 'CollaborativePublication', 'RetainUnverifiedDraft', 'src/task/delivery.ts',
+     "findings.every(item => item.status === 'unverified')", 'false', 'revise-on-tool-gap'),
     ('expose-unapproved-candidate', 'CollaborativePublication', 'PrivateUntilApproved', 'src/task/delivery.ts',
      '  if (awaitsPublicationReview(c)) return [];\n', '', 'expose-private-candidate'),
 ]

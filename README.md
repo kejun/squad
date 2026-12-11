@@ -245,8 +245,10 @@ stateDiagram-v2
     waitingAssistance --> running: HELP_RESULT [valid且不继续评审] / apply
     running --> ended: DELIVER [有效候选且采用执行摘要] / 发布原交付并保存摘要
     running --> checking: DELIVER [有效候选且需要核检] / 保存绑定候选及证据的检查意图
+    checking --> checking: BEGIN_READ_FINALIZATION [工具请求无法修正] / 固定本次核检的只读收尾
     checking --> running: CHECK_RESULT [协作核检有可修订结论且有余量] / 保存意见，安排主笔修订
-    checking --> ended: CHECK_RESULT [当前候选的合法最终结论] / 发布修正稿或在正文声明缺口
+    checking --> ended: CHECK_RESULT [收尾仅余取证缺口且需发布核准] / 保留原稿及逐项结论
+    checking --> ended: CHECK_RESULT [可交付的合法结论] / 发布成稿并说明已知缺口
 ```
 
 控制路径（与上图为同一个 taskMachine，不是另一台机器或父状态）：
@@ -291,6 +293,7 @@ stateDiagram-v2
 | 当前候选与下游直接补救 | [交付验收](docs/state-diagrams.md#候选预检与独立验收)，BT_F03–F04、BT_F07–F08、BT_F10–F11、BT_F14–F21 |
 | 完整材料、全部要求与单次下游交付 | [增量交付复核](docs/state-diagrams.md#增量交付复核bt_f65bt_f70)，BT_F65–BT_F70、BT_F83 |
 | 下游直接补救与缺口交付 | [自适应交付修订](docs/state-diagrams.md#自适应交付修订kej-110)，BT_F77–BT_F81 |
+| 核检工具纠错与已有材料收尾 | [模型请求的上下文与工具修正](docs/state-diagrams.md#模型请求的上下文与工具修正)，BT_F106–BT_F109 |
 | 成员复用能力事实与充分分片 | [任务能力事实与充分分片](docs/state-diagrams.md#任务能力事实与充分分片kej-110)，BT_L113–BT_L116、BT_Q34–BT_Q35 |
 | 文档工作项的原始来源与状态预检 | [文档工作项来源预检](docs/state-diagrams.md#文档工作项来源预检kej-110)，BT_F71–BT_F76、BT_F82 |
 | 意图领取、工具、结构化回包、格式修正和宿主操作 | [执行与适配器](docs/state-diagrams.md#执行与适配器边界)、[模型请求的结构契约](docs/state-diagrams.md#模型请求的结构契约)和[字段诊断](docs/state-diagrams.md#模型输出格式修正)（BT_M、BT_W、BT_L、BT_I30） |
@@ -304,7 +307,7 @@ stateDiagram-v2
 | 长快照分页与命令回执的截断状态 | [已保存证据的续读位置](docs/state-diagrams.md#已保存证据的续读位置)（BT_L186、BT_L187） |
 | 从已核实来源保存原文产物 | [从原文回执保存产物](docs/state-diagrams.md#从原文回执保存产物)（BT_L151–BT_L153） |
 | 私有 CLI 用法发布和环境查询 | [私有 CLI 用法与查询路由](docs/state-diagrams.md#私有-cli-用法与查询路由)（BT_Y236–BT_Y241、BT_L157–BT_L159） |
-| 核验只读宿主 CLI、按次和会话审批、拒绝与恢复 | [宿主命令授权](docs/state-diagrams.md#宿主命令按次授权)（BT_L23–BT_L30、BT_L35–BT_L37、BT_L132–BT_L133） |
+| 核验只读宿主 CLI、按次和会话审批、拒绝与恢复 | [宿主命令授权](docs/state-diagrams.md#宿主命令按次授权)（BT_L23–BT_L30、BT_L35–BT_L37、BT_L132–BT_L133、BT_L219；核检匹配宿主路由后的原操作） |
 | 沙箱失败后的主动申请、用户续办和遗留批次恢复 | [失败命令的宿主续办](docs/state-diagrams.md#失败命令的宿主续办)（BT_L31–BT_L34、BT_L45–BT_L55、BT_Y264–BT_Y265） |
 | 成功交付后收起输入区的失败提示 | [沙箱失败提示](docs/state-diagrams.md#沙箱失败提示)（BT_L59） |
 | 模型请求、实际本地执行与耗时 | [执行测量](docs/state-diagrams.md#执行测量)：BT_Z01–BT_Z05；原业务状态不变 |
