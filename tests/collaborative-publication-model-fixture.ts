@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { pathToFileURL } from 'node:url';
 import { assistanceRetryProblem } from '../src/task/assistance.js';
 import { publicationIds } from '../src/task/delivery.js';
+import { persistTask, restoreTask } from '../src/task.machine.js';
 import type { Intent } from '../src/types.js';
 import { MapModel } from './map-model-gate-fixture.js';
 import { finishPartition } from './owner-result-aggregation-model-fixture.js';
@@ -11,10 +12,11 @@ const cleanText = '合成稿说明已知事实和需读者确认的安排。';
 const artifactName = 'guide.md';
 
 export class CollaborativePublicationModel extends MapModel {
-  constructor(validationRequired = false) {
+  constructor(validationRequired = false, checkLimit?: number) {
     super(input => {
       input.config.deliveryReport = 'summary';
       input.config.reviewCollaborativeDelivery = true;
+      if (checkLimit !== undefined) input.config.limits.checks = checkLimit;
       if (validationRequired) input.goal.constraints.push('请运行测试');
     });
     this.interpret();
@@ -39,12 +41,12 @@ export class CollaborativePublicationModel extends MapModel {
     return work;
   }
 
-  review(work: Intent, pass: boolean) {
+  review(work: Intent, pass: boolean, reason = '删除后台执行记录，保留有效来源。') {
     const { candidate } = work.payload as { candidate: NonNullable<MapModel['context']['candidate']> };
     assert(candidate.revision);
     const criteria = candidate.acceptance!.criteria.map(item => pass || !item.id.endsWith(':publication')
       ? { criterionId: item.id, status: 'passed' as const }
-      : { criterionId: item.id, status: 'failed' as const, reason: '删除后台执行记录，保留有效来源。' });
+      : { criterionId: item.id, status: 'failed' as const, reason });
     return this.send({ type: 'CHECK_RESULT', resultId: `review-${this.sequence}`, workId: work.id, fence: work,
       attempt: work.attempt, candidateRevision: candidate.revision, criteriaResults: criteria });
   }
@@ -58,7 +60,7 @@ export class CollaborativePublicationModel extends MapModel {
 
   assertRevisionHasMaterials() {
     const revision = this.pending('owner')[0];
-    assert(revision?.payload.publicationRevision);
+    assert(revision?.payload.publicationRevision || revision?.payload.publicationReviewHandoff);
     const ids = new Set([...this.context.candidate!.artifactIds,
       ...this.context.discussion!.results.flatMap(result => result.artifactIds)]);
     const originals = this.context.artifacts.filter(item => ids.has(item.id));
@@ -93,19 +95,154 @@ export class CollaborativePublicationModel extends MapModel {
     this.assertPrivate();
   }
 
-  assertFinal(text: string) {
+  assertFinal(text: string, priorFinalMessages = 0) {
     assert.equal(this.context.outcome, 'complete');
     const [id, ...other] = publicationIds(this.context)!;
     assert.equal(other.length, 0);
     const artifact = this.context.artifacts.find(item => item.id === id);
     assert.deepEqual([artifact?.name, artifact?.content], [artifactName, text]);
     assert.equal(this.context.publishedDelivery?.revision, this.context.candidate?.revision);
-    assert.equal(this.context.messages.filter(message => message.kind === 'final').length, 1);
+    assert.equal(this.context.messages.filter(message => message.kind === 'final').length, priorFinalMessages + 1);
     assert(this.context.discussion!.results.every(result => result.answer === internalText));
   }
 }
 
+const firstFinding = '补上甲来源的公开日期。';
+const latestFinding = '乙来源中的金额单位与原文不一致。';
+const revisionScope = '只修金额单位，保留已核实的公开日期。';
+
+export function firstPublicationFinding() {
+  const run = new CollaborativePublicationModel();
+  run.submit(internalText);
+  const check = run.claimCheck();
+  assert(run.review(check, false, firstFinding).ok);
+  return { run, check };
+}
+
+function manualPublicationRevision() {
+  const { run } = firstPublicationFinding();
+  run.submit('已经补上公开日期的第二版。');
+  const latest = run.claimCheck();
+  assert(run.review(latest, false, latestFinding).ok);
+  assert.equal(run.context.outcome, 'partial');
+  assert.equal(run.pending('owner').length, 0);
+  const candidate = structuredClone(run.context.candidate!);
+  const priorFinalMessages = run.context.messages.filter(message => message.kind === 'final').length;
+  const results = run.context.intents.find(work => work.id === latest.id)!.criteriaResults;
+  assert(results?.some(item => item.reason === latestFinding));
+  run.snapshot = restoreTask(persistTask(run.snapshot));
+  assert(run.send({ type: 'CONTINUE', text: revisionScope }).ok);
+  const scopeMessage = run.context.messages.find(message => message.kind === 'user' && message.text === revisionScope)!;
+  assert(scopeMessage);
+  const owners = run.pending('owner');
+  assert.equal(owners.length, 1);
+  assert.deepEqual(owners[0]!.payload.publicationReviewHandoff,
+    { candidateRevision: candidate.revision, criteriaResults: results, userInputs: [{ id: scopeMessage.id, text: revisionScope }] });
+  assert.equal((owners[0]!.payload.candidate as typeof candidate).revision, candidate.revision);
+  run.assertRevisionHasMaterials();
+  run.submit(cleanText);
+  assert.notEqual(run.context.candidate!.revision, candidate.revision);
+  assert(!run.review(latest, true).ok);
+  run.assertPrivate();
+  const finalCheck = run.claimCheck();
+  assert.equal(finalCheck.goalVersion, latest.goalVersion);
+  assert.deepEqual((finalCheck.payload.rawInputs as { id: string; text: string }[]).filter(item => item.text === revisionScope),
+    [{ id: scopeMessage.id, text: revisionScope }]);
+  assert(run.review(finalCheck, true).ok);
+  run.assertFinal(cleanText, priorFinalMessages);
+}
+
+function consecutiveManualPublicationRevisions(secondRequest: string) {
+  const { run } = firstPublicationFinding();
+  const firstRequest = '把修订记录放在附录，并保留原始引文。';
+  const changedRequest = secondRequest !== '继续执行当前任务';
+  run.submit('补充了公开日期的第二版。');
+  assert(run.review(run.claimCheck(), false, latestFinding).ok);
+  assert.equal(run.pending('owner').length, 0);
+  assert(run.send({ type: 'CONTINUE', text: firstRequest }).ok);
+  run.submit('第三版：附录列明金额单位的修改。');
+  const thirdCheck = run.claimCheck();
+  const firstInput = run.context.messages.find(message => message.kind === 'user' && message.text === firstRequest)!;
+  const required = [{ id: firstInput.id, text: firstInput.text }];
+  assert((thirdCheck.payload.rawInputs as typeof required).some(item => item.id === firstInput.id && item.text === firstRequest));
+  assert(run.review(thirdCheck, false, '乙资料的换算日期也需要注明。').ok);
+  assert.equal(run.context.outcome, 'partial');
+  assert.equal(run.pending('owner').length, 0);
+  const saved = persistTask(run.snapshot) as { context: MapModel['context'] };
+  if (!changedRequest) {
+    // 67ae4f8 stored a single origin ID alongside the author's handoff.
+    const author = saved.context.intents.find(work => work.id === saved.context.candidate?.workId)!;
+    const handoff = author.payload.publicationReviewHandoff as { userInputs?: typeof required; userRequest?: string };
+    assert.deepEqual(handoff.userInputs, required);
+    delete handoff.userInputs;
+    handoff.userRequest = firstInput.text;
+    author.payload.publicationRevisionInputId = firstInput.id;
+  }
+  run.snapshot = restoreTask(saved);
+  assert(run.send({ type: 'CONTINUE', text: secondRequest }).ok);
+  if (changedRequest) {
+    const second = run.context.messages.find(message => message.kind === 'user' && message.text === secondRequest)!;
+    required.push({ id: second.id, text: second.text });
+  }
+  const owner = run.pending('owner')[0]!;
+  const thirdRevision = run.context.candidate!.revision;
+  run.submit('第四版：补齐换算日期，按要求提供修订记录。');
+  const finalCheck = run.claimCheck();
+  assert.equal(owner.goalVersion, thirdCheck.goalVersion);
+  assert.equal(finalCheck.goalVersion, thirdCheck.goalVersion);
+  assert.notEqual(run.context.candidate?.revision, thirdRevision);
+  const requiredIds = new Set(required.map(item => item.id));
+  const explicit = (inputs: typeof required) => inputs.filter(item => requiredIds.has(item.id));
+  assert.deepEqual(explicit(finalCheck.payload.rawInputs as typeof required), required);
+  const handoff = owner.payload.publicationReviewHandoff as { candidateRevision: string; userInputs: typeof required };
+  assert.equal(handoff.candidateRevision, thirdRevision);
+  assert.deepEqual(explicit(handoff.userInputs), required);
+  assert(run.review(finalCheck, true).ok);
+  assert.equal(run.context.publishedDelivery?.revision, run.context.candidate?.revision);
+  assert.equal(run.context.intents.filter(work => work.kind === 'owner' && work.payload.publicationRevision === true).length, 1);
+}
+
+export function advancePastPublicationFinding(run: CollaborativePublicationModel, check: Intent, changeGoal: boolean) {
+  if (changeGoal) {
+    const text = '只整理丙来源的术语表。';
+    assert(run.send({ type: 'USER_INPUT', text, goal: { ...run.context.goal, text } }).ok);
+  } else {
+    run.submit(cleanText);
+    assert.notEqual(run.context.candidate?.revision, (check.payload.candidate as { revision: string }).revision);
+  }
+  assert(!run.review(check, false, '迟到意见：重写旧稿。').ok);
+}
+
+export function assertPublicationFindingIsolated(run: CollaborativePublicationModel, check: Intent, changeGoal: boolean) {
+  if (changeGoal) {
+    assert.notEqual(run.context.goalVersion, check.goalVersion);
+    assert.equal(run.context.candidate, null);
+    const owner = run.pending('owner').find(work => work.goalVersion === run.context.goalVersion);
+    assert(owner, '当前目标必须有自己的主笔工作');
+    assert.equal(owner.payload.publicationReviewHandoff, undefined);
+    assert.equal(owner.payload.publicationRevision, undefined);
+    assert.equal(owner.payload.candidate, null);
+    assert.equal(owner.payload.previousBlocker, undefined);
+    assert(!JSON.stringify(owner.payload).includes(firstFinding));
+    return;
+  }
+  run.assertPrivate();
+  assert.equal(run.pending('check').length, 1);
+  const current = run.claimCheck();
+  assert.equal((current.payload.candidate as { revision: string }).revision, run.context.candidate?.revision);
+  assert(run.review(current, true).ok);
+  run.assertFinal(cleanText);
+}
+
 export function collaborativePublicationModelGate() {
+  consecutiveManualPublicationRevisions('继续执行当前任务');
+  consecutiveManualPublicationRevisions('将修订记录改放单独附件，继续保留原始引文。');
+  manualPublicationRevision();
+  for (const changeGoal of [false, true]) {
+    const { run, check } = firstPublicationFinding();
+    advancePastPublicationFinding(run, check, changeGoal);
+    assertPublicationFindingIsolated(run, check, changeGoal);
+  }
   const valid = new CollaborativePublicationModel();
   valid.submit(cleanText, true);
   valid.assertPrivate();
@@ -169,6 +306,11 @@ export function collaborativePublicationModelGate() {
   assert.deepEqual(missingEvidence.context.intents.find(work => work.id === check.id)?.criteriaResults, judgments);
   assert.match(missingEvidence.context.candidate?.deliveryIssue?.detail ?? '', /缺少运行记录/);
   missingEvidence.assertPrivate();
+  assert(missingEvidence.send({ type: 'CONTINUE' }).ok);
+  assert.equal(missingEvidence.snapshot.value, 'checking');
+  assert.equal(missingEvidence.pending('check').length, 1);
+  assert.equal(missingEvidence.pending('owner').length, 0);
+  assert.equal(missingEvidence.context.candidate?.revision, revision);
 
   const beforeDraft = new CollaborativePublicationModel();
   assert(beforeDraft.send({ type: 'STOP' }).ok);
@@ -177,7 +319,47 @@ export function collaborativePublicationModelGate() {
   const helpFailed = new CollaborativePublicationModel();
   helpFailed.failOrdinaryHelp();
   helpFailed.assertPrivateHelpFailure();
-  return { approvals: 2, staleRejected: 1, privateOnIncomplete: 5, helpRetryVisible: 1 };
+  return { approvals: 6, staleRejected: 4, manualRevisionAfterRestore: true, consecutiveManualRevisionCases: 2,
+    privateOnIncomplete: 5, helpRetryVisible: 1 };
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) console.log(JSON.stringify(collaborativePublicationModelGate()));
+export function verifyPublicationTechnicalContinuation(available: boolean, settledWithoutResult = false) {
+  const run = new CollaborativePublicationModel(false, available ? 2 : 1);
+  run.submit(cleanText);
+  const previous = run.claimCheck();
+  const finish = settledWithoutResult ? run.send({ type: 'SETTLE', intentId: previous.id })
+    : run.send({ type: 'WORK_FAILED', intentId: previous.id, fence: previous, code: 'INVALID_TOOL_REQUEST',
+      transient: false, reason: '无法修正核检工具参数。' });
+  assert(finish.ok);
+  assert.equal(run.context.outcome, 'partial');
+  const candidate = structuredClone(run.context.candidate);
+  const checksUsed = run.context.usage.checks;
+  const reply = run.send({ type: 'CONTINUE' });
+  assert.deepEqual(run.context.candidate, candidate);
+  assert.equal(run.context.usage.checks, checksUsed);
+  assert.equal(run.pending('owner').length, 0);
+  if (available) {
+    assert(reply.ok);
+    assert.equal(run.snapshot.value, 'checking');
+    assert.equal(run.pending('check').length, 1);
+    const next = run.claimCheck();
+    assert.notEqual(next.id, previous.id);
+    assert.equal(next.payload.publicationReview, true);
+    assert.deepEqual(next.payload.artifacts, previous.payload.artifacts);
+    assert(!run.review(previous, true).ok);
+    assert(run.review(next, true).ok);
+    assert.equal(run.context.publishedDelivery?.revision, candidate?.revision);
+  } else {
+    assert.equal(reply.code, 'CHECK_BUDGET_EXHAUSTED');
+    assert.equal(run.context.outcome, 'partial');
+    assert.equal(run.pending('check').length, 0);
+    run.assertPrivate();
+  }
+}
+
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+  verifyPublicationTechnicalContinuation(true);
+  verifyPublicationTechnicalContinuation(false);
+  verifyPublicationTechnicalContinuation(true, true);
+  console.log(JSON.stringify(collaborativePublicationModelGate()));
+}

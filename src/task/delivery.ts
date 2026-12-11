@@ -1,5 +1,5 @@
 import type { Artifact, Candidate, InputReference, Intent, TaskContext, TaskEvent } from '../types.js';
-import { checkCitationSources, judgmentsDiagnostic, type CheckDiagnostic, type CheckMaterials, type CheckReferenceSource, type CheckReviewSource } from '../delivery-acceptance.js';
+import { checkCitationSources, judgmentsDiagnostic, type CheckDiagnostic, type CheckMaterials, type CheckReferenceSource, type CheckReviewSource, type CriterionJudgment } from '../delivery-acceptance.js';
 import { pendingHostRetry } from '../host-retry.js';
 import { cliArtifactIds, localPhysicalPending } from '../local-operation.js';
 import { canRetryDeliveryCheck } from './budget.js';
@@ -144,6 +144,27 @@ export function currentDeliveryCheck(c: TaskContext): BoundedCheck | undefined {
     && (work.payload.candidate as Candidate | undefined)?.revision === revision);
 }
 
+export function onlyUnverifiedAfterToolFailure(work: Intent, results: readonly CriterionJudgment[]): boolean {
+  return work.readProgress?.finalization?.reason === 'toolRequestRejected'
+    && results.some(item => item.status === 'unverified') && !results.some(item => item.status === 'failed');
+}
+
+export function publicationCheckForTechnicalRetry(c: TaskContext): BoundedCheck | undefined {
+  const candidate = c.candidate;
+  if (c.outcome !== 'partial' || c.stopped || candidate?.goalVersion !== c.goalVersion || !awaitsPublicationReview(c)) return;
+  const check = currentDeliveryCheck(c);
+  const code = candidate.deliveryIssue?.code;
+  if (!code || !check || check.epoch !== c.epoch || check.payload.publicationReview !== true
+    || !['done', 'cancelled'].includes(check.status)) return;
+  if (check.criteriaResults?.length) {
+    return code === 'PUBLICATION_REVIEW_NOT_PASSED' && onlyUnverifiedAfterToolFailure(check, check.criteriaResults) ? check : undefined;
+  }
+  // Only the host's recorded cause or this attempt's protocol diagnostic establishes a technical failure.
+  if (['INVALID_TOOL_REQUEST', 'CHECK_NOT_COMPLETED', 'CHECK_RECOVERY_EXHAUSTED', 'CHECK_BUDGET_EXHAUSTED'].includes(code)) return check;
+  if (check.checkDiagnostics?.some(record => record.attempt === check.attempt && record.candidateRevision === candidate.revision
+    && record.diagnostic.code === code)) return check;
+}
+
 type CheckDisposition = { kind: 'handoff' | 'complete' | 'finish' | 'retry' | 'revise'; code?: string; detail?: string; checked?: true; diagnostic?: CheckDiagnostic };
 
 export function saveCheckDiagnostic(c: TaskContext, work: Intent, diagnostic: CheckDiagnostic | undefined): void {
@@ -173,7 +194,7 @@ function checkedDelivery(c: TaskContext, e: CheckResult, work: Intent): CheckDis
   }
   const detail = findings.map(item => item.reason).join('；');
   if (work.payload.publicationReview === true) {
-    if (work.readProgress?.finalization?.reason === 'toolRequestRejected' && findings.every(item => item.status === 'unverified'))
+    if (onlyUnverifiedAfterToolFailure(work, findings))
       return { kind: 'finish', code: 'PUBLICATION_REVIEW_NOT_PASSED', checked: true, detail };
     const canRevise = hasOrdinary(c) && !deliveryCheckBudgetProblem(c) && !c.intents.some(intent => intent.kind === 'owner'
       && intent.goalVersion === c.goalVersion && intent.payload.publicationRevision === true);

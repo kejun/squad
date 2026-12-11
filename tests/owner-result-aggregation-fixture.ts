@@ -30,6 +30,7 @@ export class OwnerAggregationFixture extends InputIntentFixture {
 
   constructor(readonly variant = '多来源调研', readonly limit?: string) {
     const config = intentConfig({ ordinary: limit === '普通额度仅够原交接' ? 5 : 40, assists: 20 });
+    if (variant === '带附件的发布稿') config.reviewCollaborativeDelivery = true;
     if (limit === '只有一名空闲成员') config.bots = config.bots.slice(0, 2);
     super(config, true);
     this.response = request => this.reply(request);

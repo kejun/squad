@@ -3,6 +3,9 @@ import { After, Given, Then, When } from '@cucumber/cucumber';
 import { OwnerAggregationFixture, receiptMessages, type ArtifactRef, type Group } from '../owner-result-aggregation-fixture.js';
 import { rawMarker } from '../owner-result-aggregation-model-fixture.js';
 import { assertMemberPrompt } from '../shared-agent-behavior-acceptance.js';
+import { modelResponse } from '../model-regeneration-fixture.js';
+import type { CriterionJudgment } from '../../src/delivery-acceptance.js';
+import type { Candidate } from '../../src/types.js';
 import type { SpecWorld } from './steps.js';
 
 const fixtures = new WeakMap<SpecWorld, OwnerAggregationFixture>();
@@ -154,4 +157,88 @@ Then('旧组不得保存新产物或再次派发主笔', function (this: SpecWor
   const context = fixture(this).context();
   assert(!context.intents.some(work => work.kind === 'owner' && work.payload.resultAggregation));
   assert(!context.artifacts.some(artifact => artifact.name === 'group-result.md'));
+});
+
+const appendix = { name: '分组报告.md', content: '来源甲与乙。\n\n本版补充：已按核检意见核对。' };
+const appendixFinding = '分组报告.md 末段为返工说明，请保留来源甲与乙。';
+
+function rejectPublication(context: Record<string, unknown>, reason: string) {
+  const criteria = context.requirements as { id: string }[];
+  return modelResponse({ type: 'check', criteriaResults: criteria.map(({ id }) => id.endsWith(':publication')
+    ? { criterionId: id, status: 'failed', reason } : { criterionId: id, status: 'passed' }) });
+}
+
+Given('主笔已提交分组归并的报告和附件供发布核检', async function (this: SpecWorld) {
+  const current = await prepare(this, '带附件的发布稿');
+  for (const group of current.pending('assistance')) assert(await current.run(group.id));
+  const owner = current.pending('owner')[0]!;
+  assert.equal(owner.payload.resultAggregation, 'owner');
+  current.response = () => modelResponse({ type: 'deliver', text: '来源见附件。', artifactIds: [], artifacts: [appendix] });
+  assert(await current.run(owner.id));
+  assert.equal(current.pending('check')[0]?.payload.publicationReview, true);
+});
+
+When('核检员指出当前附件中的返工说明需要移除', async function (this: SpecWorld) {
+  const current = fixture(this);
+  current.response = request => rejectPublication(request.context, appendixFinding);
+  assert(await current.run(current.pending('check')[0]!.id));
+  assert.equal(current.pending('owner').length, 1);
+});
+
+Then('返工主笔应取得该候选对应的意见并按索引读到被指出的附件', async function (this: SpecWorld) {
+  const current = fixture(this);
+  const candidate = current.context().candidate!;
+  const [artifactId] = candidate.artifactIds;
+  assert(artifactId);
+  current.response = request => {
+    if (!receiptMessages(request, 'ARTIFACT_PAGE').length) {
+      const attached = (request.context.artifacts as (ArtifactRef & { name: string })[]).find(item => item.name === appendix.name);
+      assert.equal(attached?.id, artifactId);
+      return modelResponse({ type: 'readArtifact', artifactId: attached.id });
+    }
+    return modelResponse({ type: 'deliver', text: '来源甲与乙。', artifactIds: [], artifacts: [{ name: appendix.name, content: '来源甲与乙。', replacesArtifactId: artifactId }] });
+  };
+  const owner = current.pending('owner')[0]!;
+  assert(await current.run(owner.id));
+  const requests = current.requests.filter(request => request.kind === 'owner' && request.context.publicationRevision);
+  assert(requests.some(request => receiptMessages(request, 'ARTIFACT_PAGE').some(page => page.text === appendix.content)));
+  const context = requests[0]!.context;
+  const handoff = context.publicationReviewHandoff as { candidateRevision: string; criteriaResults: CriterionJudgment[] };
+  assert.equal((context.candidate as Candidate).revision, candidate.revision);
+  assert.equal(handoff.candidateRevision, candidate.revision);
+  assert(handoff.criteriaResults.some(item => item.criterionId.endsWith(':publication') && item.status === 'failed' && item.reason === appendixFinding));
+});
+
+Then('返工首轮请求应保留分组来源引用并省略原始分片正文', function (this: SpecWorld) {
+  const current = fixture(this);
+  const { context } = current.requests.find(item => item.kind === 'owner' && item.context.publicationRevision)!;
+  assert.equal(context.resultAggregation, 'owner');
+  assert.equal((context.groups as Group[]).flatMap(group => group.sources).length, 2);
+  assert(!JSON.stringify(context).includes(rawMarker));
+  assert(!JSON.stringify(context.artifacts).includes(appendix.content));
+});
+
+const missingSource = '附件仅列甲乙，请给出两份来源的完整名称。';
+When('修订后的归并稿再次被指出来源不足且用户继续', async function (this: SpecWorld) {
+  const current = fixture(this);
+  current.response = request => rejectPublication(request.context, missingSource);
+  assert(await current.run(current.pending('check')[0]!.id));
+  assert.equal(current.context().outcome, 'partial');
+  assert(current.engine.submit(current.room, { id: 'continue-group-report', intent: 'continue',
+    text: '继续执行当前任务', replyToTaskId: current.task }).ok);
+});
+
+Then('下一轮主笔仍应收到归并来源索引、当前附件和最新意见', async function (this: SpecWorld) {
+  const current = fixture(this);
+  const candidate = current.context().candidate!;
+  current.response = () => modelResponse({ type: 'deliver', text: '来源甲与来源乙。', artifactIds: candidate.artifactIds });
+  assert(await current.run(current.pending('owner')[0]!.id));
+  const { context } = current.requests.filter(item => item.kind === 'owner').at(-1)!;
+  assert.equal(context.resultAggregation, 'owner');
+  assert.equal((context.groups as Group[]).flatMap(group => group.sources).length, 2);
+  assert(!JSON.stringify(context).includes(rawMarker));
+  const handoff = context.publicationReviewHandoff as { candidateRevision: string; criteriaResults: CriterionJudgment[] };
+  assert.equal(handoff.candidateRevision, candidate.revision);
+  assert(handoff.criteriaResults.some(item => item.status === 'failed' && item.reason === missingSource));
+  assert((context.artifacts as ArtifactRef[]).some(item => item.id === candidate.artifactIds[0] && item.content === undefined));
 });

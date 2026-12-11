@@ -374,7 +374,8 @@ export class TeamEngine {
             ...(input.newWindowMs === undefined ? {} : { newWindowMs: input.newWindowMs }),
             ...(input.extraOrdinary === undefined ? {} : { extraOrdinary: input.extraOrdinary }) };
           const next = this.step(current, event); this.storeTask(tx, next, next.context.reply.ok);
-          return { ...next.context.reply, taskId: existingId };
+          const reply = next.context.reply;
+          return { ...reply, ...(reply.code === 'CHECK_BUDGET_EXHAUSTED' ? { detail: '检查额度已用尽，当前候选和文件仍保存在任务详情。' } : {}), taskId: existingId };
         }
         if (taskPhase(current) === 'ended') return { ok: false, code: 'EXPLICIT_CONTINUATION_REQUIRED', detail: 'Explicitly continue the referenced ended task' };
         const next = this.step(current, { type: 'USER_INPUT', id: input.id, at, text: input.text, ...conversation, ...(input.goal ? { goal: input.goal } : {}) });

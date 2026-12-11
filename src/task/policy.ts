@@ -2,7 +2,7 @@ import { approvalGateSuperseded, directTaskGate, humanGateProblem, processingWin
 import { acquisitionEventProblem } from '../resource-acquisition.js';
 import { modelOutputIssues, type InputReference, type TaskContext, type TaskEvent } from '../types.js';
 import { localAwaitingApproval, localEventProblem, localPhysicalPending, localUnsettled } from '../local-operation.js';
-import { boundCheckProblem, currentDeliveryCheck, deliveryCheckBudgetProblem, hasDeliveryRetryPermit, isBoundedCheck } from './delivery.js';
+import { boundCheckProblem, currentDeliveryCheck, deliveryCheckBudgetProblem, hasDeliveryRetryPermit, isBoundedCheck, publicationCheckForTechnicalRetry } from './delivery.js';
 import { requestBudgetProblem } from './budget.js';
 import { allInflight, discussionActive, fresh, hasOrdinary, incompatibleExecution, isBot, workLaneAvailable } from './facts.js';
 import { validArtifactDrafts, validSummary } from '../presentation.js';
@@ -257,6 +257,10 @@ export function permissionProblem(c: TaskContext, e: TaskEvent): string | null {
       }
       if (!(upgraded ?? c.config).bots.some(bot => bot.id === c.owner)) return 'OWNER_UNAVAILABLE';
       if (e.extraOrdinary !== undefined && (!Number.isSafeInteger(e.extraOrdinary) || e.extraOrdinary <= 0)) return 'INVALID_BUDGET';
+      if (publicationCheckForTechnicalRetry(c)) {
+        if (gate || c.resilience?.cleanup.some(item => item.state === 'pending')) return 'UNRESOLVED_WORK';
+        return deliveryCheckBudgetProblem(c);
+      }
       return hasOrdinary(c) || e.extraOrdinary ? null : 'BUDGET_EXHAUSTED';
     }
     case 'TOOL': return c.config.bots.find(b => b.id === c.owner)?.tools.includes(e.tool) ? null : 'TOOL_PERMISSION';

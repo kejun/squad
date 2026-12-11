@@ -14,12 +14,12 @@ import { maximumCount } from '../budget-defaults.js';
 import { artifactSourceMetadata, type BoardEntry, type Decision, type Intent, type TaskContext, type TaskEvent } from '../types.js';
 import { permissionProblem } from './policy.js';
 import { canRetireDiscussionWork, capabilities, completeProblem, discussionActive, fence, fresh, hasOrdinary, inflight, ok, recoveryIssue, reject } from './facts.js';
-import { cancelWork, coordinate, continueOwner, finish, finishDeliveryCheck, finishIncompleteDelivery, intent, message, owner, ownerWithEvidenceHandoff, publishDelivery, release, saveReports } from './operations.js';
+import { cancelWork, coordinate, continueOwner, finish, finishDeliveryCheck, finishIncompleteDelivery, intent, message, owner, ownerAfterPublicationReview, ownerWithEvidenceHandoff, publicationRevisionInputs, publishDelivery, release, saveReports } from './operations.js';
 import { applyLocalEvent, cancelLocalOperations, cliArtifactIds, localEnabled, localParentProblem, localPhysicalPending, localAwaitingApproval, localRecoveryBlocked, recoverLocalOperations, type LocalEvent } from '../local-operation.js';
 import { acceptDiscussion, discussionFailed, planDiscussion, startDiscussion } from './discussion.js';
 import { acceptHelpResult, advanceReview, cancelUnclaimedReplacedReview, helpTools, refreshReviewFailures, requestReview, resetReviewAtBoundary, savedHelpResult, settleReplacedReviewHelp, startHelp } from './assistance.js';
 import { recordInput } from './input.js';
-import { canCoordinateIncompleteDelivery, checkDisposition, checkReferenceSources, currentDeliveryCheck, deliveryInterruptionPending, deliverySubmissionProblem, deliveryVersionProblem, hasDeliveryRetryPermit, isBoundedCheck, needsCheckRecoveryRetry, newDeliveryCycle, normalizeDeliveryArtifacts, recoveryCheckExhausted, retainLegacyPublication, saveCheckDiagnostic, settlingDeliveryCheck } from './delivery.js';
+import { canCoordinateIncompleteDelivery, checkDisposition, checkReferenceSources, currentDeliveryCheck, deliveryInterruptionPending, deliverySubmissionProblem, deliveryVersionProblem, hasDeliveryRetryPermit, isBoundedCheck, needsCheckRecoveryRetry, newDeliveryCycle, normalizeDeliveryArtifacts, publicationCheckForTechnicalRetry, recoveryCheckExhausted, retainLegacyPublication, saveCheckDiagnostic, settlingDeliveryCheck } from './delivery.js';
 import { canRetryDeliveryCheck, canRetryWork, reserveDeliveryRetry } from './budget.js';
 import { checkReviewSources, deliveryJudgments, deliveryPreflight, deliveryGapMessage } from '../delivery-acceptance.js';
 import { adoptLegacyTerminalConfig } from './protocol.js';
@@ -34,7 +34,7 @@ import { recordAcquisition, resourceAcquisitionProblem } from '../resource-acqui
 import { activateReadProgress, beginReadFinalization, observeReadAcquisition, observeSavedWebPage, observeSettledRead } from './read-progress.js';
 import { applyToolLoopEvent, retireToolLoopAdmission } from './tool-loop.js';
 import { savedEvidenceArtifactSource } from './evidence-artifact.js';
-import { awaitsPublicationReview, collaborationArtifacts, reviewsCollaborativePublication } from './publication-review.js';
+import { awaitsPublicationReview, reviewsCollaborativePublication } from './publication-review.js';
 
 function saveCliArtifact(c: TaskContext, event: TaskEvent & LocalEvent, work: Intent): TaskEvent & LocalEvent {
   if (event.type !== 'LOCAL_RESULT' && event.type !== 'LOCAL_RECONCILE' || !event.artifact || !event.result) return event;
@@ -413,6 +413,7 @@ export function reduce(original: TaskContext, e: TaskEvent): TaskContext {
       const inputIds = new Set(acceptance.criteria.flatMap(criterion => criterion.sources.map(source => source.id)));
       const rawInputs = new Map((c.inputAnalyses ?? []).filter(input => inputIds.has(input.id)).map(input => [input.id, input.rawText]));
       for (const item of c.messages) if (item.author === 'user' && inputIds.has(item.id) && !rawInputs.has(item.id)) rawInputs.set(item.id, item.text);
+      if (publicationReview) for (const input of publicationRevisionInputs(c, e.workId)) rawInputs.set(input.id, input.text);
       const verification = deliveryVerificationPlan(c);
       const work = intent(c, e.at, 'check', 'facilitator', { deliveryProtocol: 'bounded', candidate: c.candidate, artifacts,
         ...(publicationReview ? { publicationReview: true } : {}),
@@ -444,8 +445,8 @@ export function reduce(original: TaskContext, e: TaskEvent): TaskContext {
       if (work.payload.publicationReview === true && outcome.kind === 'complete' && !outcome.code) work.payload.publicationApproved = true;
       if (outcome.kind === 'revise') {
         resetDeliveryMaterials(c);
-        ownerWithEvidenceHandoff(c, e, { publicationRevision: true, previousBlocker: outcome.detail,
-          artifactIds: [...collaborationArtifacts(c)], reason: '根据发布核检意见修订当前稿件并重新提交。' });
+        ownerAfterPublicationReview(c, e, { publicationRevision: true, previousBlocker: outcome.detail,
+          reason: '根据发布核检意见修订当前稿件并重新提交。' });
         break;
       }
       const missingResources = outcome.code === 'RESOURCE_ACQUISITION_UNVERIFIED';
@@ -498,20 +499,21 @@ export function reduce(original: TaskContext, e: TaskEvent): TaskContext {
       break;
     }
     case 'CONTINUE':
-      if (e.retryCheck) {
+      if (!e.retryCheck && e.extraOrdinary) c.config.limits.ordinary = Math.min(maximumCount, c.config.limits.ordinary + e.extraOrdinary);
+      if (e.retryCheck || publicationCheckForTechnicalRetry(c)) {
         const previous = currentDeliveryCheck(c)!;
         const { deliveryIssue: _issue, ...candidate } = c.candidate!;
         const evidence = c.deliveryCycle!.evidence;
+        if (!e.retryCheck) adoptLegacyTerminalConfig(c, e.currentConfig);
         if (e.newWindowMs !== undefined) replaceProcessingWindow(c, e, e.newWindowMs);
         else beginManualContinuation(c, e.at);
         c.epoch++; c.outcome = null; c.reason = '';
         c.deliveryCycle = { ...newDeliveryCycle(), ...(evidence ? { evidence } : {}) };
         message(c, e, 'user', e.text ?? '重试检查', 'user');
-        const work = intent(c, e.at, 'check', previous.target, { ...previous.payload, candidate, manualCheck: true });
+        const work = intent(c, e.at, 'check', previous.target, { ...previous.payload, candidate, ...(e.retryCheck ? { manualCheck: true } : {}) });
         bindDeliveryCheck(c, work);
         break;
       }
-      if (e.extraOrdinary) c.config.limits.ordinary = Math.min(maximumCount, c.config.limits.ordinary + e.extraOrdinary);
       if (e.currentConfig?.deliveryReport === 'summary') c.config.deliveryReport = 'summary';
       if (e.newWindowMs !== undefined && c.outcome === null && !c.stopped && windowExpired(c, e.at)) {
         requestNewWindow(c, e);
@@ -529,7 +531,7 @@ export function reduce(original: TaskContext, e: TaskEvent): TaskContext {
       for (const gate of ensureResilience(c).gates.filter(g => g.scope === 'task' && g.status === 'open')) { gate.status = 'answered'; gate.responseId = e.id; gate.resolvedAt = e.at; }
       ensureResilience(c).nextSupervisionAt = Math.min(ensureResilience(c).window.hardDeadline, e.at + resiliencePolicy(c).repairTimeoutMs);
       adoptLegacyTerminalConfig(c, e.currentConfig);
-      if (e.text) message(c, e, 'user', e.text, 'user');
+      const continuationMessageId = e.text ? message(c, e, 'user', e.text, 'user') : undefined;
       retainLegacyPublication(c, e.at);
       c.epoch++; c.stopped = false; c.outcome = null; c.reason = '';
       c.deliveryCycle = newDeliveryCycle();
@@ -540,7 +542,7 @@ export function reduce(original: TaskContext, e: TaskEvent): TaskContext {
       for (const h of c.assists) if (['pending', 'running', 'answered'].includes(h.status)) h.status = 'cancelled';
       if (c.review && ['pending', 'reviewing', 'cancelled'].includes(c.review.status)) {
         requestReview(c, e.id, c.review.request, c.review.targets, c.review.parallel === true); c.candidate = null;
-      } else ownerWithEvidenceHandoff(c, e, { continued: true });
+      } else ownerAfterPublicationReview(c, e, { continued: true }, continuationMessageId);
       break;
     case 'TICK': c.processedSignals.push(e.id); coordinate(c, e, 'No evidenced progress by deadline'); break;
     case 'ACTIVITY': break;
