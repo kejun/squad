@@ -22,7 +22,7 @@ const requiredSteps = {
   'composition-handoff': compositionWithControls,
   'composition-authority': compositionSteps,
   'composition-coordination': compositionSteps,
-  'composition-local-effects': compositionWithControls,
+  'composition-local-effects': [...compositionWithControls, 'workspace_read_leases'],
   'composition-host-retry': compositionWithControls,
 };
 const requiredSlices = Object.keys(requiredSteps);

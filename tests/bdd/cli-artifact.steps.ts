@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { readFile, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { After, Given, Then, When } from '@cucumber/cucumber';
 import { artifactDocument } from '../../web/src/detail-document.js';
@@ -12,6 +12,8 @@ import type { SpecWorld } from './steps.js';
 const fixtures = new WeakMap<SpecWorld, LocalFixture>();
 const fileRequests = new WeakMap<SpecWorld, { fixture: InputIntentFixture; files: string[]; text: string }>();
 const continuations = new WeakMap<SpecWorld, CliArtifactContinuation>();
+const pathCorrections = new WeakMap<SpecWorld, { path: string; started: number; artifacts: number }>();
+const copyReport = { executable: 'node', args: ['-e', 'require("node:fs").copyFileSync(".tmp/source.md","report.md")'] };
 const script = `const fs = require('node:fs');
 const heading = fs.readFileSync('share.md', 'utf8').trim().slice(2);
 fs.writeFileSync(process.argv[1], '<!DOCTYPE html>\\n<html lang="zh"><title>' + heading + '</title><h1 id="team">' + heading + '</h1></html>\\n');`;
@@ -29,6 +31,85 @@ Given('负责人请求将本地 Markdown 转为一个声明的网页交付文件
   fixtures.set(this, fixture);
   await writeFile(join(fixture.source, 'share.md'), '# 团队\n');
   assert(fixture.h.event({ type: 'USER_INPUT', text: `将 share.md 转为 ${pageName}` }).ok);
+});
+
+Given('负责人有一个临时输入文件并要把结果写入普通工作区文件', async function (this: SpecWorld) {
+  const f = await LocalFixture.create('方案师', true, false, { goalText: '将临时输入保存为 report.md 并附上文件' });
+  fixtures.set(this, f);
+  await mkdir(join(f.source, '.tmp'), { recursive: true });
+  await writeFile(join(f.source, '.tmp', 'source.md'), '# 可交付的正文\n');
+});
+
+When('它将「{word}」声明为交付文件，再根据反馈改为实际输出路径', async function (this: SpecWorld, path: string) {
+  const f = fixtures.get(this)!;
+  f.replies.push({ type: 'invokeSkill', name: 'system.runCli', inputs: { ...copyReport, artifactPath: path } },
+    { type: 'runCli', ...copyReport, artifactPath: 'report.md' }, { type: 'answer', text: '请查看文件。' });
+  f.beforeModelResponse = async (_request, index) => {
+    if (index === 1) pathCorrections.set(this, { path, started: f.backend.calls.length, artifacts: f.h.context().artifacts.length });
+  };
+  assert(await f.runner().runOne(f.h.room, f.h.task));
+});
+
+Then('在发出纠错提示前不应启动命令或登记文件', function (this: SpecWorld) {
+  const f = fixtures.get(this)!;
+  const observed = pathCorrections.get(this);
+  assert(observed);
+  assert.equal(observed.started, 0);
+  assert.equal(observed.artifacts, 0);
+  const feedback = JSON.parse(f.requests[1]!.messages.at(-1)!.content);
+  assert.deepEqual(feedback.editableFields, ['artifactPath']);
+  assert.deepEqual(feedback.currentFields, copyReport);
+  assert.match(feedback.fieldRequirements['runCli.artifactPath'], /ordinary workspace-relative path/i);
+  assert.match(feedback.fieldRequirements['runCli.artifactPath'], /omit/i);
+  const prefix = 'Tool action input JSON Schemas: ';
+  const schemas = f.requests[0]!.messages[0]!.content.split('\n').find(line => line.startsWith(prefix));
+  assert(schemas);
+  const field = JSON.parse(schemas.slice(prefix.length))['system.runCli'].properties.artifactPath;
+  assert(new RegExp(field.not.pattern).test(observed.path));
+  assert(!new RegExp(field.not.pattern).test('report.md'));
+});
+
+Then('应只运行一次原命令并交付由临时输入生成的普通文件', function (this: SpecWorld) {
+  const f = fixtures.get(this)!;
+  assert.equal(f.backend.calls.length, 1);
+  const [saved] = f.h.context().artifacts;
+  assert(saved);
+  assert.equal(saved.name, 'report.md');
+  assert.equal(saved.content, '# 可交付的正文\n');
+  assert.deepEqual(f.h.context().candidate?.artifactIds, [saved.id]);
+});
+
+Given('负责人需要交付一份先写入临时目录的报告', async function (this: SpecWorld) {
+  const f = await LocalFixture.create('方案师', true, false, { goalText: '请附上 report.md 文件' });
+  fixtures.set(this, f);
+});
+
+When('它按纠错提示保留原命令参数、省略临时文件的交付声明，再将文件复制到普通路径并声明交付', async function (this: SpecWorld) {
+  const f = fixtures.get(this)!;
+  const generate = { type: 'runCli', executable: 'node', args: ['-e',
+    'require("node:fs").writeFileSync(process.argv[1],"temporary result"); console.log("generated")', '.tmp/source.md'] };
+  f.replies.push({ ...generate, artifactPath: '.tmp/source.md' }, generate,
+    { type: 'runCli', ...copyReport, artifactPath: 'report.md' }, { type: 'answer', text: '报告已附上。' });
+  assert(await f.runner().runOne(f.h.room, f.h.task));
+});
+
+Then('生成命令和复制命令应各运行一次，只有普通路径的文件取得产物标识并随候选稿交付', function (this: SpecWorld) {
+  const f = fixtures.get(this)!;
+  const feedback = JSON.parse(f.requests[1]!.messages.at(-1)!.content);
+  assert.deepEqual(feedback.editableFields, ['artifactPath']);
+  assert.match(feedback.fieldRequirements['runCli.artifactPath'], /separate.*copy/i);
+  const [generator, copier] = f.h.context().intents.flatMap(work => work.localOperations ?? []);
+  assert.equal(f.backend.calls.length, 2);
+  assert.deepEqual(generator?.action, { type: 'runCli', ...feedback.currentFields });
+  assert.equal(generator?.result?.data.stdout, 'generated\n');
+  assert.equal(generator?.result?.data.artifact, undefined);
+  const { artifacts, candidate } = f.h.context();
+  assert.equal(artifacts.length, 1);
+  const [file] = artifacts;
+  assert.equal(file!.name, 'report.md');
+  assert.equal(file!.content, 'temporary result');
+  assert.equal((copier?.result?.data.artifact as { id?: string })?.id, file!.id);
+  assert.deepEqual(candidate?.artifactIds, [file!.id]);
 });
 
 When('转换命令生成网页而后续模型工具请求修正仍失败', async function (this: SpecWorld) {

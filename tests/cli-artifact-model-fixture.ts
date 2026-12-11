@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { pathToFileURL } from 'node:url';
 import { LocalModel } from './local-model-fixture.js';
+import { persistTask, restoreTask } from '../src/task.machine.js';
 import type { ArtifactDraft, TaskContext } from '../src/types.js';
 
 export const pageName = '把 Agents 变成真团队.html';
@@ -171,7 +172,55 @@ function verifyAssistanceCliArtifact(hasFile: boolean) {
   assert.deepEqual(m.c.intents.find(work => work.kind === 'check')?.payload.artifacts, m.c.artifacts);
 }
 
+function verifyArtifactDeclarationPaths() {
+  const cmd = { type: 'runCli', executable: 'node', args: ['convert.mjs', '.tmp/input.md', 'report.md'] } as const;
+  const action = (artifactPath: string) => ({ ...cmd, args: [...cmd.args], artifactPath });
+  const rejected = new LocalModel();
+  for (const path of ['.tmp/a.md', 'reports/.home/a.md', '.git/config', 'dist/.squad-local/a',
+    'config/.env', '.env.development', 'data/file.sqlite', 'data/db.sqlite-wal.saved']) {
+    assert.equal(rejected.request(action(path)).code, 'INVALID_LOCAL_REQUEST', path);
+    assert.equal(rejected.op, undefined, path);
+  }
+  for (const path of ['report.md', '.tmp-notes/report.md', 'config/.envoy', 'data/db.sqlite.md']) {
+    assert(new LocalModel().request(action(path)).ok, path);
+  }
+
+  // Restore the wire shape of a command accepted before private declarations were rejected.
+  const legacy = new LocalModel();
+  assert(legacy.request(action('report.md')).ok);
+  legacy.op!.action = action('.tmp/report.md');
+  legacy.snapshot = restoreTask(structuredClone(persistTask(legacy.snapshot)));
+  assert(legacy.claim().ok);
+  assert(legacy.started().ok);
+  assert.equal(legacy.result({ artifact: { path: '.tmp/report.md', content: page, sha256: pageHash } }).code, 'INVALID_CLI_ARTIFACT');
+  assert(legacy.result({ result: { ok: true, code: 'succeeded', data: { stdout: 'legacy result', artifactStatus: 'CLI_ARTIFACT_UNAVAILABLE' } } }).ok);
+  assert.equal(legacy.op?.result?.data.stdout, 'legacy result');
+  assert.equal(legacy.c.artifacts.length, 0);
+}
+
+function verifyTemporaryOutputHandoff() {
+  const m = new LocalModel();
+  const generate = { type: 'runCli' as const, executable: 'node', args: ['generate.mjs', '.tmp/result.html'] };
+  assert.equal(m.request({ ...generate, artifactPath: '.tmp/result.html' }).code, 'INVALID_LOCAL_REQUEST');
+  assert(m.request(generate).ok && m.claim().ok && m.started().ok && m.result().ok);
+  assert.equal(m.c.artifacts.length, 0);
+
+  const action = { type: 'runCli', executable: 'node', args: ['copy.mjs', '.tmp/result.html', pageName], artifactPath: pageName };
+  const operation = { operationId: 'copy', intentId: m.work.id, parentAttempt: m.work.attempt, fence: m.work };
+  assert(m.send({ type: 'LOCAL_REQUEST', ...operation, namespace: 'c'.repeat(64), requestHash: 'b'.repeat(64), action,
+    workspaceId: 'project', messages: [{ role: 'assistant', content: JSON.stringify(action) }] }).ok);
+  const session = { ...operation, sessionId: 'copy-session' };
+  assert(m.send({ type: 'LOCAL_CLAIM', ...session, leaseAvailable: true }).ok);
+  assert(m.send({ type: 'LOCAL_STARTED', ...session, workspaceRevision: 'revision1', isolated: false }).ok);
+  assert(m.send({ type: 'LOCAL_RESULT', ...session, result: { ok: true, code: 'succeeded', data: {} }, settled: true, effectsKnown: true,
+    artifact: { path: pageName, content: page, sha256: pageHash } }).ok);
+  assert.equal(m.c.artifacts.length, 1);
+  assert.deepEqual(m.c.artifacts.map(file => file.content), [page]);
+}
+
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+  verifyArtifactDeclarationPaths();
+  verifyTemporaryOutputHandoff();
   for (const scenario of ['failed', 'deliver', 'stopped', 'reconcile'] as const) verifyCliArtifactModel(scenario);
   verifyAssistanceCliArtifact(true);
   verifyAssistanceCliArtifact(false);
@@ -184,5 +233,5 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
     ['将已保存网页替换为当前修订', '发布新稿并保留旧网页'], ['更新后的新目标', '仅发布结论']] as const) {
     const flow = new CliArtifactContinuation(); flow.submit(continuation); flow.verify(result);
   }
-  console.log('BT_A67–BT_A69、BT_A75–BT_A76、BT_A78–BT_A79: verified persisted taskMachine attachment and result boundaries');
+  console.log('BT_A67–BT_A69、BT_A75–BT_A76、BT_A78–BT_A81: verified persisted taskMachine attachment and result boundaries');
 }

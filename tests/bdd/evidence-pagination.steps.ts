@@ -8,6 +8,7 @@ import { runPageSequence, assertPages } from '../evidence-pagination-acceptance.
 import { delegatedEvidence } from '../evidence-pagination-model-fixture.js';
 import { cachedFraction } from '../prompt-cache-acceptance.js';
 import { LocalFixture } from '../local-tools-fixture.js';
+import { acquireEvidence, fixtureBody } from '../task-evidence-fixture.js';
 import { outputSchemas, readRequestSchema, userMessages } from '../model-request-schema-fixture.js';
 import { directHostInventoryAcceptance, hostInventoryEntry } from '../unified-tool-context-acceptance.js';
 import type { CliCatalogEntry } from '../../src/cli-catalog.js';
@@ -146,7 +147,7 @@ Then('应分别报告每个通道的截断并保留完整流的正文和输出�
   assert.equal(f.backend.calls.length, 1);
 });
 
-Then('独立核检应按所查读的输出流报告完整性', function(this: SpecWorld) {
+Then('独立核检应报告所读流的完整性，并在流截断时只提示同一来源的完整流', function(this: SpecWorld) {
   const f = runs.get(this)!, channel = splitCasesByWorld.get(this)!;
   const context = f.h.context();
   const owner = context.intents.find(work => work.kind === 'owner');
@@ -160,10 +161,52 @@ Then('独立核检应按所查读的输出流报告完整性', function(this: Sp
   const stderr = readCheckSource(materials, { sourceId: source.id, stream: 'stderr' });
   assert.equal(stdout.code, stdoutTruncated ? 'CHECK_SOURCE_UNAVAILABLE' : 'CHECK_SOURCE_PAGE');
   assert.equal(stderr.code, stderrTruncated ? 'CHECK_SOURCE_UNAVAILABLE' : 'CHECK_SOURCE_PAGE');
+  assert.deepEqual(stdout.data.availableStreams, stdoutTruncated ? ['stderr'] : undefined);
+  assert.deepEqual(stderr.data.availableStreams, stderrTruncated ? ['stdout'] : undefined);
   assert.partialDeepStrictEqual(stdout.data.evidence, { completeness: stdoutTruncated ? 'truncated' : 'complete' });
   assert.partialDeepStrictEqual(stderr.data.evidence, {
     completeness: stderrTruncated ? 'truncated' : 'complete', stdoutTruncated, stderrTruncated, logTruncated,
   });
+});
+
+Given('候选的命令回执已保存正文及空的标准错误', async function(this: SpecWorld) {
+  const fixture = await LocalFixture.create('方案师', true);
+  runs.set(this, fixture);
+  const operation = await acquireEvidence(fixture);
+  assert.equal(operation.result?.data.stderr, '');
+});
+
+When('核检员请求命令回执的内容流并按提示改读标准输出', async function(this: SpecWorld) {
+  const fixture = runs.get(this)!;
+  const source = fixture.h.context().deliveryCycle!.evidence![0]!.id;
+  const read = (sourceId: string, stream?: string) => ({ type: 'invokeSkill', name: 'system.readCheckSource', inputs: { sourceId, stream } });
+  fixture.replies.push(read(source, 'content'));
+  fixture.beforeModelResponse = async request => {
+    if (fixture.replies.length) return;
+    const receipt = JSON.parse(request.messages.at(-1)!.content);
+    assert.equal(receipt.code, 'CHECK_SOURCE_UNAVAILABLE');
+    const suggested = receipt.data.availableStreams ?? [];
+    fixture.replies.push(...suggested.map((stream: string) => read(source, stream)), read('unbound-source'),
+      { type: 'check', passed: true, gaps: [] });
+  };
+  const check = fixture.h.engine.pending(fixture.h.room, fixture.h.task).find(work => work.kind === 'check');
+  assert(check && await fixture.runner().runOne(fixture.h.room, fixture.h.task, check.id));
+});
+
+Then('失败回执应列出标准输出和空的标准错误，改读后应取得原文', function(this: SpecWorld) {
+  const requests = runs.get(this)!.requests;
+  const receipts = requests.map(request => JSON.parse(request.messages.at(-1)!.content)).filter(message => message.type === 'check_source_result');
+  assert.deepEqual(receipts[0]?.data.availableStreams, ['stdout', 'stderr']);
+  const pages = receipts.filter(receipt => receipt.ok);
+  assert.deepEqual(pages.map(page => [page.code, page.data.stream, page.data.text, page.data.availableStreams]),
+    [['CHECK_SOURCE_PAGE', 'stdout', fixtureBody, undefined], ['CHECK_SOURCE_PAGE', 'stderr', '', undefined]]);
+});
+
+Then('查读未绑定来源应得到空的可读流列表', function(this: SpecWorld) {
+  const request = runs.get(this)!.requests.at(-1)!;
+  const receipt = JSON.parse(request.messages.at(-1)!.content);
+  assert.equal(receipt.code, 'CHECK_SOURCE_UNAVAILABLE');
+  assert.deepEqual(receipt.data, { sourceId: 'unbound-source', stream: 'content', availableStreams: [] });
 });
 
 Given('负责人有一份超过两页的已保存正文', async function(this: SpecWorld) {

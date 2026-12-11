@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { unlink, writeFile } from 'node:fs/promises';
+import { mkdir, unlink, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { After, Before, Given, Then, When } from '@cucumber/cucumber';
 import { TeamEngine } from '../../src/engine.js';
@@ -346,3 +346,98 @@ Then('恢复正文应沿用已保存的快照和读取进度且不另行采集�
 Then('模型请求应无重复地带入获准版本的正文并逐一指出未带入的文件和码点范围', function (this: SpecWorld) { run(this).assertGap(); });
 Then('续读长文件时模型应收到短文件完整的2624码点', function (this: SpecWorld) { run(this).assertShortDuringContinuation(); });
 Then('最终作答请求应包含两份完整正文且不产生额外工具调用', function (this: SpecWorld) { run(this).assertRepairCloseout(); });
+
+const firstReads = new WeakMap<SpecWorld, { fixture: LocalFixture; workId: string; checking: boolean }>();
+After({ tags: '@BT_L220' }, async function (this: SpecWorld) { await firstReads.get(this)?.fixture.close(); });
+
+Given('主工作区有两份交接文档及一份私有临时文件，且「{word}」尚未执行本地操作', async function (this: SpecWorld, role: string) {
+  const checking = role === '核检员';
+  assert(checking || role === '讨论成员');
+  const fixture = await LocalFixture.create(checking ? '方案师' : '后台讨论', true);
+  const { h, source } = fixture;
+  if (checking) {
+    const owner = h.claim('owner');
+    assert(h.event({ type: 'DELIVER', workId: owner.id, fence: owner, text: '交接两份文档，请核检。', artifactIds: [] }).ok);
+  }
+  const work = h.engine.pending(h.room, h.task).find(item => item.kind === (checking ? 'check' : 'assistance'))!;
+  firstReads.set(this, { fixture, workId: work.id, checking });
+  assert.equal(work.localOperations?.length ?? 0, 0);
+  await mkdir(join(source, '.tmp'), { recursive: true });
+  await writeFile(join(source, 'first.md'), '交接原文一');
+  await writeFile(join(source, 'second.md'), '交接原文二');
+  await writeFile(join(source, '.tmp', 'private.md'), privateBody);
+});
+
+When('该成员首先查读一份交接文档，主工作区更新后再查读另一份文档及私有文件', async function (this: SpecWorld) {
+  const { fixture, workId, checking } = firstReads.get(this)!;
+  fixture.beforeModelResponse = async (_request, index) => {
+    if (index === 1) await writeFile(join(fixture.source, 'second.md'), '首次查读后写入的新正文');
+  };
+  fixture.replies.push(readWorkspace('first.md'), readWorkspace('second.md'), readWorkspace('.tmp/private.md'),
+    checking ? { type: 'check', passed: true, gaps: [] } : { type: 'answer', text: '已核对两份文件。' });
+  assert(await fixture.runner().runOne(fixture.h.room, fixture.h.task, workId));
+});
+
+Then('两次交接正文均应来自首次读取时的副本，私有文件读取失败且不透露正文', function (this: SpecWorld) {
+  const { fixture, workId } = firstReads.get(this)!;
+  const ops = fixture.h.context().intents.find(work => work.id === workId)!.localOperations!;
+  assert.deepEqual(ops.map(op => op.action.type), ['readWorkspaceText', 'readWorkspaceText', 'readWorkspaceText']);
+  assert.equal(ops[0]!.result?.code, 'WORKSPACE_TEXT_PAGE');
+  assert.deepEqual(ops.slice(0, 2).map(op => op.result?.data.stdout), ['交接原文一', '交接原文二']);
+  assert.equal(ops[2]!.result?.ok, false);
+  assert(!JSON.stringify(fixture.requests).includes(privateBody));
+  assert(!JSON.stringify(ops).includes(privateBody));
+});
+
+const interruptedReads = new WeakMap<SpecWorld, { fixture: LocalFixture; operationId: string; copyKey: string }>();
+After({ tags: '@BT_L221' }, async function (this: SpecWorld) { await interruptedReads.get(this)?.fixture.close(); });
+
+Given('核检员已冻结工作副本，正文读取中断后经核对尚未执行', async function (this: SpecWorld) {
+  const fixture = await LocalFixture.create('方案师', true);
+  const { h, runtime } = fixture;
+  const owner = h.claim('owner');
+  assert(h.event({ type: 'DELIVER', workId: owner.id, fence: owner, text: '请核对文件。', artifactIds: [] }).ok);
+  const check = h.claim('check');
+  assert(h.engine.beginExecution(h.room, h.task, check));
+  const action = { type: 'readWorkspaceText', path: 'source.txt' } as const;
+  const namespace = h.engine.localNamespace(h.room, h.task);
+  const policy = runtime.resourcePolicy(check, action, namespace)!;
+  const op = h.engine.requestLocal(h.room, h.task, check.id, check.attempt, action, [], runtime.workspaceId(check, namespace), policy);
+  const copyKey = policy.resourceLeases.find(lease => lease.phase === 'prepare')!.key;
+  interruptedReads.set(this, { fixture, operationId: op.id, copyKey });
+  const claim = h.engine.claimLocal(h.room, h.task, check.id, op.id, check.attempt);
+  assert(claim.response.ok && claim.operation?.sessionId);
+  const identity = { intentId: check.id, operationId: op.id, sessionId: claim.operation.sessionId };
+  const controller = new AbortController();
+  await assert.rejects(runtime.execute(check, claim.operation, controller.signal, () => {}, undefined, undefined, metadata => {
+    assert(h.event({ type: 'LOCAL_PREPARED', ...identity, ...metadata, fence: check }).ok);
+    controller.abort();
+  }), { name: 'AbortError' });
+  assert(h.event({ type: 'LOCAL_RESULT', ...identity, result: { ok: false, code: 'interrupted', data: {} }, settled: false, effectsKnown: false }).ok);
+  assert(h.event({ type: 'LOCAL_RECONCILE', ...identity, resolution: 'notStarted', detail: '读取文件前已中断。' }).ok);
+});
+
+When('主工作区更新，另一读取持有同一副本的租约', async function (this: SpecWorld) {
+  const { fixture, copyKey } = interruptedReads.get(this)!;
+  await writeFile(join(fixture.source, 'source.txt'), '更新后的正文');
+  fixture.h.store.transact('reader', tx => assert(tx.acquireResources!([{ key: copyKey, mode: 'read', phase: 'execute' }], 'reader')));
+});
+
+Then('重新领取应等待已有读取释放，随后应能查读原先冻结的正文', async function (this: SpecWorld) {
+  const { fixture, operationId, copyKey } = interruptedReads.get(this)!;
+  const { h, runtime } = fixture;
+  const check = h.claim('check');
+  assert(h.engine.beginExecution(h.room, h.task, check));
+  const claim = () => h.engine.claimLocal(h.room, h.task, check.id, operationId, check.attempt);
+  assert.equal(claim().response.code, 'WORKSPACE_BUSY');
+  h.store.transact('reader', tx => tx.releaseResources!([copyKey], 'reader'));
+  const { response, operation } = claim();
+  assert(response.ok && operation?.sessionId);
+  const identity = { intentId: check.id, operationId, sessionId: operation.sessionId };
+  const read = await runtime.execute(check, operation, new AbortController().signal, () => {}, undefined, undefined, metadata => {
+    assert(h.event({ type: 'LOCAL_PREPARED', ...identity, ...metadata, fence: check }).ok);
+  });
+  assert(h.event({ type: 'LOCAL_RESULT', ...identity, ...read }).ok);
+  assert.equal(read.result.code, 'WORKSPACE_TEXT_PAGE');
+  assert.equal(read.result.data.stdout, 'authoritative');
+});

@@ -31,6 +31,8 @@ export interface LocalMessage { role: 'user' | 'assistant'; content: string }
 export interface LocalToolResult { ok: boolean; code: string; data: Record<string, unknown> }
 export interface CapturedCliArtifact { path: string; content: string; sha256: string }
 export const cliArtifactMaxBytes = 1024 * 1024;
+/** These components are omitted from the workspace manifest, including at nested paths. */
+export const excludedWorkspacePath = /(?:^|\/)(?:\.git|\.home|\.tmp|\.squad-local|\.env(?:\.[^/]*)?|[^/]*\.sqlite(?:-[^/]*)?)(?:\/|$)/;
 export const evidenceArtifactSaveReady = 'EVIDENCE_ARTIFACT_SAVE_READY';
 type CliArtifactResult = { artifact?: CapturedCliArtifact };
 export interface LocalCheckpoint { messages: LocalMessage[]; nextOperation: number; pendingOperationId?: string }
@@ -144,7 +146,7 @@ export function localActionProblems(value: unknown): string[] {
     case 'readEvidence': invalid = invalidFields({ sourceOperationId: text(a.sourceOperationId, limits.receiptIdMaxLength), stream: a.stream === 'stdout' || a.stream === 'stderr',
       cursor: a.cursor === undefined || a.cursor === null || typeof a.cursor === 'string' && limits.evidenceCursor.test(a.cursor),
       position: a.position === undefined || a.position === 'next' && a.cursor === undefined }); break;
-    case 'readWorkspaceText': invalid = invalidFields({ path: validCliArtifactPath(a.path),
+    case 'readWorkspaceText': invalid = invalidFields({ path: validWorkspaceRelativePath(a.path),
       start: a.start === undefined || Number.isSafeInteger(a.start) && Number(a.start) >= 0,
       end: a.end === undefined || Number.isSafeInteger(a.end) && Number(a.end) >= Number(a.start ?? 0) }); break;
     case 'saveEvidenceArtifact': invalid = invalidFields({ sourceEvidenceId: text(a.sourceEvidenceId, limits.receiptIdMaxLength),
@@ -158,14 +160,14 @@ export function localActionProblems(value: unknown): string[] {
         && a.args.every(v => typeof v === 'string' && v.length <= limits.argMaxLength && !v.includes('\0')),
       cwd: optional('cwd'), skillId: optional('skillId'), reason: a.execution === 'host' ? text(a.reason, limits.hostReasonMaxLength) : optional('reason'),
       stdin: a.stdin === undefined || validCliStdin(a.stdin), execution: a.execution === undefined || a.execution === 'sandbox' || a.execution === 'host',
-      artifactPath: a.artifactPath === undefined || validCliArtifactPath(a.artifactPath),
+      artifactPath: a.artifactPath === undefined || validWorkspaceRelativePath(a.artifactPath) && !excludedWorkspacePath.test(a.artifactPath),
       timeoutMs: a.timeoutMs === undefined || Number.isSafeInteger(a.timeoutMs) && Number(a.timeoutMs) > 0 && Number(a.timeoutMs) <= maximumTimeoutMs }); break;
     default: return ['type'];
   }
   if (unknownFields) invalid.push('additionalProperties');
   return invalid;
 }
-function validCliArtifactPath(path: unknown): path is string {
+function validWorkspaceRelativePath(path: unknown): path is string {
   return typeof path === 'string' && path.length <= localActionConstraints.pathMaxLength && !/[\\:\x00-\x1f\x7f]/.test(path)
     && path.split('/').every(part => part.trim() && part !== '.' && part !== '..');
 }
@@ -175,7 +177,7 @@ function cliArtifactResultProblem(op: LocalOperation, event: Extract<LocalEvent,
   if (artifact === undefined) return null;
   return op.action.type === 'runCli' && op.action.artifactPath !== undefined && op.startedAt !== undefined
     && event.result?.ok && (event.type === 'LOCAL_RESULT' ? event.settled && event.effectsKnown : event.resolution === 'receipt')
-    && artifact && artifact.path === op.action.artifactPath && /^[a-f0-9]{64}$/.test(artifact.sha256)
+    && artifact && artifact.path === op.action.artifactPath && !excludedWorkspacePath.test(artifact.path) && /^[a-f0-9]{64}$/.test(artifact.sha256)
     && typeof artifact.content === 'string' && artifact.content.trim().length > 0
     && new TextEncoder().encode(artifact.content).length <= cliArtifactMaxBytes ? null : 'INVALID_CLI_ARTIFACT';
 }
@@ -223,10 +225,11 @@ export const localWorkspaceWaiting = (work: Intent) => work.localOperations?.som
 export const taskResourceWaiting = (c: TaskContext) => !c.stopped && c.outcome === null && c.intents.some(work => work.kind !== 'cancel'
   && work.epoch === c.epoch && work.goalVersion === c.goalVersion && ['pending', 'inflight'].includes(work.status) && localWorkspaceWaiting(work));
 export function heldLocalResourceLeases(op: LocalOperation): ResourceLease[] {
-  return op.resourceLeases?.filter(lease => lease.phase === 'execute' || op.preparedAt === undefined)
+  // A requeued attempt may still carry the preceding attempt's preparation receipt.
+  return op.resourceLeases?.filter(lease => op.status === 'queued' || op.preparedAt === undefined || lease.phase === 'execute')
     ?? (op.workspaceId ? [{ key: op.workspaceId, mode: 'write', phase: 'execute' }] : []);
 }
-function resourcePlanProblem(event: Extract<LocalEvent, { type: 'LOCAL_REQUEST' }>): string | null {
+function resourcePlanProblem(event: Extract<LocalEvent, { type: 'LOCAL_REQUEST' }>, work: Intent): string | null {
   const workspaceRead = event.action.type === 'readWorkspaceText';
   if (!workspaceRead && event.resourceLeases === undefined && event.conflictKey === undefined) return null;
   if (!['runCli', 'verifyWorkspace', 'readWorkspaceText'].includes(event.action.type) || !event.workspaceId || !event.conflictKey?.trim()
@@ -235,11 +238,16 @@ function resourcePlanProblem(event: Extract<LocalEvent, { type: 'LOCAL_REQUEST' 
     && !lease.key.includes('\0') && ['read', 'write'].includes(lease.mode) && ['prepare', 'execute'].includes(lease.phase))
     || new Set(event.resourceLeases.map(lease => `${lease.key}:${lease.phase}`)).size !== event.resourceLeases.length
     || !event.resourceLeases.some(lease => lease.key === event.conflictKey && lease.phase === 'execute')) return 'INVALID_LOCAL_RESOURCES';
-  if (event.resourceLeases.some(lease => lease.phase === 'prepare')
-    && (event.action.type !== 'runCli' || event.action.execution === 'host')) return 'INVALID_LOCAL_RESOURCES';
-  if (workspaceRead && (event.conflictKey !== event.workspaceId || event.resourceLeases.some(lease => lease.mode !== 'read')
-    || !event.resourceLeases.some(lease => lease.key === unconfinedEffectsKey)))
-    return 'INVALID_LOCAL_RESOURCES';
+  const preparation = event.resourceLeases.filter(lease => lease.phase === 'prepare');
+  if (workspaceRead) {
+    const reads = event.resourceLeases.filter(lease => lease.phase === 'execute');
+    if (event.conflictKey !== event.workspaceId || reads.some(lease => lease.mode !== 'read')
+      || !reads.some(lease => lease.key === unconfinedEffectsKey)) return 'INVALID_LOCAL_RESOURCES';
+    const copy = preparation[0];
+    if (copy && (preparation.length !== 1 || (work.kind !== 'check' && !work.discussionId)
+      || copy.mode !== 'write' || copy.key === event.workspaceId || copy.key === unconfinedEffectsKey
+      || !reads.some(lease => lease.key === copy.key))) return 'INVALID_LOCAL_RESOURCES';
+  } else if (preparation.length && (event.action.type !== 'runCli' || event.action.execution === 'host')) return 'INVALID_LOCAL_RESOURCES';
   return null;
 }
 export function hostRetryMemberAllowed(config: TeamConfig, source: Intent): boolean {
@@ -332,7 +340,7 @@ export function localEventProblem(c: TaskContext, e: TaskEvent, budget: (work: I
       if (isSavedRead(event.action) && event.workspaceId !== undefined) return 'INVALID_LOCAL_REQUEST';
       if (event.action.type === 'verifyWorkspace' && work.kind !== 'check') return 'WORKSPACE_VALIDATION_NOT_ALLOWED';
       if (['runCli', 'verifyWorkspace', 'readWorkspaceText'].includes(event.action.type) && !event.workspaceId) return 'WORKSPACE_REQUIRED';
-      return resourcePlanProblem(event) ?? verificationActionProblem(work, event.action, event.workspaceId);
+      return resourcePlanProblem(event, work) ?? verificationActionProblem(work, event.action, event.workspaceId);
     case 'LOCAL_REJECTED':
       return op?.status === 'queued' && op.parentAttempt === event.parentAttempt && event.result?.ok === false ? null : 'LOCAL_NOT_QUEUED';
     case 'LOCAL_CLAIM': {
