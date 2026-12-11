@@ -7,7 +7,7 @@ import { activeHelp, allInflight, d, discussionActive, fresh, hasOrdinary, incom
 import { localPhysicalPending } from '../local-operation.js';
 import { ownerWebRecoveryExhausted } from './tool-recovery.js';
 import { helpResultContinuesReview, nextReviewer, reviewCanDispatch, savedHelpResult } from './assistance.js';
-import { canCoordinateIncompleteDelivery, checkDisposition, deliveryInterruptionPending, deliverySubmissionProblem, isBoundedCheck, needsCheckRecoveryRetry, recoveryCheckExhausted, settlingDeliveryCheck } from './delivery.js';
+import { canCoordinateIncompleteDelivery, checkDisposition, deliveryInterruptionPending, deliverySubmissionProblem, isBoundedCheck, needsCheckRecoveryRetry, publicationCheckForTechnicalRetry, recoveryCheckExhausted, settlingDeliveryCheck } from './delivery.js';
 import { canRetryDeliveryCheck, canRetryWork } from './budget.js';
 import { reviewsCollaborativePublication } from './publication-review.js';
 
@@ -147,7 +147,7 @@ export const taskGuards = {
     claimHelp: args => valid(args) && args.context.intents.some(i => i.id === (args.event.type === 'CLAIM' ? args.event.intentId : '') && i.kind === 'assistance' && !i.discussionId),
     claimFacilitator: args => valid(args) && args.context.intents.some(i => i.id === (args.event.type === 'CLAIM' ? args.event.intentId : '') && i.kind === 'facilitator' && !i.discussionId),
     claimCheck: args => valid(args) && args.context.intents.find(i => i.id === (args.event.type === 'CLAIM' ? args.event.intentId : ''))?.kind === 'check',
-    retryDeliveryCheck: args => args.event.type === 'CONTINUE' && args.event.retryCheck === true && valid(args),
+    retryDeliveryCheck: args => args.event.type === 'CONTINUE' && (args.event.retryCheck === true || !!publicationCheckForTechnicalRetry(args.context)) && valid(args),
     claimCheckUnavailable: ({ context, event }) => event.type === 'CLAIM'
       && context.intents.some(work => work.id === event.intentId && isBoundedCheck(work))
       && ['CHECK_BUDGET_EXHAUSTED', 'WORK_EXPIRED'].includes(permissionProblem(context, event) ?? ''),

@@ -172,3 +172,12 @@ export function resultAggregationHandoff(c: TaskContext) {
   return { ...taskMaterial(c, round), resultAggregation: 'owner', groups, partitions: originalPartitions(c, round),
     ...(c.sourceArtifact ? { sourceArtifact: c.sourceArtifact } : {}), artifacts: [] };
 }
+
+/** A manual continuation advances the epoch. Reuse only the group material given to the author of this draft. */
+export function submittedResultAggregation(c: TaskContext) {
+  const author = c.intents.find(work => work.id === c.candidate?.workId && work.kind === 'owner' && work.goalVersion === c.goalVersion);
+  if (author?.payload.resultAggregation !== 'owner') return undefined;
+  const { goal, request, synthesis, inputIntents, groups, partitions, sourceArtifact } = author.payload;
+  return { goal, request, synthesis, inputIntents, resultAggregation: 'owner', groups, partitions,
+    ...(sourceArtifact ? { sourceArtifact } : {}), artifacts: [] };
+}

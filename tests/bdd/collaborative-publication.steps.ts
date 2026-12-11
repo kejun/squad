@@ -7,7 +7,8 @@ import { publicationIds } from '../../src/task/delivery.js';
 import { OpenAICompatibleAdapter, WorkRunner } from '../../src/index.js';
 import { WebService } from '../../src/web/service.js';
 import { AssistanceRetry, assistanceRetrySubmission } from '../../web/src/AssistanceRetry.js';
-import { CollaborativePublicationModel } from '../collaborative-publication-model-fixture.js';
+import { advancePastPublicationFinding, assertPublicationFindingIsolated, CollaborativePublicationModel, firstPublicationFinding } from '../collaborative-publication-model-fixture.js';
+import { createPublicationContinuationHost } from '../publication-technical-continuation-fixture.js';
 import { InputIntentFixture, intentConfig } from '../input-intent-fixture.js';
 import { mapIntent } from '../map-reduce-fixture.js';
 import { modelResponse } from '../model-regeneration-fixture.js';
@@ -18,6 +19,9 @@ const combined = '用甲乙来源的实际发现整理的成稿。';
 const guide = { name: 'guide.md', content: combined };
 const fixtures = new WeakMap<SpecWorld, InputIntentFixture>();
 const models = new WeakMap<SpecWorld, CollaborativePublicationModel>();
+const priorFindings = new WeakMap<SpecWorld, ReturnType<typeof firstPublicationFinding>>();
+type PublicationHost = Awaited<ReturnType<typeof createPublicationContinuationHost>>;
+const technicalCases = new WeakMap<SpecWorld, { host: PublicationHost; response?: Awaited<ReturnType<PublicationHost['continueTask']>> }>();
 const retryRooms = new WeakMap<SpecWorld, { service: WebService; room: string; task: string }>();
 const fixture = (world: SpecWorld) => fixtures.get(world)!;
 const model = (world: SpecWorld) => models.get(world)!;
@@ -107,6 +111,60 @@ Then('群聊应显示请求状态和原重试入口，后台应保留实际分�
 After(async function (this: SpecWorld) {
   fixtures.get(this)?.close();
   await retryRooms.get(this)?.service.close();
+  await technicalCases.get(this)?.host.close();
+});
+
+Given('某份协作稿曾因一项实质问题退回主笔', function (this: SpecWorld) {
+  priorFindings.set(this, firstPublicationFinding());
+});
+
+When('工作推进到「{word}」且旧稿的核检意见迟到', function (this: SpecWorld, progress: string) {
+  assert(['已提交新候选', '已换目标'].includes(progress));
+  const { run, check } = priorFindings.get(this)!;
+  advancePastPublicationFinding(run, check, progress === '已换目标');
+});
+
+Then('应拒绝旧意见并「{word}」', function (this: SpecWorld, outcome: string) {
+  assert(['继续核检新候选', '按新目标处理且不沿用旧意见'].includes(outcome));
+  const { run, check } = priorFindings.get(this)!;
+  assertPublicationFindingIsolated(run, check, outcome === '按新目标处理且不沿用旧意见');
+});
+
+Given('当前协作发布核检仅留下已记录的技术故障且「{word}」', async function (this: SpecWorld, budget: string) {
+  assert(['检查额度充足', '检查额度耗尽'].includes(budget));
+  const host = await createPublicationContinuationHost(budget === '检查额度充足' ? 3 : 1);
+  technicalCases.set(this, { host });
+  const review = host.before.intents.filter(work => work.kind === 'check').at(-1)!;
+  assert.equal(review.payload.publicationReview, true);
+  assert.equal(review.criteriaResults, undefined);
+  assert.equal(host.before.candidate!.deliveryIssue?.code, 'INVALID_TOOL_REQUEST');
+});
+
+When('用户点击继续这份尚无判定的协作稿', async function (this: SpecWorld) {
+  const test = technicalCases.get(this)!;
+  test.response = await test.host.continueTask();
+});
+
+Then('系统应「{word}」并保留原候选和文件', async function (this: SpecWorld, result: string) {
+  const { host, response } = technicalCases.get(this)!;
+  if (result === '同版本重新核检') {
+    assert.equal(response?.status, 200);
+    const end = await host.waitForOutcome('complete');
+    assert.equal(end.publishedDelivery?.revision, host.before.candidate!.revision);
+    assert.deepEqual(end.publishedDelivery?.artifactIds, host.before.candidate!.artifactIds);
+    assert.equal(end.intents.filter(work => work.kind === 'check').length, 2);
+  } else {
+    assert.equal(result, '说明缺少检查额度');
+    assert.equal(response?.data.code, 'CHECK_BUDGET_EXHAUSTED');
+    assert.equal(host.state().outcome, 'partial');
+    assert.deepEqual(host.state().intents, host.before.intents);
+    assert.deepEqual(host.state().usage, host.before.usage);
+  }
+  const context = host.state();
+  assert.equal(context.candidate?.text, host.before.candidate!.text);
+  assert.equal(context.candidate?.revision, host.before.candidate!.revision);
+  assert.deepEqual(context.artifacts, host.before.artifacts);
+  assert.equal(context.intents.filter(work => work.kind === 'owner').length, host.before.intents.filter(work => work.kind === 'owner').length);
 });
 
 Given('启用协作成稿核检且用户明确要求随成稿提供成员分工说明', function (this: SpecWorld) {

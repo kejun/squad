@@ -1,25 +1,27 @@
 import { processingWindow, workInCleanup, freezeIncomplete, adoptCleanup, taskHumanGate, settleRepairCoordination } from './resilience.js';
 import { cancelHostRetries } from '../host-retry.js';
 import { settleDeliveryCycle } from './delivery-cycle.js';
-import { type ArtifactDraft, type Intent, type TaskContext, type TaskEvent } from '../types.js';
+import { type ArtifactDraft, type Candidate, type Intent, type TaskContext, type TaskEvent } from '../types.js';
 import { compactMessage, isLongResult } from '../presentation.js';
 import { renderSourceItems } from '../source-items.js';
 import { capabilities, completeProblem, discussionActive, fence, unresolvedInput } from './facts.js';
-import { currentDeliveryCheck, documentIdentity } from './delivery.js';
+import { currentDeliveryCheck, documentIdentity, onlyUnverifiedAfterToolFailure } from './delivery.js';
 import { resolveModel } from '../model-config.js';
 import { assignedEvidenceRefs, inheritEvidencePages, previousEvidenceOwner } from './evidence.js';
-import { corpusBodiesExceedPage, hierarchicalSummaryPending, summaryHandoffPayload, summaryTop } from './hierarchical-summary.js';
+import { artifactIndex, corpusBodiesExceedPage, hierarchicalSummaryPending, summaryHandoffPayload, summaryTop } from './hierarchical-summary.js';
 import { cancelLocalOperations, localEnabled, localPhysicalPending } from '../local-operation.js';
-import { resultAggregationHandoff } from './result-aggregation.js';
+import { resultAggregationHandoff, submittedResultAggregation } from './result-aggregation.js';
 import { stageOwnerContext } from './stages.js';
 import { resourceAcquisitionProblem } from '../resource-acquisition.js';
 import { inheritClosedReadScope } from './read-progress.js';
-import { awaitsPublicationReview, unpublishedCollaborationNotice } from './publication-review.js';
+import { awaitsPublicationReview, collaborationArtifacts, unpublishedCollaborationNotice } from './publication-review.js';
 
 export function message(c: TaskContext, e: TaskEvent, author: string, text: string, kind: TaskContext['messages'][number]['kind'], extra: Partial<TaskContext['messages'][number]> = {}, summary?: string) {
   const shown = kind === 'user' ? text : compactMessage(text, summary);
-  c.messages.push({ id: `${c.taskId}:message:${c.nextSeq++}`, taskId: c.taskId, at: e.at, author, text: shown, kind,
-    ...(shown === text ? {} : { detailText: text }), ...(e.workId ? { workId: e.workId } : {}), ...extra });
+  const record = { id: `${c.taskId}:message:${c.nextSeq++}`, taskId: c.taskId, at: e.at, author, text: shown, kind,
+    ...(shown === text ? {} : { detailText: text }), ...(e.workId ? { workId: e.workId } : {}), ...extra };
+  c.messages.push(record);
+  return record.id;
 }
 
 export function saveReports(c: TaskContext, e: TaskEvent, text: string, author: string, drafts: ArtifactDraft[] = []): string[] {
@@ -112,7 +114,8 @@ export function owner(c: TaskContext, e: TaskEvent, payload: Record<string, unkn
   const onSummaryPath = !!c.discussion?.mapReduce?.summaryLayer;
   const summaryPayload = top && (payload.summaryHandoff || onSummaryPath) ? summaryHandoffPayload(c, top) : undefined;
   if (!summaryPayload && onSummaryPath && corpusBodiesExceedPage(c)) return;
-  const aggregatePayload = summaryPayload ?? (!c.discussion?.stage || payload.stageHandoff ? resultAggregationHandoff(c) : undefined);
+  const aggregatePayload = summaryPayload ?? (!c.discussion?.stage || payload.stageHandoff ? resultAggregationHandoff(c) : undefined)
+    ?? (payload.publicationReviewHandoff ? submittedResultAggregation(c) : undefined);
   const priorAssistance = c.config.reviewCollaborativeDelivery ? c.assists.filter(help => !help.reviewId && help.consumed
     && help.goalVersion === c.goalVersion && (summaryPayload || help.id !== payload.requestId)
     && (help.status === 'success' || help.status === 'partial'))
@@ -120,17 +123,23 @@ export function owner(c: TaskContext, e: TaskEvent, payload: Record<string, unkn
   const assistanceInput = priorAssistance.length ? { priorAssistance } : {};
   const stage = stageOwnerContext(c);
   const artifacts = deliveryArtifacts(c, Array.isArray(payload.artifactIds) ? payload.artifactIds as string[] : []);
+  const revision = payload.publicationReviewHandoff ? {
+    ...payload, candidate: structuredClone(c.candidate),
+    ...(aggregatePayload ? { artifacts: artifacts.artifacts.filter(artifact => artifact.goalVersion === c.goalVersion)
+      .map(artifact => ({ ...artifactIndex(artifact), name: artifact.name })) } : {}),
+  } : undefined;
   if (stage.stageProgress) {
     const stagedIds = new Set(stage.stageProgress.results.flatMap(result => result.artifactIds));
     artifacts.artifacts = artifacts.artifacts.filter(artifact => !stagedIds.has(artifact.id));
   }
   // Pending instructions are superseded, not executed in parallel.
   for (const i of c.intents) if (i.kind === 'owner' && i.status === 'pending') i.status = 'cancelled';
-  const work = intent(c, e.at, 'owner', c.owner, aggregatePayload
+  const assignment = aggregatePayload
     ? { ...(summaryPayload ? {} : payload), ...aggregatePayload, ...stage, ...assistanceInput, inputs: c.inputs.filter(note => note.applied) }
     : { ...payload, goal: c.goal, inputs: c.inputs.filter(n => n.applied),
       board: c.board, ...artifacts, ...stage, ...assistanceInput, repeat: c.repeat, ...conversationInput(c),
-      capabilities: capabilities(c), roster: c.config.bots.map(b => ({ id: b.id, name: b.name, instructions: b.instructions, tools: b.tools })) });
+      capabilities: capabilities(c), roster: c.config.bots.map(b => ({ id: b.id, name: b.name, instructions: b.instructions, tools: b.tools })) };
+  const work = intent(c, e.at, 'owner', c.owner, { ...assignment, ...revision });
   c.nextCheckAt = e.at + c.config.limits.progressIntervalMs;
   return work;
 }
@@ -140,6 +149,22 @@ export function ownerWithEvidenceHandoff(c: TaskContext, e: TaskEvent, payload: 
   const work = owner(c, e, payload);
   if (work && !work.payload.resultAggregation) inheritEvidencePages(c, work, previousOwner, predecessor);
   return work;
+}
+
+export function ownerAfterPublicationReview(c: TaskContext, e: TaskEvent, payload: Record<string, unknown>, userMessageId?: string) {
+  const candidate = c.candidate;
+  const check = candidate?.revision && candidate.goalVersion === c.goalVersion ? [...c.intents].reverse().find(work =>
+    work.kind === 'check' && work.payload.publicationReview === true && work.goalVersion === c.goalVersion
+    && (work.payload.candidate as Candidate | undefined)?.revision === candidate.revision
+    && work.criteriaResults?.length && !onlyUnverifiedAfterToolFailure(work, work.criteriaResults)) : undefined;
+  if (!check?.criteriaResults?.some(item => item.status !== 'passed') || !candidate) {
+    return ownerWithEvidenceHandoff(c, e, payload);
+  }
+  return ownerWithEvidenceHandoff(c, e, { ...payload, artifactIds: [...collaborationArtifacts(c)],
+    ...(userMessageId ? { publicationRevisionInputId: userMessageId } : {}),
+    publicationReviewHandoff: { candidateRevision: candidate.revision, criteriaResults: structuredClone(check.criteriaResults),
+      ...(e.type === 'CONTINUE' && e.text?.trim() ? { userRequest: e.text } : {}) },
+  });
 }
 
 /** A coordinator may resume the original, settled local-tool conversation. Its
