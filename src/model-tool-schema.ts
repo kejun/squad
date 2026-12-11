@@ -1,7 +1,7 @@
 import type { z } from 'zod';
 import { maximumTimeoutMs } from './budget-defaults.js';
 import { checkSourceConstraints } from './check-model-input.js';
-import { localActionConstraints } from './local-operation.js';
+import { excludedWorkspacePath, localActionConstraints } from './local-operation.js';
 import type { localGatewayActions, ownerLocalGatewayActions } from './model-tool-inventory.js';
 import { webToolConstraints } from './web-tools.js';
 import { toolPurposeMaxLength } from './tool-call-purpose.js';
@@ -12,6 +12,7 @@ export const describeToolName = 'system.describeTool';
 export const toolNameMaxLength = 128;
 export const evidenceCursorInstructions = 'Prefer position: next and omit cursor. The host picks the first unread page for the selected source and stream. For a legacy cursor, copy an exact saved nextCursor from the latest page or the current nextUnreadCursor. Send cursor: null only to query progress.';
 export const cliStdinInstructions = 'Omit stdin or provide an object with only path, the relative path of an existing file in the task workspace. Absolute paths, backslashes and parent components are invalid.';
+export const cliArtifactPathInstructions = 'Declare the ordinary workspace-relative path of a UTF-8 text file this command creates or modifies. Use no empty, dot or parent components. The manifest skips .tmp, .home, .git, .squad-local, .env, .env.* and names ending in .sqlite or containing .sqlite- at any depth. Omit artifactPath for temporary or stdout-only output. If this command writes the requested deliverable to scratch, keep its arguments, omit artifactPath, then use a separate authorized command to copy the deliverable to an ordinary path and declare that destination.';
 const savedCursorInstructions = 'Omit cursor on the first read. Copy a non-null nextCursor exactly, and stop when it is null.';
 
 function object(properties: Record<string, JsonSchemaObject>, required: string[]): JsonSchemaObject {
@@ -84,7 +85,7 @@ const inputsByAction = {
         description: cliStdinInstructions },
       artifactPath: { type: 'string', maxLength: limits.pathMaxLength,
         pattern: '^' + artifactSegment + '(?:/' + artifactSegment + ')*$',
-        description: 'Declare only a file this command creates or modifies. Use a workspace-relative path with no empty, dot or parent components. Omit for stdout-only commands.' },
+        not: { pattern: excludedWorkspacePath.source }, description: cliArtifactPathInstructions },
     }, ['executable', 'args']),
     if: { properties: { execution: { const: 'host' } }, required: ['execution'] },
     then: { required: ['reason'], properties: { reason: { maxLength: limits.hostReasonMaxLength } } },
@@ -103,7 +104,7 @@ const inputsByAction = {
   findSkills: object({ query: { type: 'string', pattern: /\S/.source } }, ['query']),
   readCheckSource: object({
     sourceId: localText(checkSourceConstraints.sourceIdMaxLength),
-    stream: { enum: [...checkSourceConstraints.streams] },
+    stream: { enum: [...checkSourceConstraints.streams], description: 'Omit to read stdout for evidence receipts and verification, or content for references, reviews and background artifacts.' },
     cursor: savedCursor(checkSourceConstraints.cursor),
   }, ['sourceId']),
   describeTool: object({ name: selector }, ['name']),

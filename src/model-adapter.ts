@@ -6,7 +6,7 @@ import { projectModelToolResults } from './receipt-projection.js';
 import { planningDiscoveryMessage } from './planning-tool-discovery.js';
 import { serializeModelInventory } from './model-inventory-format.js';
 import { builtinGatewayAction, localGatewayActions, modelToolInventory, ownerLocalGatewayActions, selectedToolMetadataChanged } from './model-tool-inventory.js';
-import { cliDescriptionInputProblems, cliStdinInstructions, describeToolName, evidenceCursorInstructions, isToolDescriptionInput, toolInputsSchema,
+import { cliArtifactPathInstructions, cliDescriptionInputProblems, cliStdinInstructions, describeToolName, evidenceCursorInstructions, isToolDescriptionInput, toolInputsSchema,
   toolInvocationSchema, toolNameMaxLength, toolOutputSchema, type JsonSchemaObject } from './model-tool-schema.js';
 import type { CliDescriptionInput } from './cli-discovery-usage.js';
 import { workOutputSchema } from './model-work-output-schema.js';
@@ -83,7 +83,7 @@ const toolFieldRequirements: FieldRequirements = {
   cwd: 'Omit cwd or provide a nonempty workspace or allowed directory reference.',
   reason: 'For host execution provide a concrete reason of at most 1000 characters.',
   stdin: cliStdinInstructions,
-  artifactPath: 'Use a workspace-relative file path without empty, dot, or parent components, or omit it.',
+  artifactPath: cliArtifactPathInstructions,
   sourceEvidenceId: 'Copy the exact saved verified acquisition ID.',
   expectedContentHash: 'Copy the saved verified acquisition content hash exactly as provided.',
   timeoutMs: `Omit timeoutMs or provide a whole number of milliseconds from 1 to ${maximumTimeoutMs}.`,

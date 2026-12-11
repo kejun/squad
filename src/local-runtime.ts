@@ -17,8 +17,8 @@ import { release } from 'node:os';
 import type { HostAcquisition, ResourceIdentity } from './resource-acquisition.js';
 import { RuntimeOwnership, type ClaimedRuntimeCleanup, type RoomCleanupInput } from './runtime-ownership.js';
 import type { RuntimeCleanupInventory } from './room-deletion.machine.js';
-import { resolveLocalResourcePolicy } from './local-resource-policy.js';
-import type { LocalAction } from './local-operation.js';
+import { localExecutionLeases, resolveLocalResourcePolicy } from './local-resource-policy.js';
+import { heldLocalResourceLeases, type LocalAction } from './local-operation.js';
 import { publishObservation } from './measurement.js';
 import { createHash, randomUUID } from 'node:crypto';
 import { constants, createReadStream } from 'node:fs';
@@ -26,7 +26,7 @@ import { chmod, copyFile, lstat, mkdir, open, readFile, readdir, realpath, rm, s
 import { dirname, isAbsolute, join, relative, resolve } from 'node:path';
 import type { Intent, TaskContext, TeamConfig } from './types.js';
 import { attachCapturedEvidence, workspaceTextReceipt } from './evidence-reader.js';
-import { cliArtifactMaxBytes, hostApprovalLifetimeMs, hostReadAuthorization, type CapturedCliArtifact, type HostApproval, type HostCommandPlan, type LocalOperation, type LocalStartedMetadata, type LocalToolResult, type SkillBinding } from './local-operation.js';
+import { cliArtifactMaxBytes, excludedWorkspacePath, hostApprovalLifetimeMs, hostReadAuthorization, type CapturedCliArtifact, type HostApproval, type HostCommandPlan, type LocalOperation, type LocalStartedMetadata, type LocalToolResult, type SkillBinding } from './local-operation.js';
 import { digest, LocalToolError, within, type RegistryOptions, type SkillPage } from './local-skills.js';
 import type { ResidentCatalog } from './skill-gateway.js';
 import { CliJournal, cliSearchPath, executableObservation, hostCliEnvironment, hostIdentity, identityAlive, minimalCliEnvironment, processIdentity, resolveExecutable, runProcess, SandboxCliBackend, type CliBackend, type CliCompletion } from './local-cli.js';
@@ -60,8 +60,6 @@ async function executableDigest(path: string, signal: AbortSignal): Promise<stri
   return hash.digest('hex');
 }
 export interface LocalExecution extends CliCompletion { workspaceRevision?: string; isolated?: boolean; approval?: HostApproval }
-const secretName = (name: string) => name === '.git' || name === '.home' || name === '.tmp' || name === '.squad-local'
-  || name === '.env' || name.startsWith('.env.') || /\.sqlite(?:-|$)/.test(name);
 
 function cliReferenceText(text: string, budget: number): string {
   let end = 0;
@@ -397,6 +395,19 @@ export class LocalRuntime {
     entry.generation++; for (const done of [...entry.waiters]) done();
   }
   private copyPath(work: Intent, op: Pick<LocalOperation, 'namespace'>) { return join(this.options.dataRoot, 'copies', digest(`${op.namespace}:${work.id}`)); }
+  private async publishedWorkspaceCopy(work: Intent, op: LocalOperation): Promise<Workspace | undefined> {
+    const path = this.copyPath(work, op);
+    try {
+      const marker = JSON.parse(await readFile(`${path}.json`, 'utf8'));
+      if (marker?.workId === work.id && typeof marker.revision === 'string' && /^[a-f0-9]{64}$/.test(marker.revision)
+        && (await lstat(path)).isDirectory() && await realpath(path) === path) {
+        return { path, revision: marker.revision, isolated: true };
+      }
+    } catch (error) {
+      if (!(error instanceof SyntaxError) && (error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
+    }
+    return undefined;
+  }
   private async workspace(work: Intent, op: LocalOperation): Promise<Workspace> {
     if (op.workspaceId !== this.workspaceId(work, op.namespace)) throw new LocalToolError('WORKSPACE_IDENTITY_MISMATCH');
     if (work.kind !== 'check' && !work.discussionId) return this.prepareWorkspace(work, op);
@@ -407,21 +418,25 @@ export class LocalRuntime {
   }
   private async prepareWorkspace(work: Intent, op: LocalOperation): Promise<Workspace> {
     const root = this.sourceRoot ?? join(this.options.dataRoot, 'workspaces', op.namespace);
-    await mkdir(root, { recursive: true, mode: 0o700 });
     const isolated = work.kind === 'check' || !!work.discussionId;
-    const files = await workspaceManifest(root);
+    if (isolated) {
+      const published = await this.publishedWorkspaceCopy(work, op);
+      if (published) {
+        // The marker can survive a host exit before scratch preparation finishes.
+        await prepareScratch(published.path);
+        return published;
+      }
+    } else {
+      await mkdir(root, { recursive: true, mode: 0o700 });
+    }
+    // A task with no owner workspace yet has an empty source. Copy preparation holds only a read lease there.
+    const readSource = () => workspaceManifest(root, isolated && !this.sourceRoot);
+    const files = await readSource();
     const revision = sourceRevision(files);
     if (!isolated) { await prepareScratch(root); return { path: root, revision, isolated }; }
     const copy = this.copyPath(work, op);
     const marker = `${copy}.json`;
-    try {
-      const old = JSON.parse(await readFile(marker, 'utf8')) as { revision: string; workId: string };
-      if (old.workId === work.id && /^[a-f0-9]{64}$/.test(old.revision)) {
-        // The source marker can survive a host exit before scratch preparation finishes.
-        await prepareScratch(copy);
-        return { path: copy, revision: old.revision, isolated };
-      }
-    } catch { /* An unpublished copy is rebuilt before any command is launched. */ }
+    await rm(marker, { force: true });
     await rm(copy, { recursive: true, force: true }); await mkdir(copy, { recursive: true, mode: 0o700 });
     for (const file of files) {
       const target = join(copy, file.path); await mkdir(join(target, '..'), { recursive: true });
@@ -431,7 +446,7 @@ export class LocalRuntime {
       if (digest(await readFile(target)) !== file.hash) throw new LocalToolError('WORKSPACE_REVISION_CHANGED');
       await chmod(target, file.executable ? 0o755 : 0o644);
     }
-    if (JSON.stringify(await workspaceManifest(root)) !== JSON.stringify(files)) throw new LocalToolError('WORKSPACE_REVISION_CHANGED');
+    if (JSON.stringify(await readSource()) !== JSON.stringify(files)) throw new LocalToolError('WORKSPACE_REVISION_CHANGED');
     await writeFile(marker, JSON.stringify({ workId: work.id, revision }), { mode: 0o600 }); await prepareScratch(copy); if (work.kind === 'check') for (const dir of validationOutputs) await mkdir(join(copy, dir), { recursive: true });
     return { path: copy, revision, isolated };
   }
@@ -513,18 +528,35 @@ export class LocalRuntime {
         else if (action.type === 'readWorkspaceText') {
           if (op.workspaceId !== this.workspaceId(work, op.namespace)) throw new LocalToolError('WORKSPACE_IDENTITY_MISMATCH');
           const policy = this.resourcePolicy(work, action, op.namespace)!;
-          if (!policy.resourceLeases.every(required => op.resourceLeases?.some(lease =>
+          const held = heldLocalResourceLeases(op);
+          const preparing = held.some(lease => lease.phase === 'prepare');
+          const requiredLeases = preparing ? policy.resourceLeases : localExecutionLeases(policy.resourceLeases);
+          if (!requiredLeases.every(required => held.some(lease =>
             lease.key === required.key && lease.mode === required.mode && lease.phase === required.phase))) {
             throw new LocalToolError('WORKSPACE_READ_LEASE_REQUIRED');
           }
-          const root = work.kind === 'check' || work.discussionId ? this.copyPath(work, op) : op.workspaceId.slice('workspace:'.length);
+          let root = op.workspaceId.slice('workspace:'.length);
+          if (work.kind === 'check' || work.discussionId) {
+            if (preparing) {
+              if (!workspacePrepared) throw new LocalToolError('LOCAL_PREPARATION_CALLBACK_REQUIRED');
+              const workspace = await this.workspace(work, op);
+              signal.throwIfAborted();
+              workspacePrepared({ workspaceRevision: workspace.revision, isolated: workspace.isolated });
+              root = workspace.path;
+            } else {
+              // A restored read-only grant can consume an already published copy.
+              const published = await this.publishedWorkspaceCopy(work, op);
+              if (!published) throw new LocalToolError('WORKSPACE_READ_LEASE_REQUIRED');
+              root = published.path;
+            }
+          }
           const { stdout, workspaceText } = await freezeWorkspaceText(root, op.namespace, action, this.secrets(), signal);
           return { result: workspaceTextReceipt(op.id, stdout, workspaceText), settled: true, effectsKnown: true };
         }
         else if (action.type === 'verifyWorkspace') {
           if (op.workspaceId !== this.workspaceId(work, op.namespace)) throw new LocalToolError('WORKSPACE_IDENTITY_MISMATCH');
           const root = op.workspaceId.slice('workspace:'.length);
-          const currentRevision = sourceRevision(await workspaceManifest(root));
+          const currentRevision = sourceRevision(await workspaceManifest(root, !this.sourceRoot));
           const copyRevision = sourceRevision(await workspaceManifest(this.copyPath(work, op)));
           const matches = currentRevision === action.expectedRevision && copyRevision === action.expectedRevision;
           return { result: { ok: matches, code: matches ? 'WORKSPACE_REVISION_CONFIRMED' : 'WORKSPACE_REVISION_CHANGED',
@@ -776,14 +808,18 @@ async function captureCliArtifact(root: string, file: WorkspaceFile, signal: Abo
   } catch { return undefined; }
 }
 
-async function workspaceManifest(root: string): Promise<WorkspaceFile[]> {
+async function workspaceManifest(root: string, emptyIfMissing = false): Promise<WorkspaceFile[]> {
   const files: WorkspaceFile[] = [], visited = new Set<string>(); let bytes = 0; const deadline = Date.now() + 10_000;
+  if (emptyIfMissing) {
+    try { await lstat(root); }
+    catch (error) { if ((error as NodeJS.ErrnoException).code === 'ENOENT') return files; throw error; }
+  }
   async function walk(dir: string, prefix: string, depth: number) {
     const canonical = await realpath(dir);
     if (!within(root, canonical)) throw new LocalToolError('WORKSPACE_PATH_ESCAPE');
     if (visited.has(canonical) || depth > 24) throw new LocalToolError('WORKSPACE_LINK_CYCLE'); visited.add(canonical);
     for (const name of (await readdir(dir)).sort()) {
-      if (secretName(name)) continue;
+      if (excludedWorkspacePath.test(name)) continue;
       if (Date.now() > deadline || files.length >= 50_000) throw new LocalToolError('WORKSPACE_SCAN_LIMIT');
       const rel = prefix ? `${prefix}/${name}` : name, raw = join(dir, name), path = await realpath(raw);
       if (!within(root, path)) throw new LocalToolError('WORKSPACE_PATH_ESCAPE');

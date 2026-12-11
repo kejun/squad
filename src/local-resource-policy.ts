@@ -42,6 +42,8 @@ export function resolveLocalResourcePolicy(input: LocalResourcePolicyInput): Loc
     leases = [{ key: unconfinedEffectsKey, mode: 'read', phase: 'execute' },
       { key: input.workspaceId, mode: 'read', phase: 'execute' },
       ...(input.copyId ? [{ key: input.copyId, mode: 'read' as const, phase: 'execute' as const }] : [])];
+    if (input.action === 'readWorkspaceText' && input.isolatedWork && input.copyId && input.copyId !== input.workspaceId)
+      leases.push({ key: input.copyId, mode: 'write', phase: 'prepare' });
   } else if (actualCopy) {
     leases = [{ key: unconfinedEffectsKey, mode: 'read', phase: 'execute' },
       { key: input.workspaceId, mode: 'read', phase: 'prepare' },
@@ -56,7 +58,7 @@ export function resolveLocalResourcePolicy(input: LocalResourcePolicyInput): Loc
     resourceLeases: compactLeases(leases) };
 }
 
-/** Only a trusted LOCAL_PREPARED receipt may use this projection to release preparation reads. */
+/** Only a trusted LOCAL_PREPARED receipt may release preparation leases. */
 export const localExecutionLeases = (leases: readonly ResourceLease[]) => leases.filter(lease => lease.phase === 'execute');
 
 export interface ResourceLeaseRow extends ResourceLease { owner: string }

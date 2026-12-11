@@ -91,12 +91,16 @@ export function readCheckSource(materials: CheckMaterials, { sourceId, stream, c
   const background = artifacts.find(item => item.id === sourceId && item.background);
   const verified = verification?.id === sourceId ? verification : undefined;
   const selectedStream = stream ?? (receipt || verified ? 'stdout' : 'content');
-  const text = selectedStream === 'content' ? reference?.content ?? review?.content ?? background?.content
-    : receipt?.[selectedStream] ?? verified?.[selectedStream] ?? (selectedStream === 'stdout' ? review?.stdout : undefined);
+  const streamText = (name: typeof selectedStream) => name === 'content' ? reference?.content ?? review?.content ?? background?.content
+    : receipt?.[name] ?? verified?.[name] ?? (name === 'stdout' ? review?.stdout : undefined);
+  const text = streamText(selectedStream);
   const { stdout: _stdout, stderr: _stderr, ...verificationMetadata } = verified ?? {};
   const sourceEvidence = receipt?.metadata && evidenceMetadataForStream(receipt.metadata, selectedStream);
   const metadata = { sourceId, stream: selectedStream, ...(receipt ? { evidence: sourceEvidence } : {}),
     ...(verified ? { verification: verificationMetadata } : {}) };
-  return text === undefined ? { ok: false, code: 'CHECK_SOURCE_UNAVAILABLE', data: metadata }
-    : savedPage(text, [candidate.revision, sourceId, selectedStream], cursor, 'CHECK_SOURCE', metadata);
+  if (text === undefined) {
+    const availableStreams = checkSourceConstraints.streams.filter(name => streamText(name) !== undefined);
+    return { ok: false, code: 'CHECK_SOURCE_UNAVAILABLE', data: { ...metadata, availableStreams } };
+  }
+  return savedPage(text, [candidate.revision, sourceId, selectedStream], cursor, 'CHECK_SOURCE', metadata);
 }

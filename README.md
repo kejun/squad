@@ -277,7 +277,7 @@ stateDiagram-v2
 | CLAIM / WORK_FAILED | 优先检查当前状态的分支，未命中才回退根级讨论或取消分支；已提交意图才可执行，失败按重试、未知结果或等待用户分支处理 |
 | EXHAUSTED | `[valid] → ended`，保留真实结果与已用预算，不承诺额度外的汇总或重试 |
 | RECOVER | 配置、成员、权限、模型、版本和未决物理操作均须核对；安全恢复保留当前阶段，否则转 `waitingHuman`；`ended` 使用其局部恢复规则 |
-| LOCAL_RESULT / LOCAL_RECONCILE | 仅可信且已结算的当前结果可按父工作种类恢复阶段或登记声明的交付文件；旧目标和停止任务只结算旧操作 |
+| LOCAL_REQUEST / LOCAL_RESULT / LOCAL_RECONCILE | 新命令声明交付文件时，领取前核对其路径是否可登记。可信且已结算的当前结果可按父工作种类恢复阶段或登记文件；旧目标和停止任务只结算旧操作 |
 | REQUEST_HOST_RETRY | 活动任务在同一 epoch 登记固定续办。已正常结束的任务首次续办时进入 running。仅安全边界可固定批次并生成首条本地操作 |
 | HOST_RETRY_RECONCILE | 定时检查唤醒任务模型，按已保存的负责人工作与执行事实解除旧批次阻塞。恢复和普通事件也触发同一自动转移；可继续的待办仍经原安全边界 |
 | RETRY_ASSISTANCE | 先尝试消费已保存有效结果，否则创建关联旧尝试的新记录；分支目标由评审队列和真实守卫决定，不重置预算 |
@@ -295,6 +295,7 @@ stateDiagram-v2
 | 下游直接补救与缺口交付 | [自适应交付修订](docs/state-diagrams.md#自适应交付修订kej-110)，BT_F77–BT_F81 |
 | 核检工具纠错与已有材料收尾 | [模型请求的上下文与工具修正](docs/state-diagrams.md#模型请求的上下文与工具修正)，BT_F106–BT_F109 |
 | 主工作区文件交给核检副本 | [共享工具经验观察流](docs/state-diagrams.md#共享工具经验观察流)，BT_Y271 |
+| 独立工作首次查读交接正文 | [独立工作副本的首次正文查读](docs/state-diagrams.md#独立工作副本的首次正文查读)，BT_L220 |
 | 成员复用能力事实与充分分片 | [任务能力事实与充分分片](docs/state-diagrams.md#任务能力事实与充分分片kej-110)，BT_L113–BT_L116、BT_Q34–BT_Q35 |
 | 文档工作项的原始来源与状态预检 | [文档工作项来源预检](docs/state-diagrams.md#文档工作项来源预检kej-110)，BT_F71–BT_F76、BT_F82 |
 | 意图领取、工具、结构化回包、格式修正和宿主操作 | [执行与适配器](docs/state-diagrams.md#执行与适配器边界)、[模型请求的结构契约](docs/state-diagrams.md#模型请求的结构契约)和[字段诊断](docs/state-diagrams.md#模型输出格式修正)（BT_M、BT_W、BT_L、BT_I30） |

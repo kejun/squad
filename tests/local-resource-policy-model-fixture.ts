@@ -134,12 +134,54 @@ export function preparedReceiptModelGate(boundary = '成功') {
   return { model, result, a, b };
 }
 
+function isolatedWorkspaceReadGate() {
+  const model = new ResilientPartitionModel();
+  const [first, second] = model.pending('assistance').slice(0, 2).map(work => model.start(work));
+  assert(first && second);
+  const plan = (copyId: string) => resolveLocalResourcePolicy({ ...isolatedPolicyInput(copyId), action: 'readWorkspaceText' });
+  const a = plan('copy-a'), b = plan('copy-b');
+  const request = (work: Intent, operationId: string, leases: typeof a.resourceLeases) => model.send({
+    type: 'LOCAL_REQUEST', intentId: work.id, operationId, namespace: 'c'.repeat(64), requestHash: 'a'.repeat(64),
+    action: { type: 'readWorkspaceText', path: 'handoff/docs/one.md' }, workspaceId: 'source', conflictKey: 'source',
+    resourceLeases: leases, parentAttempt: work.attempt, messages: [], fence: work,
+  });
+  const reads = localExecutionLeases(a.resourceLeases);
+  assert(reads.every(lease => lease.mode === 'read'));
+  assert.deepEqual(a.resourceLeases.filter(lease => lease.phase === 'prepare'), [{ key: 'copy-a', mode: 'write', phase: 'prepare' }]);
+  for (const key of ['source', unconfinedEffectsKey, 'not-the-read-copy']) {
+    assert.equal(request(first, 'invalid', [...reads, { key, mode: 'write', phase: 'prepare' }]).code, 'INVALID_LOCAL_RESOURCES');
+  }
+  assert.equal(localResourceLeasesConflict(a.resourceLeases, a.resourceLeases), true);
+  assert.equal(localResourceLeasesConflict(a.resourceLeases, b.resourceLeases), false);
+  assert(request(first, 'read-a', a.resourceLeases).ok);
+  assert(request(second, 'read-b', b.resourceLeases).ok);
+  assert(claimModelOperation(model, first, 'read-a', true).ok);
+  assert(claimModelOperation(model, second, 'read-b', true).ok);
+  assert(model.send({ type: 'LOCAL_PREPARED', intentId: first.id, operationId: 'read-a', sessionId: 'session:read-a',
+    workspaceRevision: 'd'.repeat(64), isolated: true }).ok);
+  const ready = model.context.intents.find(work => work.id === first.id)!.localOperations![0]!;
+  assert.deepEqual(heldLocalResourceLeases(ready), reads);
+  const identity = { intentId: first.id, operationId: ready.id, sessionId: 'session:read-a' };
+  assert(model.send({ type: 'LOCAL_RESULT', ...identity, result: { ok: false, code: 'interrupted', data: {} },
+    settled: false, effectsKnown: false }).ok);
+  assert(model.send({ type: 'LOCAL_RECONCILE', ...identity, resolution: 'notStarted', detail: 'read did not start' }).ok);
+  const queued = model.context.intents.find(work => work.id === first.id)!.localOperations![0]!;
+  assert.equal(queued.status, 'queued');
+  const retryLeases = heldLocalResourceLeases(queued);
+  assert.deepEqual(retryLeases, a.resourceLeases);
+  const retry = model.start(model.context.intents.find(work => work.id === first.id)!);
+  const reader: ResourceLeaseRow = { key: 'copy-a', mode: 'read', phase: 'execute', owner: 'another-reader' };
+  assert.equal(claimModelOperation(model, retry, ready.id, canAcquireResourceLeases([reader], retryLeases, 'retry')).code, 'WORKSPACE_BUSY');
+  assert(claimModelOperation(model, retry, ready.id, canAcquireResourceLeases([], retryLeases, 'retry')).ok);
+}
+
 export function localResourcePolicyModelGate() {
+  isolatedWorkspaceReadGate();
   isolatedPolicyGate();
   for (const boundary of ['宿主命令', '可用但未声明实际隔离的后端', '直接修改权威源工作区']) conservativePolicyGate(boundary);
   preparationReleasePolicyGate(); readonlyVerificationPolicyGate(); resourceRegistryPolicyGate();
   for (const boundary of ['成功', '会话不匹配', '用户已停止', '已过截止时间']) preparedReceiptModelGate(boundary);
-  return { paths: 11, model: 'real taskMachine plus pure host conflict policy', persistence: 'each public event',
+  return { paths: 12, model: 'real taskMachine plus pure host conflict policy', persistence: 'each public event',
     scope: 'No backend availability or synthetic receipt is treated as OS isolation proof' };
 }
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href)
