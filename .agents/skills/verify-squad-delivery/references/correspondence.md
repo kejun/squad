@@ -23,7 +23,7 @@ Delivery、Verification、Cycles 和 SourceLineage 继续通过公开 TeamEngine
 
 `Fail` 与正常核检中的缺口可以触发自动修订。再次形成实质意见后，`ContinueOwner` 经现实的 CONTINUE 事件把当前候选、同版本的完整判据及用户原话交回主笔。回放核实每项意见与宿主保存的结果相等，并查读新版本核检收到的用户消息标识和原文。只收到工具故障后的未核实判据或宿主记录的 INVALID_TOOL_REQUEST 时，候选保持私密。此时 `ContinueReview` 检查额度，有余量才启动新核检工作。已用尽时读回原候选、部分结果与原工作列表，并要求返回 CHECK_BUDGET_EXHAUSTED。模型的继续操作均来自用户。来源附件、目标切换与分组交接由关联的真实场景覆盖。[PRH-01 至 PRH-04](../../../../docs/requirements/collaborative-publication-revision.md)
 
-MemoryStore 与 SQLite 都回放 TLC 的每条标记边。发布只接受当前候选和当前核检的许可。重复结算、旧候选回执和旧复核工作回执均通过真实事务查验。六项负对照分别破坏版本拒绝、私稿隐藏、仅有工具证据缺口时保留候选、返工包的版本、技术故障的复核路由和耗尽时的预算拒绝。`Progress` 对工作启用提交和核检结论的弱公平假设，允许停在等待用户决定的部分结果。域外包括多次人工续办、先前的正式发布、真实模型回答质量及外部物理执行。[真实回放](../../../../tests/collaborative-publication-formal-fixture.ts)
+MemoryStore 与 SQLite 都回放 TLC 的每条标记边。发布只接受当前候选和当前核检的许可。重复结算、旧候选回执和旧复核工作回执均通过真实事务查验。六项负对照分别破坏版本拒绝、私稿隐藏、仅有工具证据缺口时保留候选、返工包的版本、技术故障的复核路由和耗尽时的预算拒绝。`Progress` 对工作启用提交和核检结论的弱公平假设，允许停在等待用户决定的部分结果。连续两次人工返工的用户原话跨轮承袭由 PRH-05 的 BT_F114 真实 XState 和集成场景验证。TLC 的一次显式续办边界保持，先前的正式发布、真实模型回答质量及外部物理执行也在域外。[真实回放](../../../../tests/collaborative-publication-formal-fixture.ts)
 
 八处源码的对应审查包括 `delivery` 的受信故障分类、`policy` / `guards` 的续办准入、`reducer` 和 `operations` 的复核及返工交接。检查额度继续沿用任务原有用量和上限。`engine` 将预算拒绝原因返回提交者，`result-aggregation` 复用当前稿作者收到的分组原件，`model-adapter` 向主笔和核检员传递已绑定的用户范围。后三项的 HTTP、分组交接和模型请求分别由集成场景核验。其余八份形式化清单继续覆盖各自原有的有限轨迹。
 

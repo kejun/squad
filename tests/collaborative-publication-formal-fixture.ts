@@ -62,12 +62,12 @@ export async function createCollaborativePublication(root: string, backend: Deli
       assert.equal(context.candidate?.revision, submitted.at(-1), 'RetainUnverifiedDraft: the candidate revision must survive');
     }
     const packet = pendingOwner?.payload.publicationReviewHandoff as
-      { candidateRevision?: string; criteriaResults?: unknown; userRequest?: string } | undefined;
+      { candidateRevision?: string; criteriaResults?: unknown; userInputs?: { id: string; text: string }[] } | undefined;
     if (phase === 2 || phase === 6) {
       assert.equal(packet?.candidateRevision, context.candidate?.revision, 'RevisionHandoff: the return must identify the checked version');
       assert.deepEqual(packet?.criteriaResults, checked?.criteriaResults, 'RevisionHandoff: the owner needs the recorded judgments');
       assert.deepEqual(pendingOwner?.payload.candidate, context.candidate, 'RevisionHandoff: the owner needs the current draft');
-      if (manualOwner) assert.equal(packet?.userRequest, revisionRequest, 'RevisionHandoff: the requested scope was lost');
+      if (manualOwner) assert.deepEqual(packet?.userInputs, [revisionInput], 'RevisionHandoff: preserve the authorized message ID and exact scope');
     }
     const bound = review?.payload.candidate as { revision?: string } | undefined;
     if (phase === 7) assert.equal(bound?.revision, context.candidate?.revision, 'SameDraftRecheck: the fresh check must bind the unchanged version');
