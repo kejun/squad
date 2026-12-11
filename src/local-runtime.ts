@@ -411,6 +411,11 @@ export class LocalRuntime {
   private async workspace(work: Intent, op: LocalOperation): Promise<Workspace> {
     if (op.workspaceId !== this.workspaceId(work, op.namespace)) throw new LocalToolError('WORKSPACE_IDENTITY_MISMATCH');
     if (work.kind !== 'check' && !work.discussionId) return this.prepareWorkspace(work, op);
+    // A CLI holding the source write lease also owns its default task directory, even when a read prepared the copy first.
+    if (!this.sourceRoot && op.action.type === 'runCli'
+      && heldLocalResourceLeases(op).some(lease => lease.key === op.workspaceId && lease.mode === 'write')) {
+      await mkdir(join(this.options.dataRoot, 'workspaces', op.namespace), { recursive: true, mode: 0o700 });
+    }
     const key = `${op.namespace}:${work.id}`;
     let pending = this.workspaces.get(key);
     if (!pending) { pending = this.prepareWorkspace(work, op); this.workspaces.set(key, pending); pending.catch(() => this.workspaces.delete(key)); }
