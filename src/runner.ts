@@ -23,7 +23,7 @@ import type { CliDescription } from './cli-discovery-usage.js';
 import { hostEvidenceReference, observeResourceAcquisition, requiredResources, requiredSourceCoverage, resourceIdentity, sameResourceIdentity, savedAcquisitions,
   unavailableWebEvidenceIds, verifiedResourceAcquisition, webAcquisitionError, yuqueLoginRedirect, type HostAcquisition } from './resource-acquisition.js';
 import { deliveryCheckMaterials } from './delivery-check-delta.js';
-import { acceptanceCriteria, checkCitationSources, judgmentsDiagnostic, validCriterionJudgments, type CheckMaterials, type CriterionJudgment } from './delivery-acceptance.js';
+import { checkCitationSources, judgmentsDiagnostic, validCriterionJudgments, type CheckMaterials, type CriterionJudgment } from './delivery-acceptance.js';
 import { deliveryValidationOperation, deliveryVerificationEvidence, deliveryVerificationProblem, type DeliveryVerificationPlan } from './task/verification.js';
 import { evidenceArtifactSaveReady, hostRetrySourceAllowed, isSavedRead, localParentProblem, localAwaitingApproval, localEnabled, localPhysicalPending, type GatewayBinding, type LocalAction, type LocalCheckpoint, type LocalMessage, type LocalOperation, type LocalToolResult } from './local-operation.js';
 import type { LocalRuntime } from './local-runtime.js';
@@ -34,6 +34,7 @@ import type { Artifact, ArtifactDraft, Candidate, Decision, DeliveryFinding, Inp
 import { inputIntentSchema, validInputIntent } from './input-intent.js';
 import { validArtifactDrafts, validSummary } from './presentation.js';
 import { stageStepSchema, type StageStep } from './task/stages.js';
+import { scopePartitionStandards } from './task/partition-criteria.js';
 import { findSkills, SkillSearchFailure, type FoundSkill, type SkillSearchTransport } from './skills.js';
 import { CloudflareWebTools, renderWebFetchPage, validWebFetchInput, validWebSearchInput, WebReadPathFailure, webSearchResultLimit, windowSavedWebCapture, type WebTools } from './web-tools.js';
 import { partitionReadPathProblem, readPrerequisiteFailureReason, validReadPrerequisiteObservation, type WebReadProbe } from './task/read-prerequisite.js';
@@ -1182,9 +1183,8 @@ export class WorkRunner {
         const pages = inheritedEvidencePages(context, work).map(savedEvidencePageForModel).filter(page => page !== undefined);
         if (pages.length) work.payload.savedEvidencePages = pages;
       }
-      if (work.kind === 'owner') {
-        work.payload.acceptanceCriteria = acceptanceCriteria(context);
-      }
+      if (work.kind === 'assistance' && (work.payload.partition || work.payload.resultAggregation === 'group'))
+        scopePartitionStandards(work);
       if (work.kind === 'check') {
         if (!scope.readFinalization?.()) await prepareCheckVerification(currentWork, checkTools, controller.signal);
         const current = this.engine.view(roomId, taskId)!.context;

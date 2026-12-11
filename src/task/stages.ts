@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { maximumMapPartitions } from '../budget-defaults.js';
+import { criterionRefsSchema } from '../input-intent.js';
 import { compactMessage } from '../presentation.js';
 import { codePointLength, savedPageCodePoints } from '../saved-page.js';
 import type { DiscussionRound, Intent, TaskContext, TaskEvent } from '../types.js';
@@ -9,6 +10,7 @@ import { hostRetryReservation } from '../host-retry.js';
 import { advanceMapQueue } from './map-queue.js';
 import { mapReduceCapacity } from './map-reduce-capacity.js';
 import { createMapRound } from './map-reduce.js';
+import { bindPartitionCriteria } from './partition-criteria.js';
 import { finish, message, ownerWithEvidenceHandoff, release, saveReports } from './operations.js';
 import { taskHumanGate } from './resilience.js';
 
@@ -16,7 +18,8 @@ const text = z.string().trim().min(1).max(32_000);
 const input = z.strictObject({ id: text, optional: z.boolean().optional() });
 const inputs = z.array(input).max(64);
 const replacement = z.string().trim().max(32_000).optional();
-const partition = z.strictObject({ id: text, objective: text, expectedOutput: text, inputs: inputs.optional(), replaces: replacement });
+const partition = z.strictObject({ id: text, objective: text, expectedOutput: text, criterionRefs: criterionRefsSchema,
+  inputs: inputs.optional(), replaces: replacement });
 const stageFields = { name: text, inputs };
 export const stageStepSchema = z.discriminatedUnion('action', [
   z.strictObject({ action: z.literal('save'), ...stageFields, text, replaces: replacement }),
@@ -164,8 +167,10 @@ export function applyStageResult(c: TaskContext, e: StageEvent): void {
     return;
   }
   const plan = { kind: 'mapReduce' as const, synthesis: step.synthesis,
-    partitions: step.partitions.map(({ id, objective, expectedOutput }) => ({ id, objective, expectedOutput })) };
+    partitions: step.partitions.map(({ id, objective, expectedOutput, criterionRefs }) => ({ id, objective, expectedOutput,
+      ...(criterionRefs ? { criterionRefs } : {}) })) };
   const round = createMapRound(c, `stage:${predecessor.id}:${predecessor.attempt}`, step.name, plan);
+  bindPartitionCriteria(round, predecessor.payload.acceptanceCriteria ?? [], 'id');
   round.stage = {
     inputs: Object.fromEntries(step.partitions.map(part => [part.id, scopedInputs(step.inputs, part.inputs)])),
     replaces: Object.fromEntries(step.partitions.flatMap(part => part.replaces ? [[part.id, part.replaces]] : [])),

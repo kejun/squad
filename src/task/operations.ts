@@ -1,6 +1,7 @@
 import { processingWindow, workInCleanup, freezeIncomplete, adoptCleanup, taskHumanGate, settleRepairCoordination } from './resilience.js';
 import { cancelHostRetries } from '../host-retry.js';
 import { settleDeliveryCycle } from './delivery-cycle.js';
+import { acceptanceCriteria } from '../delivery-acceptance.js';
 import { type ArtifactDraft, type Candidate, type Intent, type TaskContext, type TaskEvent } from '../types.js';
 import { compactMessage, isLongResult } from '../presentation.js';
 import { renderSourceItems } from '../source-items.js';
@@ -139,7 +140,7 @@ export function owner(c: TaskContext, e: TaskEvent, payload: Record<string, unkn
     : { ...payload, goal: c.goal, inputs: c.inputs.filter(n => n.applied),
       board: c.board, ...artifacts, ...stage, ...assistanceInput, repeat: c.repeat, ...conversationInput(c),
       capabilities: capabilities(c), roster: c.config.bots.map(b => ({ id: b.id, name: b.name, instructions: b.instructions, tools: b.tools })) };
-  const work = intent(c, e.at, 'owner', c.owner, { ...assignment, ...revision });
+  const work = intent(c, e.at, 'owner', c.owner, { ...assignment, ...revision, acceptanceCriteria: acceptanceCriteria(c) });
   c.nextCheckAt = e.at + c.config.limits.progressIntervalMs;
   return work;
 }

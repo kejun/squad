@@ -5,6 +5,7 @@ import { discussionFailed, discussionIntent, summarizeDiscussion } from './discu
 import { assignSummaryBatch } from './hierarchical-summary.js';
 import { hostRetryReservation } from '../host-retry.js';
 import { consumePartitionMethod, newPartitionMethod, partitionMayDispatch, sharedPrerequisiteFailures } from './map-scheduling.js';
+import { partitionAcceptanceCriteria, scopePartitionStandards } from './partition-criteria.js';
 import { schedulingState } from './map-scheduling-state.js';
 import { release } from './operations.js';
 import { taskHumanGate, windowExpired } from './resilience.js';
@@ -246,6 +247,7 @@ export function advanceMapQueue(c: TaskContext, e: TaskEvent): void {
       const learned = !method && historicalRouteDispatch(c, part.partitionId, member.id);
       if (learned && learned !== 'wait') work.learnedReadRoute = learned;
       Object.assign(work.payload, { question: definition.objective, expected: definition.expectedOutput, partition: structuredClone(definition), instructions: member.instructions,
+        acceptanceCriteria: partitionAcceptanceCriteria(round, definition.id),
         ...(method ? { verifiedReadMethod: { id: method.id, sourceOperationId: method.sourceOperationId, resource: method.resource } } : {}) });
       if (definition.sourceIndices || c.config.executionMemory) {
         const resources = requiredResources(c, work);
@@ -254,6 +256,7 @@ export function advanceMapQueue(c: TaskContext, e: TaskEvent): void {
       plan.assignments.push({ partitionId: part.partitionId, target: member.id, workId: work.id, attempt: part.attempt });
       if (plan.summaryLayer) assignSummaryBatch(c, work, part.partitionId);
       else if (!round.stage) work.payload.discussion = structuredClone(round);
+      if (plan.partitionCriteria) scopePartitionStandards(work);
     }
     c.usage.assists++; dispatched++;
   }

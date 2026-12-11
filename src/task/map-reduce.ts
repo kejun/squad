@@ -6,6 +6,8 @@ import { advanceMapQueue } from './map-queue.js';
 import { message } from './operations.js';
 import { availableMapReduceMembers, mapQueueWindowDeadline, mapReduceCapacity } from './map-reduce-capacity.js';
 import { reusablePartition } from './execution-memory.js';
+import { acceptanceCriteria } from '../delivery-acceptance.js';
+import { bindPartitionCriteria } from './partition-criteria.js';
 
 export function createMapRound(c: TaskContext, id: string, request: string, plan: MapReducePlan, inputId = id): DiscussionRound {
   const targets = availableMapReduceMembers(c).slice(0, plan.partitions.length);
@@ -28,6 +30,8 @@ export function startMapReduce(c: TaskContext, e: TaskEvent): boolean {
   const sourceRequirements = Object.fromEntries(plan.partitions.flatMap(part => part.sourceIndices
     ? [[part.id, indexedResources(sourceOptions ?? [], part.sourceIndices)]] : []));
   const round = createMapRound(c, `map-reduce:${input.id}`, input.rawText, plan, input.id);
+  const allowed = new Set([...input.spec.constraints, ...input.spec.expectedOutputs, ...input.spec.acceptanceCriteria].map(text => text.trim()));
+  bindPartitionCriteria(round, acceptanceCriteria(c).filter(criterion => allowed.has(criterion.text)), 'text');
   if (Object.keys(sourceRequirements).length) round.mapReduce!.sourceRequirements = sourceRequirements;
   const matches = plan.partitions.map(part => reusablePartition({ ...c, discussion: round }, part));
   const remaining = matches.filter(match => !match).length;

@@ -72,14 +72,14 @@ export function summaryTop(c: TaskContext): Artifact | undefined {
   return id ? c.artifacts.find(artifact => artifact.id === id) : undefined;
 }
 
-export function hierarchicalContext(c: TaskContext, batch: readonly ArtifactIndex[] = []) {
+export function hierarchicalContext(c: TaskContext, batch?: readonly ArtifactIndex[]) {
   return {
     hierarchicalSummary: true,
-    goal: c.goal,
-    inputIntents: (c.inputAnalyses ?? []).filter(input => input.status === 'resolved'),
+    ...(batch ? { goal: { text: c.goal.text }, acceptanceCriteria: [] }
+      : { goal: c.goal, inputIntents: (c.inputAnalyses ?? []).filter(input => input.status === 'resolved') }),
     roster: c.config.bots.map(bot => ({ id: bot.id, name: bot.name, instructions: bot.instructions, tools: bot.tools })),
     capabilities: capabilities(c),
-    artifacts: batch,
+    artifacts: batch ?? [],
   };
 }
 

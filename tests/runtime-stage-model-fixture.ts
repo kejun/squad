@@ -54,10 +54,20 @@ function sendResult(m: LocalModel, work: Intent, status = 'success', text = `来
 
 const trip = model();
 const cities = start(trip);
-stage(trip, claim(trip), split('路线候选', cities));
+const planner = claim(trip);
+const criterion = planner.payload.acceptanceCriteria!.find(item => item.text === '测试通过')!;
+assert(criterion);
+const routePlan = split('路线候选', cities);
+assert(routePlan.action === 'split');
+routePlan.partitions[0]!.criterionRefs = [criterion.id, criterion.id];
+routePlan.partitions[1]!.criterionRefs = ['G0:old:criterion', criterion.text];
+stage(trip, planner, routePlan);
 const firstRound = trip.c.discussion!.id;
 const initial = pending(trip, 'assistance').map(work => claim(trip, work));
 assert.equal(initial.length, 2);
+assert.deepEqual(initial[0]!.payload.acceptanceCriteria, [criterion]);
+assert.deepEqual(initial[1]!.payload.acceptanceCriteria, [], '阶段分片只接受发起主笔的判据 ID');
+assert(!JSON.stringify(initial[1]!.payload).includes('G0:old:criterion'));
 assert.equal(trip.c.discussion!.mapReduce!.queue!.filter(part => part.status === 'queued').length, 1);
 assert(initial.every(work => (work.payload.stage as { inputs: { id: string }[] }).inputs[0]!.id === cities));
 assert(sendResult(trip, initial[1]!).ok);

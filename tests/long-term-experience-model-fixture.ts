@@ -30,24 +30,43 @@ export function modelPilot(failure: boolean) {
   return fixture;
 }
 
-export function modelReuse() {
+function pinnedTask(taskId: string, criterion?: string) {
   const url = partitionUrls[0]!, contentHash = 'a'.repeat(64);
   const goalText = '请逐篇提取文档并保留出处\n' + url + ' sha256:' + contentHash + '\n' + partitionUrls[1];
   const fixture = new CapacityModel(input => {
+    input.taskId = input.message.taskId = taskId;
+    input.message.id = taskId + ':request';
     input.config.executionMemory = true;
     input.goal.text = input.message.text = goalText;
   });
   const spec = capacityModelIntent();
+  spec.acceptanceCriteria = ['注明每篇标题', '注明每篇日期'];
   spec.decomposition!.partitions = partitionUrls.slice(0, 2).map((resource, index) => ({
     id: 'part-' + (index + 1), objective: '读取' + resource, expectedOutput: '独立正文和出处',
   }));
+  if (criterion) spec.decomposition!.partitions[0]!.criterionRefs = [criterion];
+  return { fixture, spec, url, contentHash };
+}
+
+function reusePublishedPartition(prior: ReturnType<typeof pinnedTask>, next: ReturnType<typeof pinnedTask>, contract: string) {
+  const { fixture, spec, url, contentHash } = next;
   fixture.context.executionMemory = { routes: [], partitions: [{
-    source: { sourceTaskId: 'task:previous', publicationRevision: 'p1', evidenceId: 'saved-proof', sourcePartitionId: 'prior',
+    source: { sourceTaskId: prior.fixture.context.taskId, publicationRevision: 'p1', evidenceId: 'saved-proof', sourcePartitionId: 'part-1',
       resource: { kind: 'url', url }, contentHash, contractHash: 'test-only', resultRef: 'r1' },
-    contract: partitionContract(fixture.context, spec.decomposition!.partitions[0]!),
+    contract,
     target: 'B', answer: '旧结果有出处', artifacts: [{ id: 'original', name: 'source.md', content: '旧结果有出处', goalVersion: 1 }],
   }] };
   fixture.claim(); fixture.consume(); assert(fixture.interpret(spec).ok);
+}
+
+export function modelReuse() {
+  const prior = pinnedTask('task:previous');
+  const next = pinnedTask('task:next');
+  const { fixture, url } = next;
+  // A published contract from before partition criteria were persisted.
+  const contract = JSON.stringify(['请逐篇提取文档并保留出处', ['保留每份文档来源'], ['八份文档各覆盖一次'], 0,
+    '读取' + url, '独立正文和出处']);
+  reusePublishedPartition(prior, next, contract);
   const [reused] = fixture.context.discussion!.mapReduce!.queue!;
   assert.equal(reused?.status, 'succeeded');
   assert.equal(reused?.reusedSource?.evidenceId, 'saved-proof');
@@ -57,11 +76,25 @@ export function modelReuse() {
   return fixture;
 }
 
+export function criteriaReuseModelGate() {
+  const prior = pinnedTask('task:previous', '注明每篇标题');
+  prior.fixture.claim(); prior.fixture.consume(); assert(prior.fixture.interpret(prior.spec).ok);
+  const contract = partitionContract(prior.fixture.context, prior.spec.decomposition!.partitions[0]!);
+  const same = pinnedTask('task:same', '注明每篇标题');
+  reusePublishedPartition(prior, same, contract);
+  assert.equal(same.fixture.context.discussion!.mapReduce!.queue![0]!.reusedSource?.sourceTaskId, 'task:previous');
+  const changed = pinnedTask('task:changed', '注明每篇日期');
+  reusePublishedPartition(prior, changed, contract);
+  assert.equal(changed.fixture.context.discussion!.mapReduce!.queue![0]!.status, 'running');
+  assert.equal(changed.fixture.context.discussion!.mapReduce!.queue![0]!.reusedSource, undefined);
+}
+
 export function modelMemoryGate() {
   const tried = modelPilot(false);
   assert.equal(tried.pending('assistance')[0]?.learnedReadRoute?.configuration, mapConfigurationKey(tried.context));
   modelPilot(true);
   modelReuse();
+  criteriaReuseModelGate();
 }
 
 const protectedPrefix = 'https://docs.example.com/protected/';

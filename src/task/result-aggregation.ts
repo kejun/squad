@@ -1,5 +1,6 @@
 import { localEnabled } from '../local-operation.js';
 import { hostRetryReservation } from '../host-retry.js';
+import { acceptanceCriteria, type AcceptanceCriterion } from '../delivery-acceptance.js';
 import { resolveModel } from '../model-config.js';
 import { compactMessage } from '../presentation.js';
 import { codePointLength, savedPageCodePoints } from '../saved-page.js';
@@ -8,10 +9,11 @@ import { workEvidenceIds } from './evidence.js';
 import { artifactIndex } from './hierarchical-summary.js';
 import { availableMapReduceMembers, mapQueueWindowDeadline, mapReduceCapacity } from './map-reduce-capacity.js';
 import { saveReports } from './operations.js';
+import { partitionAcceptanceCriteria } from './partition-criteria.js';
 
 type Result = DiscussionRound['results'][number];
 type Material = { source: AggregationSource; target: string; textDraft?: { eventId: string; content: string };
-  bodyBytes: number; inlineBytes: number; indexBytes: number; pages: number };
+  criteria: AcceptanceCriterion[]; bodyBytes: number; inlineBytes: number; indexBytes: number; pages: number };
 
 const encoder = new TextEncoder();
 const bytes = (value: unknown) => encoder.encode(typeof value === 'string' ? value : JSON.stringify(value)).length;
@@ -30,6 +32,14 @@ function inputBudget(service: ModelService | undefined, limit: number): number {
 function taskMaterial(c: TaskContext, round: DiscussionRound) {
   return { goal: c.goal, request: round.request, synthesis: round.mapReduce!.synthesis,
     inputIntents: (c.inputAnalyses ?? []).filter(item => item.status === 'resolved' && item.goalVersion === c.goalVersion) };
+}
+
+function groupTaskMaterial(c: TaskContext, round: DiscussionRound) {
+  return { goal: { text: c.goal.text }, request: round.request, synthesis: round.mapReduce!.synthesis };
+}
+
+function groupCriteria(criteria: AcceptanceCriterion[]) {
+  return [...new Map(criteria.map(item => [item.id, item])).values()];
 }
 
 function sourceDescription(round: DiscussionRound, source: AggregationSource) {
@@ -74,7 +84,7 @@ function groupSources(c: TaskContext, round: DiscussionRound, eventId: string): 
     if (!artifacts.length) return [];
     const source = { resultRef: result.id, artifactIds: artifacts.map(item => item.id) };
     const descriptionBytes = bytes(sourceDescription(round, source));
-    return [{ source, target: result.target, ...(textDraft ? { textDraft } : {}),
+    return [{ source, target: result.target, ...(textDraft ? { textDraft } : {}), criteria: partitionAcceptanceCriteria(round, part.partitionId),
       bodyBytes: bytes(artifacts.map(item => item.content)),
       inlineBytes: descriptionBytes + bytes(materialArtifacts(artifacts, true)),
       indexBytes: descriptionBytes + bytes(materialArtifacts(artifacts, false)),
@@ -91,7 +101,10 @@ function packGroups(sources: Material[], count: number, inlineBudget: number) {
     group.index += source.indexBytes;
     group.pages += source.pages;
   }
-  return groups.map(group => ({ ...group, inline: group.size <= inlineBudget }));
+  return groups.map(group => {
+    const criteriaSize = bytes(groupCriteria(group.sources.flatMap(source => source.criteria))) - bytes([]);
+    return { ...group, size: group.size + criteriaSize, index: group.index + criteriaSize, inline: group.size + criteriaSize <= inlineBudget };
+  });
 }
 
 /** Admission reserves one root and the estimated saved reads, using only settled work. */
@@ -104,10 +117,12 @@ export function beginResultAggregation(c: TaskContext, e: TaskEvent): boolean {
   const size = candidates.reduce((sum, item) => sum + item.bodyBytes, 0);
   const material = taskMaterial(c, round);
   const rootService = resolveModel(c.config, 'owner', c.owner)?.service;
-  const fixedRootInputs = { ...material, inputs: c.inputs.filter(note => note.applied), sourceArtifact: c.sourceArtifact, partitions: originalPartitions(c, round) };
+  const fixedRootInputs = { ...material, acceptanceCriteria: acceptanceCriteria(c), inputs: c.inputs.filter(note => note.applied),
+    sourceArtifact: c.sourceArtifact, partitions: originalPartitions(c, round) };
   const rootBudget = inputBudget(rootService, 6 * savedPageCodePoints) - bytes(fixedRootInputs) - 256;
-  const groupBudget = Math.min(...members.map(member => inputBudget(resolveModel(c.config, 'assistance', member.id)?.service, 8 * savedPageCodePoints))) - bytes(material) - 256;
-  const inlineBudget = Math.min(groupBudget, 4 * savedPageCodePoints - bytes(material) - 256);
+  const fixedGroupBytes = bytes({ ...groupTaskMaterial(c, round), acceptanceCriteria: [] });
+  const groupBudget = Math.min(...members.map(member => inputBudget(resolveModel(c.config, 'assistance', member.id)?.service, 8 * savedPageCodePoints))) - fixedGroupBytes - 256;
+  const inlineBudget = Math.min(groupBudget, 4 * savedPageCodePoints - fixedGroupBytes - 256);
   const readers = members.filter(member => localEnabled(c.config, member.id)).length;
   const sourceRefs = bytes(candidates.map(item => item.source));
   const ordinary = c.config.limits.ordinary - c.usage.ordinary - hostRetryReservation(c) - 1;
@@ -151,8 +166,9 @@ export function aggregationGroupPayload(c: TaskContext, group: ResultAggregation
   const round = c.discussion!;
   const artifactIds = new Set(group.sources.flatMap(source => source.artifactIds));
   const artifacts = c.artifacts.filter(item => artifactIds.has(item.id));
-  return { ...taskMaterial(c, round), resultAggregation: 'group',
-    sources: group.sources.map(source => sourceDescription(round, source)),
+  const sources = group.sources.map(source => sourceDescription(round, source));
+  const acceptanceCriteria = groupCriteria(sources.flatMap(source => source.partitionId ? partitionAcceptanceCriteria(round, source.partitionId) : []));
+  return { ...groupTaskMaterial(c, round), resultAggregation: 'group', sources, acceptanceCriteria,
     artifacts: materialArtifacts(artifacts, group.inline),
     capabilities: { webSearch: false, webFetch: false, findSkills: false },
   };

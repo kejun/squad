@@ -146,6 +146,7 @@ function manualPublicationRevision() {
   run.assertPrivate();
   const finalCheck = run.claimCheck();
   assert.equal(finalCheck.goalVersion, latest.goalVersion);
+  assert.deepEqual((finalCheck.payload.candidate as typeof candidate).acceptance!.criteria, owners[0]!.payload.acceptanceCriteria);
   assert.deepEqual((finalCheck.payload.rawInputs as { id: string; text: string }[]).filter(item => item.text === revisionScope),
     [{ id: scopeMessage.id, text: revisionScope }]);
   assert(run.review(finalCheck, true).ok);
@@ -163,6 +164,7 @@ function summaryRevisionWithPrivateNotes() {
     artifacts: files, artifactIds: [], reviewNotes: originalNotes }).ok);
   const candidate = run.context.candidate!;
   const first = run.claimCheck();
+  assert.equal(first.payload.summaryChangedFrom, undefined);
   assert.deepEqual(first.payload.reviewHandoff, { candidateRevision: candidate.revision, notes: originalNotes });
   const issue = '摘要需要直接列出本月业务结论。';
   assert(run.review(first, false, issue).ok);
@@ -180,12 +182,14 @@ function summaryRevisionWithPrivateNotes() {
   assert.deepEqual(previousFindings.map(item => item.reason), [issue]);
   const handoff = { candidateRevision: current.revision, notes, previousRevision: candidate.revision, previousFindings };
   const check = run.claimCheck();
+  assert.equal(check.payload.summaryChangedFrom, candidate.revision);
   assert.deepEqual(check.payload.reviewHandoff, handoff);
   assert(!run.review(first, true).ok);
   assert(run.send({ type: 'WORK_FAILED', intentId: check.id, fence: check, code: 'INVALID_TOOL_REQUEST', transient: false,
     reason: '检查连接故障' }).ok);
   assert(run.send({ type: 'CONTINUE' }).ok);
   const retry = run.claimCheck();
+  assert.equal(retry.payload.summaryChangedFrom, candidate.revision);
   assert.deepEqual(retry.payload.reviewHandoff, handoff);
   assert(run.review(retry, true).ok);
   assert.deepEqual(publicationIds(run.context), candidate.artifactIds);
@@ -193,6 +197,28 @@ function summaryRevisionWithPrivateNotes() {
   const message = run.context.messages.filter(item => item.kind === 'final').at(-1)!;
   assert.deepEqual([message.text, message.detailText, message.artifactIds], [summary, body.trim(), candidate.artifactIds]);
   for (const privateNote of [originalNotes, notes]) assert(!JSON.stringify(run.context.messages).includes(privateNote));
+}
+
+function verifySummaryFocusBoundaries() {
+  for (const change of ['summary', 'unchanged', 'body', 'file', 'scope'] as const) {
+    const { run } = firstPublicationFinding();
+    if (change === 'scope') {
+      run.submit(internalText);
+      assert(run.review(run.claimCheck(), false, latestFinding).ok);
+      assert(run.send({ type: 'CONTINUE', text: revisionScope }).ok);
+    }
+    const prior = run.context.candidate!;
+    const owner = run.claim(run.pending('owner')[0]!);
+    assert(run.send({ type: 'DELIVER', workId: owner.id, fence: owner,
+      text: change === 'body' ? cleanText : prior.text,
+      ...(change === 'unchanged' ? {} : { summary: cleanText }),
+      artifactIds: change === 'file' ? [] : prior.artifactIds,
+      ...(change === 'file' ? { artifacts: [{ name: artifactName, content: cleanText, replacesArtifactId: prior.artifactIds[0]! }] } : {}),
+    }).ok);
+    const currentCheck = run.claimCheck();
+    assert.equal(currentCheck.payload.summaryChangedFrom, change === 'summary' ? prior.revision : undefined, change);
+    assert(run.review(currentCheck, true).ok);
+  }
 }
 
 function consecutiveManualPublicationRevisions(secondRequest: string) {
@@ -233,6 +259,9 @@ function consecutiveManualPublicationRevisions(secondRequest: string) {
   const finalCheck = run.claimCheck();
   assert.equal(owner.goalVersion, thirdCheck.goalVersion);
   assert.equal(finalCheck.goalVersion, thirdCheck.goalVersion);
+  const criteria = (finalCheck.payload.candidate as NonNullable<MapModel['context']['candidate']>).acceptance!.criteria;
+  assert.deepEqual(criteria, owner.payload.acceptanceCriteria);
+  assert(!criteria.some(item => item.text === '继续执行当前任务'));
   assert.notEqual(run.context.candidate?.revision, thirdRevision);
   const requiredIds = new Set(required.map(item => item.id));
   const explicit = (inputs: typeof required) => inputs.filter(item => requiredIds.has(item.id));
@@ -279,6 +308,7 @@ export function assertPublicationFindingIsolated(run: CollaborativePublicationMo
 
 export function collaborativePublicationModelGate() {
   summaryRevisionWithPrivateNotes();
+  verifySummaryFocusBoundaries();
   consecutiveManualPublicationRevisions('继续执行当前任务');
   consecutiveManualPublicationRevisions('将修订记录改放单独附件，继续保留原始引文。');
   manualPublicationRevision();

@@ -1,6 +1,6 @@
 import type { LearnedReadRoute, ReusedPartitionSource, TaskExecutionMemory } from './task/execution-memory.js';
 import type { HostRetryBatch, HostRetryRequest } from './host-retry.js';
-import type { CheckDiagnostic, CheckDiagnosticRecord, CriterionJudgment, DeliveryAcceptance, DeliveryAssessment, DeliveryGap } from './delivery-acceptance.js';
+import type { AcceptanceCriterion, CheckDiagnostic, CheckDiagnosticRecord, CriterionJudgment, DeliveryAcceptance, DeliveryAssessment, DeliveryGap } from './delivery-acceptance.js';
 import type { DeliveryEvidenceRef } from './task/evidence.js';
 import type { HostSessionGrant } from './host-session.js';
 import type { LocalCheckpoint, LocalEvent, LocalMessage, LocalOperation, SkillBinding } from './local-operation.js';
@@ -111,7 +111,7 @@ export interface ToolFailureFeedback { tool: WebToolKind; code: ToolFailureCode 
 export interface Intent extends Fence {
   learnedReadRoute?: LearnedReadRoute;
   hostAcquisitions?: HostAcquisition[];
-  id: string; kind: WorkKind; target: string; payload: Record<string, unknown>;
+  id: string; kind: WorkKind; target: string; payload: Record<string, unknown> & { acceptanceCriteria?: AcceptanceCriterion[] };
   status: 'pending' | 'inflight' | 'done' | 'cancelled' | 'uncertain';
   replay: 'safe' | 'idempotent' | 'unsafe'; attempt: number; deadline: number | null;
   bucket: 'ordinary' | 'checks' | 'none';
@@ -208,6 +208,7 @@ export interface ResultAggregationGroup {
 export interface DiscussionRound extends Fence {
   stage?: StageRound;
   mapReduce?: MapReducePlan & { inputId: string; assignments: { partitionId: string; target: string; workId?: string; attempt?: number }[];
+    partitionCriteria?: Record<string, AcceptanceCriterion[]>;
     sourceRequirements?: Record<string, ResourceRequirement[]>;
     scheduling?: import('./task/map-scheduling-state.js').MapSchedulingState;
     concurrency?: number; queue?: MapPartitionRun[]; summaryLayer?: SummaryLayer;
@@ -233,7 +234,7 @@ export interface TaskContext extends Fence {
   readingPaths?: import('./task/read-prerequisite.js').ReadPrerequisitePath[];
   /** Persisted supervision; absent only on pre-supervision snapshots. */
   resilience?: TaskResilience;
-  schemaVersion: 1; taskId: string; owner: string; config: TeamConfig; goal: Goal;
+  schemaVersion: 1; taskId: string; owner: string; config: TeamConfig; goal: Goal; goalInputId?: string;
   messages: Message[]; board: BoardEntry[]; boardHistory: BoardEntry[]; artifacts: Artifact[]; assists: Assistance[];
   intents: Intent[]; trace: { event: string; detail: string; at: number; webRoute?: string }[];
   inputs: InputNote[]; consumedResults: string[]; processedSignals: string[]; progressRefs: string[];
