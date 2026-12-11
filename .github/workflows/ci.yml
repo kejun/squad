@@ -411,12 +411,13 @@ jobs:
       - name: Check complete finite domain and implementation correspondence
         id: composition_check
         run: python3 "${{ matrix.checker }}" --evidence "reports/ci-${{ matrix.slice }}"
-      - name: Verify isolated workspace read leases with Z3
+      - name: Check workspace read leases and aggregation budgets with Z3
         id: workspace_read_leases
         if: matrix.slice == 'local-effects'
         run: |
           python3 -m pip install --target "$RUNNER_TEMP/squad-z3" z3-solver==4.13.4.0
           PATH="$RUNNER_TEMP/squad-z3/bin:$PATH" node --import tsx specs/smt/workspace-read-leases.mjs
+          PATH="$RUNNER_TEMP/squad-z3/bin:$PATH" node --import tsx specs/smt/aggregation-criteria-budget.mjs
       - name: Independently read back retained evidence
         id: composition_readback
         run: python3 "${{ matrix.checker }}" --verify-evidence "reports/ci-${{ matrix.slice }}"
