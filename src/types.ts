@@ -152,6 +152,12 @@ export interface InputAnalysis extends Fence {
 }
 export interface RecordedResult extends Fence { requestId: string; resultId: string; status: 'success' | 'partial' | 'failed' | 'timeout'; answer: string; consumed: boolean; summary?: string; artifactIds?: string[]; workId?: string }
 export type DeliveryFinding = { kind: 'missing_requirement' | 'unusable_output' | 'material_error'; reason: string };
+export interface ReviewHandoff {
+  candidateRevision: string;
+  notes: string;
+  previousRevision?: string;
+  previousFindings?: CriterionJudgment[];
+}
 export interface Candidate {
   text: string; artifactIds: string[]; goalVersion: number; summary?: string; workId?: string;
   revision?: string; requiresBoundCheck?: boolean; backgroundArtifactIds?: string[]; acceptance?: DeliveryAcceptance;
@@ -292,7 +298,7 @@ export type TaskEvent = Envelope & (
   | { type: 'BOUNDARY' }
   | { type: 'HANDOFF'; owner: string }
   | { type: 'WAIT_USER'; question: string }
-  | { type: 'DELIVER'; text: string; artifactIds: string[]; backgroundArtifactIds?: string[]; summary?: string; artifacts?: ArtifactDraft[]; deliveryFindings?: DeliveryFinding[]; incomplete?: 'partial' | 'failed' }
+  | { type: 'DELIVER'; text: string; artifactIds: string[]; backgroundArtifactIds?: string[]; summary?: string; reviewNotes?: string; artifacts?: ArtifactDraft[]; deliveryFindings?: DeliveryFinding[]; incomplete?: 'partial' | 'failed' }
   | { type: 'CHECK_RESULT'; resultId: string; candidateRevision?: string; criteriaResults?: CriterionJudgment[]; repair?: { text: string; artifacts: ArtifactDraft[] }; passed?: boolean; gaps?: string[] }
   | { type: 'STOP'; text?: string }
   | { type: 'SETTLE'; intentId: string }

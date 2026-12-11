@@ -53,6 +53,19 @@ function publicIntentSpec({ okr: _internal, ...spec }: InputIntentSpec) {
   return spec;
 }
 
+function publicEventDetail(kind: ExecutionEvent["kind"], detail: string) {
+  if (kind !== 'output' && kind !== 'cancelled' || !detail.includes('"reviewNotes"')) return detail;
+  try {
+    const output = JSON.parse(detail);
+    if (!Object.hasOwn(output, 'reviewNotes')) return detail;
+    delete output.reviewNotes;
+    return JSON.stringify(output, null, 2);
+  } catch {
+    // Older execution records may have been truncated in the middle of the private note.
+    return '执行结果记录不完整。';
+  }
+}
+
 function modelNetworkSnapshot(c: TaskContext, at: number) {
   const works = new Map<string, 'waiting' | 'paused'>();
   let oldestWait: NonNullable<Intent['modelRetry']> | undefined;
@@ -589,6 +602,7 @@ export class WebService {
         "SELECT id, taskId, workId, agentId, at, kind, title, detail FROM web_events WHERE roomId = ? AND kind != 'measurement' ORDER BY id",
       )
       .all(roomId) as unknown as ExecutionEvent[];
+    for (const event of events) event.detail = publicEventDetail(event.kind, event.detail);
     for (const blocker of this.workspaceBlockers(roomId, views.find(v => v.context.taskId === stored.activeTaskId)?.context ?? views.at(-1)?.context)) if (!blockers.some(existing => existing.id === blocker.id)) blockers.push(blocker);
     return {
       room,
@@ -801,6 +815,7 @@ export class WebService {
     detail: string,
   ) {
     if (this.storageClosed || this.retiredRooms.has(roomId) || this.engine.roomDeletion(roomId)?.value && this.engine.roomDeletion(roomId)?.value !== 'idle') return;
+    detail = publicEventDetail(kind, detail);
     // Never serialize service bindings, headers, environment variables or provider secrets.
     for (const service of Object.values(this.config.models?.services ?? {})) {
       const key = service.apiKeyEnv

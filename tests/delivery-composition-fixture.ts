@@ -30,8 +30,8 @@ export async function deliveryHost(root: string, backend: DeliveryBackend, direc
     assert(work, `ReachablePrefix: ${kind} claim must commit`);
     return work;
   };
-  const submitDraft = (work: Intent, replacesArtifactId?: string) => {
-    assert(send({ type: 'DELIVER', workId: work.id, fence: work, text: 'Current report', artifactIds: [],
+  const submitDraft = (work: Intent, replacesArtifactId?: string, reviewNotes?: string) => {
+    assert(send({ type: 'DELIVER', workId: work.id, fence: work, text: 'Current report', artifactIds: [], reviewNotes,
       artifacts: [{ name: 'report.md', content: `Report ${context().artifacts.length + 1}`, ...(replacesArtifactId ? { replacesArtifactId } : {}) }] }).ok);
   };
   const deliver = (replacesArtifactId?: string) => {

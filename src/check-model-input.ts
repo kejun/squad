@@ -15,7 +15,7 @@ export const checkSourceFields = ['sourceId', 'stream', 'cursor'] as const;
 
 export function checkModelInput(materials: CheckMaterials, publicationReview = false) {
   const { requirements, candidate, artifacts, rawInputs, evidence, references, reviewRecords, verification,
-    sourceArtifact, missingResources, retryDiagnostic } = materials;
+    sourceArtifact, missingResources, retryDiagnostic, reviewHandoff } = materials;
   const directInputIds = new Set(rawInputs.map(input => input.id));
   const modelRequirements = publicationReview ? requirements.map(item =>
     item.sources.length && item.sources.every(source => source.kind === 'input' && directInputIds.has(source.id))
@@ -32,6 +32,7 @@ export function checkModelInput(materials: CheckMaterials, publicationReview = f
     ...(verification ? [{ id: verification.id, kind: 'verification', status: verification.status, code: verification.code }] : []),
   ];
   return { requirements: modelRequirements, candidate, artifacts: artifacts.filter(item => !item.background), rawInputs, sourceIndex,
+    ...(publicationReview && reviewHandoff?.candidateRevision === candidate.revision ? { reviewHandoff } : {}),
     ...(sourceArtifact ? { sourceArtifact } : {}), ...(missingResources?.length ? { missingResources } : {}),
     ...(retryDiagnostic ? { retryDiagnostic } : {}) };
 }

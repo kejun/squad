@@ -1,8 +1,12 @@
 import assert from 'node:assert/strict';
+import { DatabaseSync } from 'node:sqlite';
 import { After, Given, Then, When } from '@cucumber/cucumber';
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import type { AcceptanceCriterion } from '../../src/delivery-acceptance.js';
+import { deliveryCheckMaterials } from '../../src/delivery-check-delta.js';
+import { checkModelInput } from '../../src/check-model-input.js';
+import type { Candidate } from '../../src/types.js';
 import { publicationIds } from '../../src/task/delivery.js';
 import { OpenAICompatibleAdapter, WorkRunner } from '../../src/index.js';
 import { WebService } from '../../src/web/service.js';
@@ -25,6 +29,16 @@ const technicalCases = new WeakMap<SpecWorld, { host: PublicationHost; response?
 const retryRooms = new WeakMap<SpecWorld, { service: WebService; room: string; task: string }>();
 const fixture = (world: SpecWorld) => fixtures.get(world)!;
 const model = (world: SpecWorld) => models.get(world)!;
+const monthlyRequest = '给负责人一份本月业务进展月报，附来源清单和统计口径。';
+const monthlySummary = '本月计划上线的 4 个接口已验收 3 个，结算接口顺延至下月。';
+const monthlyBody = ['# 业务进展月报', monthlySummary, '## 验收范围', '以平台验收台账为准。',
+  '## 本月完成', '订单、库存和配送接口完成验收。', '## 剩余工作', '结算接口待清算对账完成后验收。',
+  '## 下月安排', '周三完成清算对账。', '## 负责人决定', '按当前计划保留月底验收窗口。'].join('\n');
+const monthlyFiles = [{ name: '来源清单.md', content: '平台验收台账，月末归档版。' },
+  { name: '统计口径.md', content: '上线完成率为月末已验收接口数除以计划接口数。' }];
+const monthlyFinding = '摘要写了主笔如何回应核检，正文和两个附件均合格。请只在摘要给出本月业务进展。';
+const monthlyRevisionNote = '月报已按核检意见完成修订：删除了文末「取数说明」中关于取数命令、退出码与登录重定向的记述。';
+const monthlyOriginal = new WeakMap<SpecWorld, Candidate>();
 const auditRequest = '请综合两名成员的意见，并在成稿附录列出两位成员的分工。';
 const auditContent = '核对结论\n\n## 分工\n\n- B 核对甲资料\n- 审查员核对乙资料';
 const supportAnswers = ['甲资料中的日期已经确认。', '乙资料中的金额已经确认。'];
@@ -275,6 +289,151 @@ async function rejectPublication(run: InputIntentFixture, reason: string) {
   assert(await run.run());
   assert.equal(run.view().phase, 'running');
 }
+
+Given('月报正文、来源清单和统计口径附件已符合要求且核检仅退回交付摘要', async function (this: SpecWorld) {
+  await prepareContributions(this, monthlyRequest, monthlyRequest);
+  const run = fixture(this);
+  run.response = () => modelResponse({ type: 'deliver', text: monthlyBody, summary: '已修正两处笔误并更新事实底稿。',
+    artifacts: monthlyFiles, artifactIds: [] });
+  assert(await run.run());
+  const original = run.context().candidate!;
+  assert.deepEqual(run.context().artifacts.filter(file => original.artifactIds.includes(file.id)).map(({ name, content }) => ({ name, content })), monthlyFiles);
+  monthlyOriginal.set(this, original);
+  await rejectPublication(run, monthlyFinding);
+});
+
+When('主笔提交业务摘要并私下说明已处理的核检意见', async function (this: SpecWorld) {
+  const run = fixture(this);
+  run.response = ({ context }) => modelResponse({ type: 'deliver', text: monthlyBody, summary: monthlySummary,
+    artifactIds: (context.candidate as Candidate).artifactIds, reviewNotes: monthlyRevisionNote });
+  assert(await run.run());
+  assert.equal(run.view().phase, 'checking');
+  run.reopen();
+});
+
+Then('本版检查员应收到独立于公开稿的说明及对应的前版意见', function (this: SpecWorld) {
+  const run = fixture(this);
+  const context = run.context();
+  const pending = run.engine.pending(run.room, run.task).find(work => work.kind === 'check');
+  assert(pending);
+  const materials = deliveryCheckMaterials(context, pending);
+  assert(materials);
+  const projected = checkModelInput(materials, true);
+  const previous = context.intents.find(work => work.kind === 'check' && work.criteriaResults)!;
+  const revision = context.candidate!.revision;
+  assert.notEqual(revision, monthlyOriginal.get(this)!.revision);
+  assert.deepEqual(projected.candidate, { revision, text: monthlyBody, summary: monthlySummary });
+  assert.partialDeepStrictEqual(projected, { reviewHandoff: { candidateRevision: revision, notes: monthlyRevisionNote,
+    previousRevision: monthlyOriginal.get(this)!.revision, previousFindings: previous.criteriaResults!.filter(item => item.status !== 'passed') } });
+  assert.deepEqual(publicationIds(context), []);
+});
+
+When('独立核检通过这版月报', async function (this: SpecWorld) {
+  const run = fixture(this);
+  run.response = request => {
+    assert.equal(request.kind, 'check');
+    assert.partialDeepStrictEqual(request.context.reviewHandoff, { notes: monthlyRevisionNote,
+      candidateRevision: run.context().candidate!.revision, previousRevision: monthlyOriginal.get(this)!.revision });
+    assert.deepEqual((request.context.artifacts as typeof monthlyFiles).map(({ name, content }) => ({ name, content })), monthlyFiles);
+    return modelResponse({ type: 'check', criteriaResults: (request.context.requirements as AcceptanceCriterion[])
+      .map(({ id }) => ({ criterionId: id, status: 'passed' })) });
+  };
+  assert(await run.run());
+});
+
+Then('群聊应显示业务摘要并交付原正文及两个原附件', async function (this: SpecWorld) {
+  const run = fixture(this);
+  const context = run.context();
+  assert.equal(context.outcome, 'complete');
+  const original = monthlyOriginal.get(this)!;
+  assert.deepEqual(publicationIds(context), original.artifactIds);
+  const service = new WebService(run.config, run.path!, run.adapter);
+  const db = new DatabaseSync(run.path!);
+  try {
+    // Restore an older host's output event, saved before private review fields were removed from the room projection.
+    db.prepare('INSERT INTO web_rooms(id,title,createdAt) VALUES(?,?,?)').run(run.room, '月报验收', run.now);
+    const output = { type: 'deliver', text: monthlyBody, summary: monthlySummary, artifactIds: original.artifactIds, reviewNotes: monthlyRevisionNote };
+    db.prepare('INSERT INTO web_events(roomId,taskId,workId,agentId,at,kind,title,detail) VALUES(?,?,?,?,?,?,?,?)')
+      .run(run.room, run.task, context.candidate!.workId!, context.owner, run.now, 'output', '返回执行结果', JSON.stringify(output));
+    const room = service.snapshot(run.room);
+    const final = room.messages.filter(message => message.kind === 'final');
+    assert.equal(final.length, 1);
+    assert.partialDeepStrictEqual(final[0], { text: monthlySummary, detailText: monthlyBody, artifactIds: original.artifactIds });
+    const log = room.events.find(event => event.kind === 'output' && event.workId === context.candidate!.workId);
+    assert(log);
+    assert.equal(JSON.parse(log.detail).summary, monthlySummary);
+    assert(!JSON.stringify(room).includes(monthlyRevisionNote));
+  } finally {
+    db.close();
+    await service.close();
+  }
+});
+
+async function rewriteMonthlySummary(world: SpecWorld, summary: string, editorResponse: object) {
+  const run = fixture(world);
+  run.response = ({ context }) => {
+    if (context.draft) return editorResponse instanceof Response ? editorResponse : modelResponse(editorResponse);
+    return modelResponse({ type: 'deliver', text: monthlyBody, summary, reviewNotes: '内部交接：原附件均可复用。',
+      artifactIds: (context.candidate as Candidate).artifactIds });
+  };
+  assert(await run.run());
+}
+
+When('主笔在返工摘要的「{word}」写入月报的核检处理过程', async function (this: SpecWorld, position: string) {
+  const summary = position === '开头' ? monthlyRevisionNote + monthlySummary : monthlySummary + monthlyRevisionNote;
+  await rewriteMonthlySummary(this, summary, { summary: monthlySummary });
+});
+
+Then('本次摘要纠正应从公开稿件提炼业务结论并保留原正文和附件', function (this: SpecWorld) {
+  const run = fixture(this);
+  const edit = run.requests.at(-1)!;
+  assert.deepEqual(Object.keys(edit.context).sort(), ['draft', 'userInputs']);
+  assert.deepEqual(edit.context.userInputs, [monthlyRequest]);
+  assert.equal(edit.messages.length, 2);
+  const draft = JSON.stringify(edit.context.draft);
+  assert(draft.includes(JSON.stringify(monthlyBody)));
+  for (const file of monthlyFiles) assert(draft.includes(file.name) && draft.includes(file.content));
+  for (const note of [monthlyRevisionNote, monthlyFinding, privateNotes, '内部交接：原附件均可复用。']) {
+    assert(!JSON.stringify(edit.context).includes(note), '摘要纠正请求只包含定稿和用户要求');
+  }
+  assert.equal(run.context().usage.retries, 1);
+  assert.equal(run.view().phase, 'checking');
+  assert.deepEqual(publicationIds(run.context()), []);
+  assert.partialDeepStrictEqual(run.context().candidate, { text: monthlyBody, summary: monthlySummary,
+    artifactIds: monthlyOriginal.get(this)!.artifactIds });
+});
+
+When('摘要纠正返回「{word}」', async function (this: SpecWorld, result: string) {
+  const replies: Record<string, object> = {
+    夹带附件改写: { summary: monthlySummary, artifacts: [{ name: '统计口径.md', content: '未经确认的统计口径。' }] },
+    要求调用工具: { type: 'invokeSkill', name: 'system.readArtifact', inputs: { artifactId: monthlyOriginal.get(this)!.artifactIds[0] } },
+    编辑服务故障: new Response(null, { status: 503 }),
+  };
+  const reply = replies[result];
+  assert(reply);
+  await rewriteMonthlySummary(this, monthlyRevisionNote, reply);
+  assert(fixture(this).requests.at(-1)!.context.draft, '纠正器应在隔离请求中返回该结果');
+});
+
+Then('检查员应收到未被改写的完整候选并可因原摘要退回', async function (this: SpecWorld) {
+  const run = fixture(this);
+  const candidate = run.context().candidate!;
+  assert.equal(run.view().phase, 'checking');
+  assert.deepEqual(candidate.artifactIds, monthlyOriginal.get(this)!.artifactIds);
+  run.response = request => {
+    assert.equal(request.kind, 'check');
+    assert.deepEqual(request.context.candidate, { revision: candidate.revision, text: monthlyBody, summary: monthlyRevisionNote });
+    assert.deepEqual((request.context.artifacts as typeof monthlyFiles).map(({ name, content }) => ({ name, content })), monthlyFiles);
+    return modelResponse({ type: 'check', criteriaResults: (request.context.requirements as AcceptanceCriterion[]).map(({ id }) =>
+      id.endsWith(':publication') ? { criterionId: id, status: 'failed', reason: monthlyFinding } : { criterionId: id, status: 'passed' }) });
+  };
+  assert(await run.run());
+  const context = run.context();
+  assert.equal(context.outcome, 'partial');
+  assert.deepEqual(publicationIds(context), []);
+  assert(!context.intents.some(work => work.localOperations?.length));
+  assert(context.intents.filter(work => work.kind === 'check').at(-1)?.criteriaResults?.some(item => item.status === 'failed' && item.reason === monthlyFinding));
+});
 
 When('主笔写成长攻略且编辑请求返回「{word}」', async function (this: SpecWorld, reply: string) {
   const run = fixture(this);

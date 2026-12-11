@@ -11,7 +11,7 @@ import { applyReadPrerequisiteEvent, canReuseReadPrerequisiteClaim, claimReadPre
   replaceReadPrerequisitePaths } from './read-prerequisite.js';
 import { hostSessionActive, revokeHostSession } from '../host-session.js';
 import { maximumCount } from '../budget-defaults.js';
-import { artifactSourceMetadata, type BoardEntry, type Decision, type Intent, type TaskContext, type TaskEvent } from '../types.js';
+import { artifactSourceMetadata, type BoardEntry, type Decision, type Intent, type ReviewHandoff, type TaskContext, type TaskEvent } from '../types.js';
 import { permissionProblem } from './policy.js';
 import { canRetireDiscussionWork, capabilities, completeProblem, discussionActive, fence, fresh, hasOrdinary, inflight, ok, recoveryIssue, reject } from './facts.js';
 import { cancelWork, coordinate, continueOwner, finish, finishDeliveryCheck, finishIncompleteDelivery, intent, message, owner, ownerAfterPublicationReview, ownerWithEvidenceHandoff, publicationRevisionInputs, publishDelivery, release, saveReports } from './operations.js';
@@ -34,7 +34,7 @@ import { recordAcquisition, resourceAcquisitionProblem } from '../resource-acqui
 import { activateReadProgress, beginReadFinalization, observeReadAcquisition, observeSavedWebPage, observeSettledRead } from './read-progress.js';
 import { applyToolLoopEvent, retireToolLoopAdmission } from './tool-loop.js';
 import { savedEvidenceArtifactSource } from './evidence-artifact.js';
-import { awaitsPublicationReview, reviewsCollaborativePublication } from './publication-review.js';
+import { awaitsPublicationReview, reviewsCollaborativePublication, submittedPublicationReview } from './publication-review.js';
 
 function saveCliArtifact(c: TaskContext, event: TaskEvent & LocalEvent, work: Intent): TaskEvent & LocalEvent {
   if (event.type !== 'LOCAL_RESULT' && event.type !== 'LOCAL_RECONCILE' || !event.artifact || !event.result) return event;
@@ -364,8 +364,12 @@ export function reduce(original: TaskContext, e: TaskEvent): TaskContext {
       const publicationReview = reviewsCollaborativePublication(c);
       const summaryOnly = c.config.deliveryReport === 'summary' && !publicationReview;
       const problem = summaryOnly ? null : deliverySubmissionProblem(c, e);
-      const { acceptance, gaps: submissionGaps, missingRequestedFiles } = deliveryPreflight(c, delivery);
-      const artifactIds = saveReports(c, e, c.sourceArtifact && !delivery.artifacts?.length ? '' : e.text, c.owner, delivery.artifacts);
+      const previousReview = publicationReview ? submittedPublicationReview(c, e.workId) : undefined;
+      const previous = c.candidate;
+      const reuseCandidateFiles = !!previousReview && previous?.text === e.text && previous.artifactIds.length === delivery.artifactIds.length
+        && previous.artifactIds.every(id => delivery.artifactIds.includes(id));
+      const { acceptance, drafts, gaps: submissionGaps, missingRequestedFiles } = deliveryPreflight(c, delivery, reuseCandidateFiles);
+      const artifactIds = saveReports(c, e, '', c.owner, drafts);
       const priorFindings = summaryOnly ? [] : deliveryJudgments(c, c.candidate?.revision).filter(item => item.status !== 'passed');
       const baselineCheckId = summaryOnly ? undefined : [...c.intents].reverse().find(work => work.kind === 'check' && work.criteriaResults
         && work.epoch === c.epoch && work.goalVersion === c.goalVersion
@@ -415,8 +419,13 @@ export function reduce(original: TaskContext, e: TaskEvent): TaskContext {
       for (const item of c.messages) if (item.author === 'user' && inputIds.has(item.id) && !rawInputs.has(item.id)) rawInputs.set(item.id, item.text);
       if (publicationReview) for (const input of publicationRevisionInputs(c, e.workId)) rawInputs.set(input.id, input.text);
       const verification = deliveryVerificationPlan(c);
+      const reviewHandoff: ReviewHandoff | undefined = publicationReview && typeof e.reviewNotes === 'string' && e.reviewNotes.trim()
+        ? { candidateRevision: acceptance.revision, notes: e.reviewNotes, ...(previousReview ? {
+          previousRevision: previousReview.candidateRevision, previousFindings: previousReview.criteriaResults.filter(item => item.status !== 'passed'),
+        } : {}) } : undefined;
       const work = intent(c, e.at, 'check', 'facilitator', { deliveryProtocol: 'bounded', candidate: c.candidate, artifacts,
         ...(publicationReview ? { publicationReview: true } : {}),
+        ...(reviewHandoff ? { reviewHandoff } : {}),
         ...(baselineCheckId ? { baselineCheckId } : {}),
         ...(c.sourceArtifact ? { sourceArtifact: artifactSourceMetadata(c.sourceArtifact) } : {}),
         rawInputs: [...rawInputs].map(([id, text]) => ({ id, text })), priorFindings, reviewRecords: checkReviewSources(c),
