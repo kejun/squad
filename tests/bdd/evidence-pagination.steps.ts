@@ -365,7 +365,7 @@ Given('核检要求运行一个已确定属于宿主环境的工程命令', asyn
   } }));
   hostValidations.set(this, { approvals: 0, starts: 0 });
 });
-When('用户对该命令的宿主调用选择「{word}」且核检继续', { timeout: 20_000 }, async function(this: SpecWorld, decision: string) {
+When('用户对该命令的宿主调用选择「{word}」且核检重试一次结论', { timeout: 20_000 }, async function(this: SpecWorld, decision: string) {
   const fixture = runs.get(this)!, counts = hostValidations.get(this)!;
   const work = fixture.h.context().intents.find(item => item.kind === 'check')!;
   fixture.replies.push({ type: 'answer', text: '需要补试检查结论' });
