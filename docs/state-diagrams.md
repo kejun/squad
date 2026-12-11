@@ -2638,7 +2638,7 @@ stateDiagram-v2
 
 ## 共享工具经验观察流
 
-类型：只读观察投影；所有者 `sharedToolExperiences`、`WorkRunner`。验收 BT_Y140–Y144，需求见[工具经验](requirements/tool-experience.md)。不新增 XState 状态或执行授权，复用真实 LOCAL_REQUEST → LOCAL_CLAIM → LOCAL_STARTED → LOCAL_RESULT 及失败、效果不明、停止和旧版本拒绝路径，先通过纯模型门槛再接入请求。
+类型：只读观察投影；所有者 `sharedToolExperiences`、`WorkRunner`。验收 BT_Y140–Y144、BT_Y271，需求见[工具经验](requirements/tool-experience.md)。不新增 XState 状态或执行授权，复用真实 LOCAL_REQUEST → LOCAL_CLAIM → LOCAL_STARTED → LOCAL_RESULT 及失败、效果不明、停止和旧版本拒绝路径，先通过纯模型门槛再接入请求。
 
 ```mermaid
 flowchart LR
@@ -2654,6 +2654,18 @@ flowchart LR
 ```
 
 历史能力不是历史正文；经验不能把一次成功、原资源验证、旧授权或模型自报变成当前资源已获取的证明。工作区配方不要求先失败再选择宿主；OCR 模板只有在所选工具明确支持 stdin 且工作区文件存在时适用。停止、权限关闭、迟到结果和重启恢复仍归原模型所有。删除会话删除持久历史来源，没有绕过删除语义的全局学习文件。
+
+BT_Y271 描述主笔到核检员的文件交接。图中主笔和核检员使用各自获准的工具。`LocalRuntime` 准备核检副本，`taskMachine` 保留候选版本和工具回执。
+
+```mermaid
+flowchart LR
+  W[主笔在主工作区准备材料] -->|仅供当前工作使用| T[当前工作的 .tmp/]
+  W -->|核检还需读取| D[提交前写入普通目录中的原文和清洗稿]
+  D -->|DELIVER 交接具体相对路径| C[领取同一候选的核检工作]
+  C -->|按工作区快照准备副本| S[核检员在副本中按路径读取原文和清洗稿]
+```
+
+例如，主笔可分别交接 `handoff/docs/source.md` 和 `handoff/clean/source.md`。副本保留这些文件在工作区内的相对路径，并创建核检工作自己的临时目录。文件读取是否成功仍以该次核检的实际回执为准。
 
 观察合并不改变状态：全目录在当前 `tool_inventory` 出现一次，其余观察引用目录版本并明确是否匹配；相同历史快照合并且保留全部来源标识，不裁切不同事实。BT_L116 的旧固定共享容量由此替换，沿用并复验原成功、失败、停止及版本路径。
 

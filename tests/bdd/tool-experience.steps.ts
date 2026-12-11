@@ -1,10 +1,12 @@
-import { Given, When, Then } from '@cucumber/cucumber';
+import { After, Given, When, Then } from '@cucumber/cucumber';
 import assert from 'node:assert/strict';
 import type { SpecWorld } from './steps.js';
 import type { ToolExperience } from '../../src/task/tool-experience.js';
-import { currentActionableExperience, firstRoundToolExperience, historicalToolExperience } from '../tool-experience-acceptance.js';
+import { assertHandoffDocuments, checkHandoffDocuments, currentActionableExperience, exportHandoffDocuments, firstRoundToolExperience, historicalToolExperience } from '../tool-experience-acceptance.js';
+import { LocalFixture } from '../local-tools-fixture.js';
+import { SandboxCliBackend } from '../../src/local-cli.js';
 
-interface ExperienceRun { fresh?: boolean; boundary?: string; values?: ToolExperience[] }
+interface ExperienceRun { fresh?: boolean; boundary?: string; values?: ToolExperience[]; fixture?: LocalFixture }
 const runs = new WeakMap<SpecWorld, ExperienceRun>();
 const run = (world: SpecWorld) => { let value = runs.get(world); if (!value) { value = {}; runs.set(world, value); } return value; };
 Given('同任务已有宿主验证的资料读取经验', function (this: SpecWorld) { run(this).boundary = '成功'; });
@@ -27,9 +29,28 @@ Then('读取经验应保留资源范围并要求独立执行', function (this: S
   assert.equal(method.requiresIndependentExecution, true); assert.equal(method.expectedResult.provesCurrentResource, false);
 });
 Then('模型应得到把中间产物保存在工作区的版本化配方', function (this: SpecWorld) {
-  const recipe = run(this).values!.find(item => item.id === 'workspace-intermediates:v1')!;
-  assert(recipe.action.description.includes('工作区')); assert(recipe.action.steps!.some(step => step.includes('.tmp/')));
-  assert.equal(recipe.evidence.version, 'workspace-files:v1');
+  const recipe = run(this).values!.find(item => item.id === 'workspace-intermediates:v2')!;
+  const steps = recipe.action.steps!.join('\n');
+  assert.match(steps, /同一工作[^\n]*\.tmp\//);
+  assert.match(steps, /提交核检前[^\n]*主工作区[^\n]*相对路径/);
+  assert.match(steps, /独立副本[^\n]*产物[^\n]*回执/);
+  assert.equal(recipe.evidence.version, 'workspace-files:v2');
+});
+
+After({ tags: '@BT_Y271' }, async function (this: SpecWorld) { await runs.get(this)?.fixture?.close(); });
+Given('主笔准备通过宿主命令导出一份离线样本文档并交给核检员', async function (this: SpecWorld) {
+  const backend = await SandboxCliBackend.create();
+  assert(backend.available, backend.unavailableReason);
+  run(this).fixture = await LocalFixture.create('方案师', true, false, { backend, goalText: '导出离线样本，供核检员核对原文和清洗稿。' });
+});
+When('主笔按首轮模型收到的工具经验在批准后保存原文、清洗稿及私有临时文件', async function (this: SpecWorld) {
+  await exportHandoffDocuments(run(this).fixture!);
+});
+When('核检员在独立沙箱按交付的相对路径读取两份文档', { timeout: 20_000 }, async function (this: SpecWorld) {
+  await checkHandoffDocuments(run(this).fixture!);
+});
+Then('核检回执应含两份文档的原始字节，主笔的私有临时文件应仅存在于原工作区', async function (this: SpecWorld) {
+  await assertHandoffDocuments(run(this).fixture!);
 });
 Then('配方不得包含其他任务的正文或凭据', function (this: SpecWorld) {
   const text = JSON.stringify(run(this).values!);

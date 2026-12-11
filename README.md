@@ -294,6 +294,7 @@ stateDiagram-v2
 | 完整材料、全部要求与单次下游交付 | [增量交付复核](docs/state-diagrams.md#增量交付复核bt_f65bt_f70)，BT_F65–BT_F70、BT_F83 |
 | 下游直接补救与缺口交付 | [自适应交付修订](docs/state-diagrams.md#自适应交付修订kej-110)，BT_F77–BT_F81 |
 | 核检工具纠错与已有材料收尾 | [模型请求的上下文与工具修正](docs/state-diagrams.md#模型请求的上下文与工具修正)，BT_F106–BT_F109 |
+| 主工作区文件交给核检副本 | [共享工具经验观察流](docs/state-diagrams.md#共享工具经验观察流)，BT_Y271 |
 | 成员复用能力事实与充分分片 | [任务能力事实与充分分片](docs/state-diagrams.md#任务能力事实与充分分片kej-110)，BT_L113–BT_L116、BT_Q34–BT_Q35 |
 | 文档工作项的原始来源与状态预检 | [文档工作项来源预检](docs/state-diagrams.md#文档工作项来源预检kej-110)，BT_F71–BT_F76、BT_F82 |
 | 意图领取、工具、结构化回包、格式修正和宿主操作 | [执行与适配器](docs/state-diagrams.md#执行与适配器边界)、[模型请求的结构契约](docs/state-diagrams.md#模型请求的结构契约)和[字段诊断](docs/state-diagrams.md#模型输出格式修正)（BT_M、BT_W、BT_L、BT_I30） |
@@ -544,7 +545,7 @@ Map-Reduce 子 Agent 的成功和部分成功结果直接汇总，失败交付�
 
 标准输入命令沿用现有本地操作与宿主审批生命周期，输入路径与字节哈希参与精确批准，详见 [标准输入与精确审批](docs/state-diagrams.md#标准输入与精确审批)；契约为 [R-SI01–R-SI04](docs/requirements/cli-stdin.md)。
 
-共享工具经验把适用条件、具体行动和预期结果连同验证级别一起交给模型；新任务直接获得工作区中间产物和有条件的 OCR stdin 配方。同会话历史只复用仍匹配当前配置与目录的能力事实，不证明当前资源已读取。见[共享工具经验观察流](docs/state-diagrams.md#共享工具经验观察流)（BT_Y140–Y144）。
+共享工具经验把适用条件、具体行动和预期结果连同验证级别一起交给模型；新任务直接获得工作区中间产物和有条件的 OCR stdin 配方。主笔要把下载原文和清洗稿交给核检员时，应在提交前写入主工作区的普通目录，交接具体相对路径。`.tmp/` 用于当前工作的临时文件，核检副本有自己的 `.tmp/`。同会话历史只复用仍匹配当前配置与目录的能力事实，不证明当前资源已读取。见[共享工具经验观察流](docs/state-diagrams.md#共享工具经验观察流)（BT_Y140–Y144、BT_Y271）。
 
 窗口到期与文件标准输入的网页投影沿用真实 `waitingHuman` / 宿主批准状态，见 [网页验收契约](docs/requirements/window-stdin-ui.md) 与 [决定投影图](docs/state-diagrams.md#窗口与标准输入的网页决定投影)；BT_Y149–Y150 覆盖关闭、恢复、三小时续窗和批准前输入计划可见性。
 

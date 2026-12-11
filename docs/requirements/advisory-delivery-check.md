@@ -18,4 +18,4 @@
 - 受控模型响应复现了 17 条判据场景。第一轮返回 `answer`，第二轮返回 16 条合法判定。修正前任务停在 `partial`，修正后仍按原候选发布，并记录 `invalid_type` 和漏掉的判据 ID。
 - 用 `MODEL_BASE_URL=https://model.example/v1 MODEL_NAME=fixture node --import tsx tests/advisory-delivery-check-model-fixture.ts` 验证真实 XState。覆盖技术错误、显式重试、旧结果拒绝和负面结论通知。BT_F85–BT_F87 从兼容适配器、执行器与 SQLite 验证实际交接、恢复和命令去重。
 - 既有有限域模型继续覆盖当前结果发布的原子性、版本和停止隔离、修订及独立凭证。新增的协议诊断和显式重试由上述状态机与集成场景直接验证。
-- 在 `745a7bd` 上执行 BT_F106–F109，7 个展开用例中仅「参数有误时固定原名」通过。修正后 7 个用例、44 个步骤全部通过。受控模型与实际执行器验证了已读回执的引用、首次调用即失败时收尾仍可见回执正文、收尾失败或无额度的逐项结论，以及 SQLite 中保留的协作成稿。可用 `TSX_TSCONFIG_PATH=tests/bdd/tsconfig.json node --import tsx node_modules/@cucumber/cucumber/bin/cucumber.js features --import 'tests/bdd/*.ts' --tags '@BT_F106 or @BT_F107 or @BT_F108 or @BT_F109'` 重跑。
+- 在 `745a7bd` 上执行 BT_F106–F109，8 个展开用例中仅「参数有误时固定原名」通过。修正后 8 个用例、50 个步骤全部通过。受控模型与实际执行器验证了已读回执的引用、首次调用即失败时收尾仍可见回执正文、收尾失败或无额度的逐项结论，以及 SQLite 中保留的协作成稿。可用 `TSX_TSCONFIG_PATH=tests/bdd/tsconfig.json node --import tsx node_modules/@cucumber/cucumber/bin/cucumber.js features --import 'tests/bdd/*.ts' --tags '@BT_F106 or @BT_F107 or @BT_F108 or @BT_F109'` 重跑。
