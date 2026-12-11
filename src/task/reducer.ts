@@ -14,7 +14,7 @@ import { maximumCount } from '../budget-defaults.js';
 import { artifactSourceMetadata, type BoardEntry, type Decision, type Intent, type TaskContext, type TaskEvent } from '../types.js';
 import { permissionProblem } from './policy.js';
 import { canRetireDiscussionWork, capabilities, completeProblem, discussionActive, fence, fresh, hasOrdinary, inflight, ok, recoveryIssue, reject } from './facts.js';
-import { cancelWork, coordinate, continueOwner, finish, finishDeliveryCheck, finishIncompleteDelivery, intent, message, owner, ownerAfterPublicationReview, ownerWithEvidenceHandoff, publishDelivery, release, saveReports } from './operations.js';
+import { cancelWork, coordinate, continueOwner, finish, finishDeliveryCheck, finishIncompleteDelivery, intent, message, owner, ownerAfterPublicationReview, ownerWithEvidenceHandoff, publicationRevisionInputs, publishDelivery, release, saveReports } from './operations.js';
 import { applyLocalEvent, cancelLocalOperations, cliArtifactIds, localEnabled, localParentProblem, localPhysicalPending, localAwaitingApproval, localRecoveryBlocked, recoverLocalOperations, type LocalEvent } from '../local-operation.js';
 import { acceptDiscussion, discussionFailed, planDiscussion, startDiscussion } from './discussion.js';
 import { acceptHelpResult, advanceReview, cancelUnclaimedReplacedReview, helpTools, refreshReviewFailures, requestReview, resetReviewAtBoundary, savedHelpResult, settleReplacedReviewHelp, startHelp } from './assistance.js';
@@ -411,11 +411,9 @@ export function reduce(original: TaskContext, e: TaskEvent): TaskContext {
       }
       const artifacts = c.artifacts.filter(artifact => selected.has(artifact.id) && artifact.goalVersion === c.goalVersion);
       const inputIds = new Set(acceptance.criteria.flatMap(criterion => criterion.sources.map(source => source.id)));
-      const revisionInputId = publicationReview && c.intents.find(work => work.id === e.workId && work.kind === 'owner'
-        && work.goalVersion === c.goalVersion)?.payload.publicationRevisionInputId;
-      if (typeof revisionInputId === 'string') inputIds.add(revisionInputId);
       const rawInputs = new Map((c.inputAnalyses ?? []).filter(input => inputIds.has(input.id)).map(input => [input.id, input.rawText]));
       for (const item of c.messages) if (item.author === 'user' && inputIds.has(item.id) && !rawInputs.has(item.id)) rawInputs.set(item.id, item.text);
+      if (publicationReview) for (const input of publicationRevisionInputs(c, e.workId)) rawInputs.set(input.id, input.text);
       const verification = deliveryVerificationPlan(c);
       const work = intent(c, e.at, 'check', 'facilitator', { deliveryProtocol: 'bounded', candidate: c.candidate, artifacts,
         ...(publicationReview ? { publicationReview: true } : {}),

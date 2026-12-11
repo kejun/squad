@@ -151,6 +151,19 @@ export function ownerWithEvidenceHandoff(c: TaskContext, e: TaskEvent, payload: 
   return work;
 }
 
+/** Follow the submitted draft's author across epochs, resolving only original user messages on this task. */
+export function publicationRevisionInputs(c: TaskContext, authorId?: string, newMessageId?: string) {
+  const author = c.intents.find(work => work.id === authorId && work.kind === 'owner' && work.goalVersion === c.goalVersion);
+  const handoff = author?.payload.publicationReviewHandoff as { userInputs?: { id: string }[] } | undefined;
+  const ids = new Set(handoff?.userInputs?.map(input => input.id));
+  // Earlier checkpoints stored a single message ID alongside the handoff.
+  const previousId = author?.payload.publicationRevisionInputId;
+  if (typeof previousId === 'string') ids.add(previousId);
+  if (newMessageId) ids.add(newMessageId);
+  return ids.size ? c.messages.filter(message => message.kind === 'user' && message.author === 'user' && ids.has(message.id))
+    .map(({ id, text }) => ({ id, text })) : [];
+}
+
 export function ownerAfterPublicationReview(c: TaskContext, e: TaskEvent, payload: Record<string, unknown>, userMessageId?: string) {
   const candidate = c.candidate;
   const check = candidate?.revision && candidate.goalVersion === c.goalVersion ? [...c.intents].reverse().find(work =>
@@ -160,10 +173,10 @@ export function ownerAfterPublicationReview(c: TaskContext, e: TaskEvent, payloa
   if (!check?.criteriaResults?.some(item => item.status !== 'passed') || !candidate) {
     return ownerWithEvidenceHandoff(c, e, payload);
   }
+  const userInputs = publicationRevisionInputs(c, candidate.workId, userMessageId);
   return ownerWithEvidenceHandoff(c, e, { ...payload, artifactIds: [...collaborationArtifacts(c)],
-    ...(userMessageId ? { publicationRevisionInputId: userMessageId } : {}),
     publicationReviewHandoff: { candidateRevision: candidate.revision, criteriaResults: structuredClone(check.criteriaResults),
-      ...(e.type === 'CONTINUE' && e.text?.trim() ? { userRequest: e.text } : {}) },
+      ...(userInputs.length ? { userInputs } : {}) },
   });
 }
 

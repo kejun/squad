@@ -137,7 +137,7 @@ function manualPublicationRevision() {
   const owners = run.pending('owner');
   assert.equal(owners.length, 1);
   assert.deepEqual(owners[0]!.payload.publicationReviewHandoff,
-    { candidateRevision: candidate.revision, criteriaResults: results, userRequest: revisionScope });
+    { candidateRevision: candidate.revision, criteriaResults: results, userInputs: [{ id: scopeMessage.id, text: revisionScope }] });
   assert.equal((owners[0]!.payload.candidate as typeof candidate).revision, candidate.revision);
   run.assertRevisionHasMaterials();
   run.submit(cleanText);
@@ -150,6 +150,56 @@ function manualPublicationRevision() {
     [{ id: scopeMessage.id, text: revisionScope }]);
   assert(run.review(finalCheck, true).ok);
   run.assertFinal(cleanText, priorFinalMessages);
+}
+
+function consecutiveManualPublicationRevisions(secondRequest: string) {
+  const { run } = firstPublicationFinding();
+  const firstRequest = '把修订记录放在附录，并保留原始引文。';
+  const changedRequest = secondRequest !== '继续执行当前任务';
+  run.submit('补充了公开日期的第二版。');
+  assert(run.review(run.claimCheck(), false, latestFinding).ok);
+  assert.equal(run.pending('owner').length, 0);
+  assert(run.send({ type: 'CONTINUE', text: firstRequest }).ok);
+  run.submit('第三版：附录列明金额单位的修改。');
+  const thirdCheck = run.claimCheck();
+  const firstInput = run.context.messages.find(message => message.kind === 'user' && message.text === firstRequest)!;
+  const required = [{ id: firstInput.id, text: firstInput.text }];
+  assert((thirdCheck.payload.rawInputs as typeof required).some(item => item.id === firstInput.id && item.text === firstRequest));
+  assert(run.review(thirdCheck, false, '乙资料的换算日期也需要注明。').ok);
+  assert.equal(run.context.outcome, 'partial');
+  assert.equal(run.pending('owner').length, 0);
+  const saved = persistTask(run.snapshot) as { context: MapModel['context'] };
+  if (!changedRequest) {
+    // 67ae4f8 stored a single origin ID alongside the author's handoff.
+    const author = saved.context.intents.find(work => work.id === saved.context.candidate?.workId)!;
+    const handoff = author.payload.publicationReviewHandoff as { userInputs?: typeof required; userRequest?: string };
+    assert.deepEqual(handoff.userInputs, required);
+    delete handoff.userInputs;
+    handoff.userRequest = firstInput.text;
+    author.payload.publicationRevisionInputId = firstInput.id;
+  }
+  run.snapshot = restoreTask(saved);
+  assert(run.send({ type: 'CONTINUE', text: secondRequest }).ok);
+  if (changedRequest) {
+    const second = run.context.messages.find(message => message.kind === 'user' && message.text === secondRequest)!;
+    required.push({ id: second.id, text: second.text });
+  }
+  const owner = run.pending('owner')[0]!;
+  const thirdRevision = run.context.candidate!.revision;
+  run.submit('第四版：补齐换算日期，按要求提供修订记录。');
+  const finalCheck = run.claimCheck();
+  assert.equal(owner.goalVersion, thirdCheck.goalVersion);
+  assert.equal(finalCheck.goalVersion, thirdCheck.goalVersion);
+  assert.notEqual(run.context.candidate?.revision, thirdRevision);
+  const requiredIds = new Set(required.map(item => item.id));
+  const explicit = (inputs: typeof required) => inputs.filter(item => requiredIds.has(item.id));
+  assert.deepEqual(explicit(finalCheck.payload.rawInputs as typeof required), required);
+  const handoff = owner.payload.publicationReviewHandoff as { candidateRevision: string; userInputs: typeof required };
+  assert.equal(handoff.candidateRevision, thirdRevision);
+  assert.deepEqual(explicit(handoff.userInputs), required);
+  assert(run.review(finalCheck, true).ok);
+  assert.equal(run.context.publishedDelivery?.revision, run.context.candidate?.revision);
+  assert.equal(run.context.intents.filter(work => work.kind === 'owner' && work.payload.publicationRevision === true).length, 1);
 }
 
 export function advancePastPublicationFinding(run: CollaborativePublicationModel, check: Intent, changeGoal: boolean) {
@@ -185,6 +235,8 @@ export function assertPublicationFindingIsolated(run: CollaborativePublicationMo
 }
 
 export function collaborativePublicationModelGate() {
+  consecutiveManualPublicationRevisions('继续执行当前任务');
+  consecutiveManualPublicationRevisions('将修订记录改放单独附件，继续保留原始引文。');
   manualPublicationRevision();
   for (const changeGoal of [false, true]) {
     const { run, check } = firstPublicationFinding();
@@ -267,7 +319,8 @@ export function collaborativePublicationModelGate() {
   const helpFailed = new CollaborativePublicationModel();
   helpFailed.failOrdinaryHelp();
   helpFailed.assertPrivateHelpFailure();
-  return { approvals: 4, staleRejected: 4, manualRevisionAfterRestore: true, privateOnIncomplete: 5, helpRetryVisible: 1 };
+  return { approvals: 6, staleRejected: 4, manualRevisionAfterRestore: true, consecutiveManualRevisionCases: 2,
+    privateOnIncomplete: 5, helpRetryVisible: 1 };
 }
 
 export function verifyPublicationTechnicalContinuation(available: boolean, settledWithoutResult = false) {

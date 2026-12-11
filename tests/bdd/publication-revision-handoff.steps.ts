@@ -11,6 +11,8 @@ import type { SpecWorld } from './steps.js';
 const goal = '请汇总两份班次通知，摘要说明生效日，附件说明末班车时刻。';
 const changeRequest = '请在附录列出改动。';
 const scope = `只修摘要和时刻表中的说明，保留原来的票价。${changeRequest}`;
+const continueButton = '继续执行当前任务';
+const cancelAppendix = '这次取消原先要求的变更附录，其余要求照旧。';
 const title = '夜间班次调整';
 const fare = '票价维持 2 元。';
 const date = '7 月 1 日生效（来源：运营公告第 12 号）。';
@@ -22,12 +24,20 @@ const fileLog = '本版更正：候选版没有时刻。本版补充：时刻需
 const beforeBody = `# ${title}\n\n${fare}\n\n${fileLog}`;
 const afterBody = `# ${title}\n\n${fare}\n\n${time}`;
 const firstIssue = '正文标题应写清夜间班次。';
+const wrongDate = '7 月 2 日生效。';
+const dateIssue = '摘要的生效日期与运营公告不符，请按公告原件改正。';
 const summaryIssue = '摘要第二句写了主笔返工经过，应换成通告的生效日期和来源。';
 const fileIssue = `${file} 末段没有给出可核对的末班时间，应据成员时刻表原件补实。`;
 const summaryRequirement = '摘要说明生效日';
 const fileRequirement = '附件说明末班车时刻';
 
-type Handoff = { candidateRevision: string; criteriaResults: CriterionJudgment[]; userRequest?: string };
+type UserInput = { id: string; text: string };
+type Handoff = { candidateRevision: string; criteriaResults: CriterionJudgment[]; userInputs?: UserInput[] };
+
+function wantsAppendix(inputs: string[]) {
+  const instruction = [...inputs].reverse().find(text => text.includes(changeRequest) || text === cancelAppendix);
+  return instruction?.includes(changeRequest) === true;
+}
 const runs = new WeakMap<SpecWorld, InputIntentFixture>();
 const runFor = (world: SpecWorld) => runs.get(world)!;
 const lastOwner = (run: InputIntentFixture) => run.requests.filter(item => item.kind === 'owner').at(-1)!;
@@ -70,7 +80,7 @@ async function reviewFields(run: InputIntentFixture) {
 }
 
 // Script only the provider. Each edit requires its own bound finding, verbatim citation and saved member source in the actual request.
-function revise(request: IntentRequest): Response {
+function revisedDelivery(request: IntentRequest) {
   const { context } = request;
   const candidate = context.candidate as Candidate;
   const handoff = context.publicationReviewHandoff as Handoff | undefined;
@@ -82,13 +92,18 @@ function revise(request: IntentRequest): Response {
       item.criterionId === id && item.status !== 'passed' && item.reason === problem && item.source?.id && item.source.quote === requirement);
     return boundFinding ? artifacts.find(item => item.name === memberFile)?.content : undefined;
   };
-  const summary = supportedEdit(summaryRequirement, summaryIssue, 'alpha.md') ?? candidate.summary;
+  const summary = supportedEdit(summaryRequirement, candidate.summary === wrongDate ? dateIssue : summaryIssue, 'alpha.md') ?? candidate.summary;
   const departure = supportedEdit(fileRequirement, fileIssue, 'beta.md');
-  const requested = handoff?.userRequest?.includes(changeRequest)
-    || (context.inputIntents as { rawText: string }[]).some(input => input.rawText.includes(changeRequest));
-  return modelResponse({ type: 'deliver', text: title, summary, artifactIds: departure ? [] : [original.id],
-    ...(departure ? { artifacts: [{ name: original.name, replacesArtifactId: original.id,
-      content: original.content.replace(fileLog, departure) + (requested ? appendix : '') }] } : {}) });
+  const requested = wantsAppendix([...(context.inputIntents as { rawText: string }[]).map(input => input.rawText),
+    ...(handoff?.userInputs ?? []).map(input => input.text)]);
+  const body = original.content.replace(appendix, '');
+  const content = (departure ? body.replace(fileLog, departure) : body) + (requested ? appendix : '');
+  return { type: 'deliver', text: title, summary, artifactIds: content === original.content ? [original.id] : [],
+    ...(content === original.content ? {} : { artifacts: [{ name: original.name, replacesArtifactId: original.id, content }] }) };
+}
+
+function revise(request: IntentRequest) {
+  return modelResponse(revisedDelivery(request));
 }
 
 async function acceptCorrected(run: InputIntentFixture) {
@@ -99,7 +114,7 @@ async function acceptCorrected(run: InputIntentFixture) {
   assert.deepEqual(publicationIds(run.context()), []);
   run.response = request => {
     const reviewed = request.context.candidate as Candidate;
-    const requested = (request.context.rawInputs as { text: string }[]).some(input => input.text.includes(changeRequest));
+    const requested = wantsAppendix((request.context.rawInputs as UserInput[]).map(input => input.text));
     const reports = request.context.artifacts as Artifact[];
     const valid = reviewed.text === title && reviewed.summary === date && reports.length === 1 && reports[0]!.name === file
       && reports[0]!.content === afterBody + (requested ? appendix : '');
@@ -112,8 +127,8 @@ async function acceptCorrected(run: InputIntentFixture) {
   assert.deepEqual(publicationIds(run.context()), candidate.artifactIds);
 }
 
-Given('同一协作稿已自动修订一次且最近核检仍指出正式稿有实质缺口', async function (this: SpecWorld) {
-  const run = await draft(this, false);
+async function blockedAfterAutomaticRevision(world: SpecWorld) {
+  const run = await draft(world, false);
   run.response = request => modelResponse({ type: 'check', criteriaResults: checkRequirements(request).map(({ id }) => id.endsWith(':publication')
     ? { criterionId: id, status: 'failed', reason: firstIssue } : { criterionId: id, status: 'passed' }) });
   assert(await run.run());
@@ -122,6 +137,11 @@ Given('同一协作稿已自动修订一次且最近核检仍指出正式稿有�
   assert.equal(lastOwner(run).context.publicationRevision, true);
   await reviewFields(run);
   assert.equal(run.context().outcome, 'partial');
+  return run;
+}
+
+Given('同一协作稿已自动修订一次且最近核检仍指出正式稿有实质缺口', async function (this: SpecWorld) {
+  await blockedAfterAutomaticRevision(this);
 });
 
 When('用户补充修订范围并继续这份协作稿', async function (this: SpecWorld) {
@@ -144,7 +164,9 @@ Then('主笔应收到当前候选、最近实质意见、用户范围和同目�
   const diagnostic = owner.messages.find(message => message.role === 'user' && message.content.includes('"model_output_validation_error"'));
   assert(diagnostic, '人工继续后，主笔收到同一核检回复开头的纠正');
   assert.deepEqual(JSON.parse(diagnostic.content).invalidFields, ['text']);
-  assert.partialDeepStrictEqual(owner.context.publicationReviewHandoff, { candidateRevision: candidate.revision, criteriaResults: check.criteriaResults, userRequest: scope });
+  const message = run.context().messages.find(item => item.author === 'user' && item.text === scope)!;
+  assert.partialDeepStrictEqual(owner.context.publicationReviewHandoff, { candidateRevision: candidate.revision,
+    criteriaResults: check.criteriaResults, userInputs: [{ id: message.id, text: scope }] });
   assert.partialDeepStrictEqual(owner.context.candidate, candidate);
   const files = owner.context.artifacts as Artifact[];
   assert(files.some(item => candidate.artifactIds.includes(item.id) && item.name === file && item.content === beforeBody));
@@ -160,6 +182,54 @@ Then('独立核检应收到用户的修订范围并确认新版本才可发布',
   assert(message);
   const { rawInputs } = run.requests.at(-1)!.context;
   assert((rawInputs as { id: string; text: string }[]).some(input => input.id === message.id && input.text === scope));
+});
+
+
+Given('前次用户明确指定修订附录且该稿因另一项实质意见被退回', async function (this: SpecWorld) {
+  const run = await blockedAfterAutomaticRevision(this);
+  assert(run.event({ type: 'CONTINUE', text: scope }).ok);
+  run.response = request => modelResponse({ ...revisedDelivery(request), summary: wrongDate });
+  assert(await run.run());
+  const candidate = run.context().candidate!;
+  assert.equal(candidate.summary, wrongDate);
+  assert.equal(run.context().artifacts.find(item => candidate.artifactIds.includes(item.id))?.content, afterBody + appendix);
+  run.response = request => {
+    const source = (request.context.rawInputs as UserInput[]).find(input => input.text.includes(goal))!;
+    return modelResponse({ type: 'check', criteriaResults: checkRequirements(request).map(({ id, text }) => text === summaryRequirement
+      ? { criterionId: id, status: 'failed', reason: dateIssue, source: { id: source.id, quote: summaryRequirement } }
+      : { criterionId: id, status: 'passed' }) });
+  };
+  assert(await run.run());
+  assert.equal(run.context().outcome, 'partial');
+  assert.deepEqual(publicationIds(run.context()), []);
+});
+
+When('用户再次返工时「{word}」', async function (this: SpecWorld, action: string) {
+  const run = runFor(this);
+  assert(run.event({ type: 'CONTINUE', text: action === '只点击继续' ? continueButton : cancelAppendix }).ok);
+  run.response = revise;
+  assert(await run.run());
+});
+
+Then('本次主笔和核检均能按「{word}」核对修订范围并发布新稿', async function (this: SpecWorld, requirement: string) {
+  const run = runFor(this);
+  const keepAppendix = requirement === '上次明确的附录要求';
+  const texts = [scope, keepAppendix ? continueButton : cancelAppendix];
+  const receipts = run.context().messages.filter(item => item.author === 'user' && texts.includes(item.text)).map(({ id, text }) => ({ id, text }));
+  assert.deepEqual(receipts.map(input => input.text), texts);
+  const owner = lastOwner(run);
+  assert(owner.messages[0]!.content.includes('publicationReviewHandoff.userInputs'), '主笔应按交接中真实用户消息的顺序修订');
+  const handoff = owner.context.publicationReviewHandoff as Handoff;
+  assert.deepEqual(handoff.userInputs, receipts);
+  assert.deepEqual(handoff.criteriaResults.filter(item => item.status !== 'passed').map(item => item.reason), [dateIssue]);
+  await acceptCorrected(run);
+  const check = run.requests.at(-1)!;
+  assert(/later explicit scope changes/i.test(check.messages[0]!.content), '独立核检应按用户最后明确修改的范围核对成稿');
+  const inputs = check.context.rawInputs as UserInput[];
+  assert.deepEqual(inputs.filter(input => texts.includes(input.text)), receipts);
+  const context = run.context();
+  const published = context.artifacts.filter(item => publicationIds(context)?.includes(item.id));
+  assert.deepEqual(published.map(item => item.content), [afterBody + (keepAppendix ? appendix : '')]);
 });
 
 Given('主笔收到用户对修订记录的要求「{word}」', async function (this: SpecWorld, request: string) {
