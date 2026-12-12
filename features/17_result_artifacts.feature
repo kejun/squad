@@ -193,6 +193,20 @@
       | 请解释‘先整理材料，附上 HTML 文件’的含义。 | 无 | 不报告缺文件 |
       | 请保存为 a.html 并保存为 b.md。 | a.html | 说明缺少 b.md |
       | 请保存为 a.html 并保存为 b.md。 | a.html、b.md | 不报告缺文件 |
+      | 保存为a.md、保存为a.html | a.html | 说明缺少 a.md |
+      | 保存为a.md再保存为b.html | b.html | 说明缺少 a.md |
+      | 提供HTML文件并附上Markdown文件 | a.md | 说明缺少 HTML 文件 |
+      | 附上HTML文件并提供Markdown文件 | a.html | 说明缺少 Markdown 文件 |
+      | 提供HTML文件并提供Markdown文件 | 无 | 说明缺少 HTML 文件、Markdown 文件 |
+      | 提供HTML文件并保存为a.md再附上报告.pdf | a.md | 说明缺少 HTML 文件、报告.pdf |
+      | 保存为a.md和b.md | b.md | 说明缺少 a.md |
+      | 保存为“a.md和b.md” | a.md和b.md | 不报告缺文件 |
+      | 附上HTML和Markdown文件 | a.html | 说明缺少 Markdown 文件 |
+      | 附上Markdown和HTML文件 | a.html、b.md | 不报告缺文件 |
+      | 将HTML转成Markdown并附上文件 | a.md | 不报告缺文件 |
+      | 将Markdown转成HTML并附上文件 | a.md | 说明缺少 HTML 文件 |
+      | 提供HTML文件并保存为a.html | a.html | 不报告缺文件 |
+      | 不要保存为a.md、保存为b.html | 无 | 不报告缺文件 |
       | 请保存为 b.md 并附上 HTML 文件。 | b.md | 说明缺少 HTML 文件 |
       | 请保存为 a.md 并附带 HTML 文件。 | a.md | 说明缺少 HTML 文件 |
       | 请保存为 a.md 并附带 HTML 文件。 | a.md、发布版.html | 不报告缺文件 |
@@ -227,6 +241,7 @@
       | 澄清后明确改为只发正文 | 不报告缺文件 |
       | 再说请不要附上附件 | 不报告缺文件 |
       | 取消附件后要求另存为定稿.html | 说明缺少 定稿.html |
+      | 取消后在同一句重新指定两份文件 | 说明缺少 a.md、b.html |
       | 以无需文件的新目标替换旧目标 | 不报告缺文件 |
 
   @BT_A22

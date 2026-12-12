@@ -315,6 +315,7 @@ When('用户在交付前{string}', async function (this: SpecWorld, update: stri
   if (update === '澄清后明确改为只发正文' || update === '取消附件后要求另存为定稿.html') await submit('改为只发正文，不用附件。');
   if (update === '再说请不要附上附件') await submit('请不要附上附件。');
   if (update === '取消附件后要求另存为定稿.html') await submit('请另存为 定稿.html。');
+  if (update === '取消后在同一句重新指定两份文件') await submit('保存为旧稿.md，改为只发正文，再保存为a.md和b.html。');
   if (update === '以无需文件的新目标替换旧目标') await submit('改为解释执行计划。', 'supplement', true);
 });
 
