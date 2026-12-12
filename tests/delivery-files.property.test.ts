@@ -56,10 +56,11 @@ it('[BT_A75] 用户明确要两种格式时，后一个附件指令不能覆盖�
 
 it('[BT_A75] 调换独立指令的顺序和连接方式仍按原要求逐个报告缺项', () => {
   const verb = fc.constantFrom('提供', '生成', '交付', '附上', '附带', '发送');
-  fc.assert(fc.property(verb, verb, connector, stem, fc.subarray([0, 1, 2]), (html, md, join, name, supplied) => {
+  const save = fc.constantFrom('保存为', '把结果保存为', '将报告另存为');
+  fc.assert(fc.property(verb, verb, save, connector, stem, fc.subarray([0, 1, 2]), (html, md, saveAs, join, name, supplied) => {
     const actions = [
       { text: `${html}HTML文件`, file: 'page.html', label: 'HTML 文件' },
-      { text: `保存为${name}.pdf`, file: `${name}.pdf`, label: `${name}.pdf` },
+      { text: `${saveAs}${name}.pdf`, file: `${name}.pdf`, label: `${name}.pdf` },
       { text: `${md}Markdown文件`, file: 'draft.md', label: 'Markdown 文件' },
     ];
     const files = supplied.map(index => actions[index]!.file);
@@ -71,10 +72,11 @@ it('[BT_A75] 调换独立指令的顺序和连接方式仍按原要求逐个报�
 
 it('[BT_A75] 一个动作列出的多份文件或格式须全部满足，漏交任一份均会提示', () => {
   const list = fc.constantFrom('和', '、', '以及', '及', ' 与 ');
-  fc.assert(fc.property(stem, list, fc.boolean(), fc.boolean(), (name, join, formats, second) => {
+  fc.assert(fc.property(stem, list, fc.boolean(), fc.boolean(), fc.boolean(), (name, join, mdFormat, htmlFormat, second) => {
     const files = [`${name}.md`, `${name}.html`];
-    const labels = formats ? ['Markdown 文件', 'HTML 文件'] : files;
-    const request = formats ? `附上Markdown${join}HTML文件` : `保存为${files.join(join)}`;
+    const labels = [mdFormat ? 'Markdown 文件' : files[0]!, htmlFormat ? 'HTML 文件' : files[1]!];
+    const request = mdFormat && htmlFormat ? `附上Markdown${join}HTML文件`
+      : mdFormat || htmlFormat ? `提供${labels.join(join)}` : `保存为${files.join(join)}`;
     checkFiles(request, [files[Number(second)]!], [labels[Number(!second)]!]);
     checkFiles(request, files, []);
   }), { seed: 0xa754, numRuns: 1_000 });

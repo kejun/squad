@@ -193,6 +193,15 @@
       | 请解释‘先整理材料，附上 HTML 文件’的含义。 | 无 | 不报告缺文件 |
       | 请保存为 a.html 并保存为 b.md。 | a.html | 说明缺少 b.md |
       | 请保存为 a.html 并保存为 b.md。 | a.html、b.md | 不报告缺文件 |
+      | 请保存为 a.md 并把结果保存为 b.html。 | a.md | 说明缺少 b.html |
+      | 请保存为 a.md 并把结果保存为 b.html。 | a.md、b.html | 不报告缺文件 |
+      | 保存为a.md再将报告另存为b.html | b.html | 说明缺少 a.md |
+      | 提供a.md和HTML文件 | a.md | 说明缺少 HTML 文件 |
+      | 提供a.md和HTML文件 | b.html | 说明缺少 a.md |
+      | 提供HTML文件和a.md | 无 | 说明缺少 HTML 文件、a.md |
+      | 提供a.md和HTML文件 | a.md、b.html | 不报告缺文件 |
+      | 提供a.html和HTML文件 | a.html | 不报告缺文件 |
+      | 提供“HTML文件和a.md” | HTML文件和a.md | 不报告缺文件 |
       | 保存为a.md、保存为a.html | a.html | 说明缺少 a.md |
       | 保存为a.md再保存为b.html | b.html | 说明缺少 a.md |
       | 提供HTML文件并附上Markdown文件 | a.md | 说明缺少 HTML 文件 |
