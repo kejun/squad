@@ -78,7 +78,7 @@ it('[BT_A75] 一个动作列出的多份文件或格式须全部满足，漏交�
 
 it('[BT_A75] 引文与否定不授权交付，带引号的文件名不被拆开', () => {
   const noise = fc.constantFrom('请解释“提供HTML文件并附上Markdown文件”', '不要保存为a.md并保存为b.html',
-    '> 附上 HTML 文件', '```\n保存为a.md和b.html\n```', '请说明如何保存为旧稿.md');
+    '> 附上 HTML 文件', '```\n保存为a.md和b.html\n```', '请说明如何保存为旧稿.md', '请告诉我如何生成a.md', '请不要提供 a.md');
   fc.assert(fc.property(noise, stem, connector, (prefix, name, join) => {
     const file = `${name}.md${join}附上报告.pdf`;
     checkFiles(`${prefix}\n保存为“${file}”`, [file], []);
@@ -90,7 +90,7 @@ it('[BT_A75] 转换并交付时只核对目标格式，后续独立要求仍然�
   const html = { label: 'HTML', file: 'report.html' }, md = { label: 'Markdown', file: 'draft.md' };
   fc.assert(fc.property(fc.boolean(), fc.constantFrom('转为', '转成', '转换成'), connector, stem,
     (toHtml, convert, join, name) => {
-      const [source, target] = toHtml ? [md, html] as const : [html, md] as const;
+      const source = toHtml ? md : html, target = toHtml ? html : md;
       const text = `将${source.label}文件${convert}${target.label}${join}附上文件，并保存为${name}.pdf`;
       checkFiles(text, [source.file, `${name}.pdf`], [`${target.label} 文件`]);
       checkFiles(text, [target.file], [`${name}.pdf`]);

@@ -38,23 +38,61 @@ export type RequestedFile = { kind: 'attachment' }
   | { kind: 'name'; name: string }
   | { kind: 'format'; format: 'html' | 'markdown' };
 
-const outputCommand = /输出(?:为|到)?|另存为|保存为|发布为|导出为|写入|命名为|附上(?:文件)?|附带(?!在)(?:文件)?|\b(?:export|save|write)\s+(?:as|to)\b|\battach(?: the file)?\b/gi;
+const outputCommand = /输出(?:为|到)?|另存为|保存为|发布为|导出为|写入|命名为|附上(?:文件)?|附带(?!在)(?:文件)?|另附|\b(?:export|save|write)\s+(?:as|to)\b|\battach(?: the file)?\b/i;
+const fileVerb = /交付|提供|生成|发送|给我|导出|\b(?:deliver|return|provide|generate|send|export)\b/i;
 const clauseBoundary = /[\n，,。；！？;!?]|\.(?=\s|$)|$/g;
+const conjunction = /并且|以及|同时|并|再|、|和|与|及|\band\b/i;
+const actionVerb = `(?:${outputCommand.source}|${fileVerb.source}|附在|作为附件|以附件)`;
+// Only an independent verb can start the next action. Names and formats may have their own lists.
+const actionBoundary = new RegExp(String.raw`(?:(?:${conjunction.source})\s*|(?<=\S)\s+)(?=(?:请\s*)?${actionVerb})|$`, 'gi');
 const deliveryQuote = `${quotedFilename.source}|${/‘([^’\n]+)’/.source}`;
-const outputName = new RegExp(/^\s*[:：]?\s*/.source
-  + `(?:${deliveryQuote}|([^\\s，,。；;！？!?]+))`);
+const extension = /\.[a-z][a-z0-9]{0,9}/i;
+const filename = new RegExp(extension.source + '$', 'i');
+const outputName = new RegExp(String.raw`^\s*[:：]?\s*(?:${deliveryQuote}|([^\s，,。；;！？!?]+?${extension.source})(?=$|\s|${conjunction.source}))`, 'i');
+const nextName = new RegExp(String.raw`^\s*(?:${conjunction.source})\s*`, 'i');
 const attachmentRequest = /附上|附带|附在|另附|作为附件|以附件|\battach\b|\bas an attachment\b/i;
-const fileOutput = /(?:交付|输出|提供|生成|发送|给我|导出|转成|转换[成为]|\b(?:deliver|return|provide|generate|send|export)\b)[^。；;]{0,32}(?:文件(?!的|内容|概要|说明)|附件|\b(?:file|attachment)s?\b)/i;
-const conversionFormat = /(?:转成|转为|转换[成为]|\bconvert\b[^,，]{0,24}\bto\b)\s*(网页|html?|markdown)/i;
-const filename = /\.[a-z][a-z0-9]{0,9}$/i;
+const fileOutput = new RegExp(`(?:${fileVerb.source}|输出|转成|转为|转换[成为])`
+  + /[^。；;]{0,32}(?:文件(?!的|内容|概要|说明)|附件|\b(?:file|attachment)s?\b)/.source, 'i');
+const formatToken = /网页|\bhtml?\b|\bmarkdown\b/gi;
+const formatList = new RegExp(`(?:${formatToken.source})`
+  + String.raw`(?:(?:\s*(?:文件|格式))?\s*(?:${conjunction.source})\s*(?:${formatToken.source}))*`, 'i');
+const conversionFormat = /(?:转成|转为|转换[成为]|\bconvert\b[^,，]{0,24}\bto\b)\s*(?=(网页|html?|markdown))/i;
 const onlyBody = /^(?:(?:请|改为|改成)\s*)*(?:(?:只|仅)(?:发(?:送)?|提供|交付)正文|(?:不用|不需要|无需|不必|不要|取消)(?:再)?(?:提供|生成|发送|交付|附上)?(?:实际|任何)?附件(?:了)?|(?:body|text) only|(?:no|without) attachments?)$/i;
-const noFile = /(?:不要|不用|无需|不需要|不必|禁止|\b(?:do not|don't|no need to|without)\b).{0,24}(?:附件|文件|附上|附带|输出|另存|保存|写入|\b(?:file|attachment|attach|save|export|write)\b)/i;
+const noFile = new RegExp(/(?:不要|不用|无需|不需要|不必|禁止|\b(?:do not|don't|no need to|without)\b).{0,24}/.source
+  + String.raw`(?:${actionVerb}|附件|文件|另存|保存|\b(?:file|attachment|save|write)\b)`, 'i');
 
-function attachmentRequirement(text: string, converted?: 'html' | 'markdown'): RequestedFile | undefined {
-  if (!attachmentRequest.test(text) && !fileOutput.test(text)) return undefined;
-  if (/网页|\bhtml?\b/i.test(text)) return { kind: 'format', format: 'html' };
-  const format = /\bmarkdown\b/i.test(text) && !conversionFormat.test(text) ? 'markdown' : converted;
-  return format ? { kind: 'format', format } : { kind: 'attachment' };
+function outputNames(argument: string): RequestedFile[] {
+  const names: RequestedFile[] = [];
+  while (argument) {
+    const match = outputName.exec(argument);
+    const name = match?.slice(1).find(value => value !== undefined)?.trim();
+    if (!match || !name || /[/\\:\x00-\x1f]/.test(name) || !filename.test(name)) break;
+    names.push({ kind: 'name', name });
+    const rest = argument.slice(match[0].length);
+    const separator = nextName.exec(rest);
+    if (!separator) break;
+    argument = rest.slice(separator[0].length);
+  }
+  return names;
+}
+
+function formatOf(token: string): 'html' | 'markdown' {
+  return token.toLowerCase() === 'markdown' ? 'markdown' : 'html';
+}
+
+/** Each action contributes independently, with a named file taking precedence over its format. */
+function actionRequirements(direct: string, original: string, conversion: RegExpExecArray | null, converted?: 'html' | 'markdown'): RequestedFile[] {
+  const command = outputCommand.exec(direct) ?? fileVerb.exec(direct);
+  if (command) {
+    const names = outputNames(original.slice(command.index + command[0].length));
+    if (names.length) return names;
+  }
+  if (!attachmentRequest.test(direct) && !fileOutput.test(direct)) return [];
+  // Keep the output list, excluding any input format mentioned before the conversion or action.
+  const output = direct.slice(conversion ? conversion.index + conversion[0].length : command?.index ?? 0);
+  const formats = formatList.exec(output)?.[0].match(formatToken);
+  if (formats) return formats.map(token => ({ kind: 'format', format: formatOf(token) }));
+  return [converted ? { kind: 'format', format: converted } : { kind: 'attachment' }];
 }
 
 /** Apply direct user file instructions in input order, retaining only requirements after the last explicit waiver. */
@@ -64,33 +102,26 @@ export function requestedFiles(inputs: readonly string[]): RequestedFile[] {
   for (const text of inputs) {
     const original = directArtifactText(text);
     // Keep offsets for quoted filenames following a command outside the quote.
-    const masked = original.replace(quotes, quoted => ' '.repeat(quoted.length));
+    const masked = original.replace(quotes, quoted => '\uFFFC'.repeat(quoted.length));
     let start = 0;
     let converted: 'html' | 'markdown' | undefined;
     for (const end of masked.matchAll(clauseBoundary)) {
       const direct = masked.slice(start, end.index);
       const clause = original.slice(start, end.index);
       start = end.index + end[0].length;
-      if (/说明如何|解释如何|\bhow to\b/i.test(direct)) continue;
+      if (/说明如何|解释如何|告诉我如何|\bhow to\b/i.test(direct)) continue;
       if (onlyBody.test(direct.trim())) { requirements.length = 0; converted = undefined; continue; }
       if (noFile.test(direct)) continue;
-      const conversion = conversionFormat.exec(direct);
-      if (conversion) converted = conversion[1]?.toLowerCase() === 'markdown' ? 'markdown' : 'html';
-      const count = requirements.length;
-      const commands = [...direct.matchAll(outputCommand)];
-      for (const [index, command] of commands.entries()) {
-        const next = commands[index + 1]?.index;
-        const raw = clause.slice(command.index + command[0].length, next);
-        const argument = next === undefined ? raw : raw.replace(/(?:并(?:且)?|以及|\band\b)\s*$/i, '');
-        const name = outputName.exec(argument)?.slice(1).find(value => value !== undefined)?.trim();
-        const requirement = name && !/[/\\:\x00-\x1f]/.test(name) && filename.test(name)
-          ? { kind: 'name' as const, name }
-          : attachmentRequirement(direct.slice(command.index, next), converted);
-        if (requirement) requirements.push(requirement);
-      }
-      if (requirements.length === count) {
-        const requirement = attachmentRequirement(direct, converted);
-        if (requirement) requirements.push(requirement);
+      let actionStart = 0;
+      for (const boundary of direct.matchAll(actionBoundary)) {
+        const action = direct.slice(actionStart, boundary.index);
+        const conversion = conversionFormat.exec(action);
+        if (conversion) converted = formatOf(conversion[1]!);
+        const found = actionRequirements(action, clause.slice(actionStart, boundary.index), conversion, converted);
+        // A bare name such as 研发和生成报告.md has no complete first file before 和.
+        if (!found.length && !conversion && outputCommand.test(action) && boundary[0]) continue;
+        requirements.push(...found);
+        actionStart = boundary.index + boundary[0].length;
       }
     }
   }

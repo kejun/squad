@@ -207,6 +207,11 @@
       | 将Markdown转成HTML并附上文件 | a.md | 说明缺少 HTML 文件 |
       | 提供HTML文件并保存为a.html | a.html | 不报告缺文件 |
       | 不要保存为a.md、保存为b.html | 无 | 不报告缺文件 |
+      | 请不要提供a.md并生成b.html | 无 | 不报告缺文件 |
+      | 根据Markdown文档附上HTML文件 | a.html | 不报告缺文件 |
+      | 保存为研发和生成报告.md | 研发和生成报告.md | 不报告缺文件 |
+      | 保存为 a.md 保存为 b.html | a.md | 说明缺少 b.html |
+      | 保存为a.md并另附清单.pdf | a.md | 说明缺少 清单.pdf |
       | 请保存为 b.md 并附上 HTML 文件。 | b.md | 说明缺少 HTML 文件 |
       | 请保存为 a.md 并附带 HTML 文件。 | a.md | 说明缺少 HTML 文件 |
       | 请保存为 a.md 并附带 HTML 文件。 | a.md、发布版.html | 不报告缺文件 |
