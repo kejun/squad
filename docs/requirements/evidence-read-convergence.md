@@ -54,7 +54,7 @@ WT-04 与 WT-05 补充以 `338e1c8` 为模型基线。分别执行 `env -u MODEL
 ## 回归验证
 
 - BT_L134 至 BT_L140 直接执行。旧协助回放使用 10,834 码点的正文和 25 行尾段。实际启动的本地命令包含一次写入和四次读取。模型在唯一一次收尾中继续请求写入时，系统保存部分结果，工作区未出现该请求指定的文件。证据场景共 50 个、4,715 步全部通过。[验收场景](../../features/29_task_evidence.feature)
-- 对重复内容的属性测试采用 12 组固定种子，改变命令、标准输出与标准错误、交错回执及恢复时机。它验证同一内容的重复判定、最多一次收尾授权、重启不重复扣费及停止后拒收。跨事件顺序的性质由真实 XState 和持久化夹具检查。运行 `node node_modules/vitest/vitest.mjs run tests/evidence-read-convergence.property.test.ts --maxWorkers=1`。[属性测试](../../tests/evidence-read-convergence.property.test.ts)
+- 对重复内容的属性测试采用固定种子生成 1,000 组可收缩的独立输入（全套快速检查抽取 32 组），改变命令、标准输出与标准错误、交错回执及恢复时机。它验证同一内容的重复判定、最多一次收尾授权、重启不重复扣费及停止后拒收。跨事件顺序的性质由真实 XState 和持久化夹具检查。运行 `node node_modules/vitest/vitest.mjs run tests/evidence-read-convergence.property.test.ts --maxWorkers=1`。[属性测试](../../tests/evidence-read-convergence.property.test.ts)
 
 ## 形式化对应审查
 

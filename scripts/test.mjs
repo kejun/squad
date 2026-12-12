@@ -8,7 +8,10 @@ export async function runTests() {
   const result = await runNode([
     'node_modules/vitest/vitest.mjs', 'run', '--dir', 'tests', '--maxWorkers=1',
     '--reporter=default', '--reporter=json', '--outputFile=test-results/vitest.json',
-  ]);
+  ], {
+    // Keep the five-minute aggregate gate. Direct property runs use the full sample.
+    env: { ...process.env, SQUAD_PROPERTY_PROFILE: 'smoke' },
+  });
   if (result.status !== 0) return result.status;
   return runBdd();
 }

@@ -5,7 +5,7 @@ import { applyToolLoopEvent, nextToolCallId, type ToolLoopObservation } from '..
 import { toolLoopInputKey, toolLoopOutput } from '../src/tool-loop-fingerprint.js';
 import type { Intent } from '../src/types.js';
 
-const reproducible = { seed: 0x5132, numRuns: 64 };
+const reproducible = { seed: 0x5132, numRuns: 1_000 };
 const identifier = fc.stringMatching(/^[a-z]{1,12}$/);
 const count = fc.integer({ min: 1, max: 100_000 });
 const layers = fc.array(fc.record({ field: identifier, required: fc.boolean() }), { minLength: 2, maxLength: 6 });
@@ -32,60 +32,48 @@ function receipt(stdout: string, source?: { id: string; revision: number }) {
   return observation;
 }
 
-function consecutiveReceipts(first: ToolLoopObservation, second: ToolLoopObservation) {
+function toolHistory() {
   const work: Intent = {
     id: 'read-work', kind: 'owner', target: 'reader', payload: {}, status: 'inflight', replay: 'safe',
     attempt: 1, deadline: null, bucket: 'ordinary', requestCount: 0, epoch: 1, goalVersion: 1,
   };
-  const observe = (offset: number, observation: ToolLoopObservation) => {
+  const observe = (fingerprint: string, observation: ToolLoopObservation) => {
     const callId = nextToolCallId(work);
-    const event = { at: offset, intentId: work.id, attempt: work.attempt, callId };
+    const event = { at: work.toolLoop?.sequence ?? 0, intentId: work.id, attempt: work.attempt, callId };
     applyToolLoopEvent(work, { ...event, id: callId + ':admit', type: 'ADMIT_TOOL_CALL',
-      call: { fingerprint: inputKey({ offset }), readOnly: true } });
+      call: { fingerprint, readOnly: true } });
     applyToolLoopEvent(work, { ...event, id: callId + ':observe', type: 'OBSERVE_TOOL_CALL', observation });
   };
-  observe(0, first);
-  observe(1, second);
+  return { work, observe };
+}
+
+function consecutiveReceipts(first: ToolLoopObservation, second: ToolLoopObservation) {
+  const { work, observe } = toolHistory();
+  observe(inputKey({ offset: 0 }), first);
+  observe(inputKey({ offset: 1 }), first);
+  assert.equal(work.toolLoop?.noProgress, 1);
+  observe(inputKey({ offset: 2 }), second);
   return work.toolLoop?.noProgress;
 }
 
-describe('工具调用的参数等价关系', () => {
-  it('[BT_L141] 深层对象键顺序变化保持同一参数指纹', () => {
-    fc.assert(fc.property(layers, orderedSteps, (filters, steps) => {
-      const original = nestedInput(filters, { steps, mode: 'read' });
-      const reordered = nestedInput(filters, { mode: 'read', steps }, true);
-
-      assert.equal(inputKey(reordered), inputKey(original));
-    }), reproducible);
-  });
-
-  it('[BT_L141] 反转互异的数组元素顺序改变参数指纹', () => {
-    fc.assert(fc.property(layers, orderedSteps, (filters, steps) => {
-      const original = nestedInput(filters, { steps });
-      const reordered = nestedInput(filters, { steps: [...steps].reverse() });
-
-      assert.notEqual(inputKey(reordered), inputKey(original));
-    }), reproducible);
-  });
-
-  it('[BT_L141] 改变嵌套事实区分同一结构的参数', () => {
-    fc.assert(fc.property(layers, count, (filters, revision) => {
-      const original = nestedInput(filters, { document: { revision } });
-      const changed = nestedInput(filters, { document: { revision: revision + 1 } });
-
-      assert.notEqual(inputKey(changed), inputKey(original));
-    }), reproducible);
-  });
-
-  it('[BT_L141] 改变调用范围区分相同参数的请求', () => {
-    fc.assert(fc.property(layers, identifier, count, (filters, workspace, revision) => {
-      const input = nestedInput(filters, { mode: 'read' });
-      const original = { workspace: { id: workspace, revision } };
-      const changed = { workspace: { id: workspace, revision: revision + 1 } };
-
-      assert.notEqual(inputKey(input, changed), inputKey(input, original));
-    }), reproducible);
-  });
+it('[BT_L141] 仅重排键的只读请求第二次即收尾，步骤、版本或工作区变化仍可继续', () => {
+  const result = receipt('已取得当前版本的原始记录。');
+  fc.assert(fc.property(layers, orderedSteps, identifier, count, (filters, steps, workspace, revision) => {
+    const scope = { workspace: { id: workspace, revision } };
+    const input = nestedInput(filters, { steps, revision });
+    const original = inputKey(input, scope);
+    const after = (next: string) => {
+      const { work, observe } = toolHistory();
+      observe(original, result);
+      assert.equal(work.toolLoop?.stopReason, undefined);
+      observe(next, result);
+      return work.toolLoop?.stopReason;
+    };
+    assert.equal(after(inputKey(nestedInput(filters, { revision, steps }, true), scope)), 'toolCallRepeated');
+    assert.equal(after(inputKey(nestedInput(filters, { steps: [...steps].reverse(), revision }), scope)), undefined);
+    assert.equal(after(inputKey(nestedInput(filters, { steps, revision: revision + 1 }), scope)), undefined);
+    assert.equal(after(inputKey(input, { workspace: { id: workspace, revision: revision + 1 } })), undefined);
+  }), reproducible);
 });
 
 describe('工具回执的语义相似度', () => {
@@ -94,7 +82,13 @@ describe('工具回执的语义相似度', () => {
       const original = receipt(`the reviewed record lists ${total} documents from ${source} with matching release metadata.`);
       const reformatted = receipt(`the reviewed record lists ${total} documents${spacing}from ${source} with matching release metadata.`);
 
-      assert.equal(consecutiveReceipts(original, reformatted), 1);
+      const { work, observe } = toolHistory();
+      observe(inputKey({ offset: 0 }), original);
+      for (let offset = 1; offset <= 8; offset++) {
+        observe(inputKey({ offset }), reformatted);
+        assert.equal(work.toolLoop?.noProgress, offset);
+        assert.equal(work.toolLoop?.stopReason, offset === 8 ? 'toolCallStalled' : undefined);
+      }
     }), reproducible);
   });
 

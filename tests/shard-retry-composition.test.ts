@@ -116,14 +116,14 @@ async function runBoth(replay: (model: ShardRetryModel, stores: readonly Backend
 }
 
 const actions: ShardRetryAction[] = [
-  'ReachDeadline', 'ClaimRead', 'ClaimNetwork', 'CheckReadBlocked', 'CheckNetworkBlocked', 'RevokeRead',
+  'ClaimRead', 'ClaimNetwork', 'CheckReadBlocked', 'CheckNetworkBlocked', 'RevokeRead',
   'Recover', 'ReplayOldRead', 'ReplayOldNetwork', 'FinishRead', 'FinishNetwork', 'FinishPeer',
 ];
 const generated = fc.commands(actions.map(action => fc.constant(new ShardCommand(action))), { maxCommands: 22 });
 
 const beforeDeadline = ['CheckReadBlocked', 'CheckNetworkBlocked'] as const;
 const letEligibleWorkFinish = [
-  'ReachDeadline', 'FinishNetwork', 'ClaimRead', 'ReplayOldRead', 'FinishRead',
+  'FinishNetwork', 'ClaimRead', 'ReplayOldRead', 'FinishRead',
   'ClaimNetwork', 'ReplayOldNetwork', 'FinishNetwork', 'FinishPeer',
 ] as const;
 
@@ -155,15 +155,21 @@ it('[BT_L215] 重开后保存的旧领取拒绝不会阻止已到期的补试', 
   });
 }, 30_000);
 
-it('[BT_L215] 生成领取、撤销、恢复和回执顺序，双存储与独立调度模型一致', async () => {
-  await fc.assert(fc.asyncProperty(generated, async sequence => {
+// Four independent seeds allow the long dual-store runs to be replayed separately.
+const smoke = process.env.SQUAD_PROPERTY_PROFILE === 'smoke';
+const seeds = [0x122f, 0x1230, 0x1231, 0x1232];
+it.each(seeds)('[BT_L215] 双存储与独立调度模型一致，种子 %i', async seed => {
+  const first = fc.constantFrom('ClaimRead', 'ClaimNetwork');
+  await fc.assert(fc.asyncProperty(first, fc.boolean(), generated, async (winner, reopen, sequence) => {
     await runBoth((model, stores) => {
       perform(beforeDeadline, model, stores);
+      if (reopen) perform(['Recover'], model, stores);
+      perform(['ReachDeadline', winner, winner === 'ClaimRead' ? 'CheckNetworkBlocked' : 'CheckReadBlocked'], model, stores);
       fc.modelRun(() => ({ model, real: stores }), sequence);
       for (const action of letEligibleWorkFinish) {
         const command = new ShardCommand(action);
         if (command.check(model)) command.run(model, stores);
       }
     });
-  }), { seed: 0x122f, numRuns: 20 });
-}, 90_000);
+  }), { seed, numRuns: (smoke ? 20 : 1_000) / seeds.length });
+}, smoke ? 90_000 : 600_000);
