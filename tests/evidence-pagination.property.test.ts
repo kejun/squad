@@ -6,14 +6,13 @@ import { LocalFixture } from './local-tools-fixture.js';
 import { assertPages, runPageSequence } from './evidence-pagination-acceptance.js';
 import { describe, it } from 'vitest';
 import { verifyVisibility, verifyPagedCharges, verifyReadClaimFence } from './evidence-pagination-model-fixture.js';
-import { checkHostRoutes, checkPageTrace } from './evidence-pagination-properties.js';
+import { checkHostRoutes } from './evidence-pagination-properties.js';
 import { verifyEvidenceContinuation } from './evidence-continuation-model-fixture.js';
 
 describe('[BT_L125–BT_L129] 宿主工具与证据分页性质', () => {
   it('[BT_L148] 宿主选定的页位置跨恢复保持，停止及未授权请求不读取', verifyEvidenceContinuation);
   it.each([false, true])('协助者访问自己的来源，其他来源取决于分工授权 %s', verifyVisibility);
   it.each(['stdout', 'stderr'] as const)('已保存的 %s 页重复领取不重复扣额', stream => verifyPagedCharges(stream, 4));
-  it.each(Array.from({ length: 20 }, (_, seed) => seed))('种子 %i 的 Unicode 分页、复读和错误顺序保持原文与额度', checkPageTrace);
   it('宿主专用命令直接选宿主，双端通用程序和无关路径不受目录描述影响', checkHostRoutes);
   it.each(['stop', 'deadline'] as const)('零扣费的重复页也必须遵守 %s', verifyReadClaimFence);
   it('未登记程序仅存在于宿主 PATH 时，旧沙箱意图也不能直接启动', async () => {

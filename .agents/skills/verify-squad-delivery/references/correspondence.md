@@ -301,3 +301,13 @@ PR #97 以 `bd4699e` 中与覆盖清单逐项同字节的源码为基线，审�
 - `local-operation.ts`、`model-adapter.ts`、`model-tool-schema.ts` 和 `receipt-projection.ts` 保留模型工具调用用途及对应回执，新增的 `tool-call-purpose.ts` 纳入依赖指纹。用途位于检查点消息和模型投影，技能资源回执的快照绑定和运行时授权沿用原路径。[需求与对应审查](../../../../docs/requirements/tool-decisions.md#形式化对应审查)
 
 用固定的 TLC 2.19 执行 `scripts/check.py --evidence reports/pr97-delivery-verified` 并独立读回。Delivery、Verification、Cycles、SourceLineage 分别完整探索 31 状态／79 边、102／202、49／127、71／226，队列均清空。两种存储均完成逐边回放，12 种真实源码故障均命中预期性质，移除变体后的回放通过。独立读回验证 329 件证据，CI 同款两组读回故障注入分别检出 11 项与 6 项。`syncCommit` 在核对覆盖文件与 `b93160a` 同字节后推进，原始证据保留其生产时的同步标识。
+
+### 同句多文件要求（HTML15–16）
+
+对照 [`f8b19c3` 的九项检查与独立读回](https://github.com/kejun/squad/actions/runs/48964529021)，`3fbe7e3` 在九份覆盖清单中唯一变化的实现文件是 `src/artifact-request.ts`。原检查及组合检查的历史同步提交保留。当前文件指纹用于检测本次实现之后的漂移。
+
+- Delivery 和 SourceLineage 仍按原协议发布、冻结与替换同一候选。`parseArtifactRequest` 和固定来源解析不变。真实 [SourceLineage 夹具](../../../../tests/source-lineage-formal-fixture.ts) 的“输出 b.md”和“输出 c.md”仍各产生一个同名要求。对照 32 个回放脚本及夹具的 3,553 个静态字符串，两个版本的文件要求一致。该对照不含动态拼接的请求。
+- 变化限于 `DELIVER` 事务内由直接输入计算的要求。没有改动工作领取、许可、额度、分片、恢复、文件资格或提交边界。Handoff、Authority、Coordination、Local Effects 和 Host Retry 的前提不变。保留原有有限域、性质、回放及负对照。
+- 同句并列指令、名称列表、格式列表、否定与取消由 [BT_A75、BT_A77](../../../../features/17_result_artifacts.feature) 和[真实状态机属性](../../../../tests/delivery-files.property.test.ts)验证。原有限图没有穷举自然语言。两类漏报的最小输入和重放种子见[业务属性复核](../../../../docs/requirements/business-properties.md)。
+
+`d96584f` 补充 HTML15 的带宾语指令和混合列表。相对 `20987a0`，改动仍限于文件清单提取。对照九项验证的回放脚本、形式化与组合夹具及普通交付模型夹具，共 32 个文件的 3,588 个静态字符串，四处产生非空清单，所有清单前后一致。九份覆盖清单的 1,200 条指纹逐项核对通过。BT_A75 新增九例，修复前四例失败，修复后全部通过。状态转移、来源与权限前提不变，沿用既有有限域和独立读回。
