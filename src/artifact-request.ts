@@ -44,16 +44,17 @@ const clauseBoundary = /[\n，,。；！？;!?]|\.(?=\s|$)|$/g;
 const conjunction = /并且|以及|同时|并|再|、|和|与|及|\band\b/i;
 const actionVerb = `(?:${outputCommand.source}|${fileVerb.source}|附在|作为附件|以附件)`;
 // Only an independent verb can start the next action. Names and formats may have their own lists.
-const actionBoundary = new RegExp(String.raw`(?:(?:${conjunction.source})\s*|(?<=\S)\s+)(?=(?:请\s*)?${actionVerb})|$`, 'gi');
+const actionBoundary = new RegExp(String.raw`(?:(?:${conjunction.source})\s*|(?<=\S)\s+)(?=(?:请\s*)?(?:[把将].{1,24}?)?${actionVerb})|$`, 'gi');
 const deliveryQuote = `${quotedFilename.source}|${/‘([^’\n]+)’/.source}`;
 const extension = /\.[a-z][a-z0-9]{0,9}/i;
 const filename = new RegExp(extension.source + '$', 'i');
 const outputName = new RegExp(String.raw`^\s*[:：]?\s*(?:${deliveryQuote}|([^\s，,。；;！？!?]+?${extension.source})(?=$|\s|${conjunction.source}))`, 'i');
-const nextName = new RegExp(String.raw`^\s*(?:${conjunction.source})\s*`, 'i');
+const nextItem = new RegExp(String.raw`^\s*(?:${conjunction.source})\s*`, 'i');
 const attachmentRequest = /附上|附带|附在|另附|作为附件|以附件|\battach\b|\bas an attachment\b/i;
 const fileOutput = new RegExp(`(?:${fileVerb.source}|输出|转成|转为|转换[成为])`
   + /[^。；;]{0,32}(?:文件(?!的|内容|概要|说明)|附件|\b(?:file|attachment)s?\b)/.source, 'i');
 const formatToken = /网页|\bhtml?\b|\bmarkdown\b/gi;
+const outputFormat = new RegExp(String.raw`^\s*[:：]?\s*(${formatToken.source})(?:\s*(?:文件|格式))?(?=\s*(?:$|${conjunction.source}))`, 'i');
 const formatList = new RegExp(`(?:${formatToken.source})`
   + String.raw`(?:(?:\s*(?:文件|格式))?\s*(?:${conjunction.source})\s*(?:${formatToken.source}))*`, 'i');
 const conversionFormat = /(?:转成|转为|转换[成为]|\bconvert\b[^,，]{0,24}\bto\b)\s*(?=(网页|html?|markdown))/i;
@@ -61,31 +62,38 @@ const onlyBody = /^(?:(?:请|改为|改成)\s*)*(?:(?:只|仅)(?:发(?:送)?|提
 const noFile = new RegExp(/(?:不要|不用|无需|不需要|不必|禁止|\b(?:do not|don't|no need to|without)\b).{0,24}/.source
   + String.raw`(?:${actionVerb}|附件|文件|另存|保存|\b(?:file|attachment|save|write)\b)`, 'i');
 
-function outputNames(argument: string): RequestedFile[] {
-  const names: RequestedFile[] = [];
+function outputItems(argument: string): RequestedFile[] {
+  const items: RequestedFile[] = [];
   while (argument) {
-    const match = outputName.exec(argument);
-    const name = match?.slice(1).find(value => value !== undefined)?.trim();
-    if (!match || !name || /[/\\:\x00-\x1f]/.test(name) || !filename.test(name)) break;
-    names.push({ kind: 'name', name });
+    // Read a standalone format first so HTML文件和a.md cannot become one bare filename.
+    const format = outputFormat.exec(argument);
+    const match = format ?? outputName.exec(argument);
+    if (!match) break;
+    if (format) {
+      items.push({ kind: 'format', format: formatOf(format[1]!) });
+    } else {
+      const name = match.slice(1).find(value => value !== undefined)?.trim();
+      if (!name || /[/\\:\x00-\x1f]/.test(name) || !filename.test(name)) break;
+      items.push({ kind: 'name', name });
+    }
     const rest = argument.slice(match[0].length);
-    const separator = nextName.exec(rest);
+    const separator = nextItem.exec(rest);
     if (!separator) break;
     argument = rest.slice(separator[0].length);
   }
-  return names;
+  return items;
 }
 
 function formatOf(token: string): 'html' | 'markdown' {
   return token.toLowerCase() === 'markdown' ? 'markdown' : 'html';
 }
 
-/** Each action contributes independently, with a named file taking precedence over its format. */
+/** A filename requests a file directly. A format alone still needs a file delivery instruction. */
 function actionRequirements(direct: string, original: string, conversion: RegExpExecArray | null, converted?: 'html' | 'markdown'): RequestedFile[] {
   const command = outputCommand.exec(direct) ?? fileVerb.exec(direct);
   if (command) {
-    const names = outputNames(original.slice(command.index + command[0].length));
-    if (names.length) return names;
+    const items = outputItems(original.slice(command.index + command[0].length));
+    if (items.some(item => item.kind === 'name')) return items;
   }
   if (!attachmentRequest.test(direct) && !fileOutput.test(direct)) return [];
   // Keep the output list, excluding any input format mentioned before the conversion or action.
