@@ -1,11 +1,15 @@
 import assert from 'node:assert/strict';
+import { setImmediate } from 'node:timers/promises';
 import fc from 'fast-check';
-import { it } from 'vitest';
+import { afterEach, it } from 'vitest';
 import { assertFileConclusion, prepareFileRequirement, submitFileConclusion } from './cli-artifact-model-fixture.js';
 
 const stem = fc.stringMatching(/^[a-z]{1,8}$/);
 const connector = fc.constantFrom('、', '并', '，', '再', '；', '以及', '并且', '和');
 const drafts = (names: string[]) => names.map(name => ({ name, content: '本月已验收三个项目。' }));
+
+// Let Vitest flush task updates between synchronous batches of 1,000 state-machine runs.
+afterEach(() => setImmediate());
 
 it('[BT_A77] 澄清和引用不撤销附件，最后一次明确取消后只核对新增要求', () => {
   const change = fc.constantFrom('a.md', 'b.html', 'c.md', '改为只发正文', '受众是项目组', '请解释“保存为 old.md”');
