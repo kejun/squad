@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type RefObject } from 'react';
 import { Button } from '@base-ui/react/button';
 import { Dialog } from '@base-ui/react/dialog';
-import { CircleAlert, MessageCircleQuestion, X } from 'lucide-react';
+import { ChevronRight, CircleAlert, Ellipsis, MessageCircleQuestion, X } from 'lucide-react';
 import type { WebBlocker, WebBlockerAction, WebOperationReview, WebTask } from '../../src/web/contracts';
 import { api } from './api';
 
@@ -142,11 +142,14 @@ export function HumanBlockers({ roomId, blockers, connected, expiredTaskIds = []
   const isInline = inlineKey === activeKey;
   const actions = active?.actions ?? [];
   const reply = actions.find(action => action.id === 'reply');
+  const skipContent = reply && actions.find(action => action.id === 'skip');
   const renew = actions.find(action => action.id === 'newWindow');
   const expired = (request: WebBlocker) => request.scope !== 'cleanup' && expiredTaskIds.includes(request.taskId);
-  const button = (action: WebBlockerAction, primary = false) => active && <Button key={action.id} disabled={busy || !connected}
+  const button = (action: WebBlockerAction, primary = false) => active && <Button key={action.id}
+    disabled={busy || !connected || (action.requiresText && !text.trim())}
+    aria-describedby={action === skipContent ? 'skip-question-effect' : undefined}
     className={primary ? 'primary' : action.id === 'stop' ? 'danger' : ''}
-    onClick={() => { void decide(active, action); }}>{action.label}</Button>;
+    onClick={() => { void decide(active, action); }}>{action === skipContent ? '跳过此项' : action.label}</Button>;
   const response = <label>明确回复<textarea ref={replyInput} aria-label="决定回复" maxLength={32000} value={text}
     onChange={event => setText(event.target.value)} disabled={busy} /></label>;
   const duration = <label>新处理时长（分钟）<input aria-label="新处理时长（分钟）" type="number" min="1" value={minutes}
@@ -161,17 +164,20 @@ export function HumanBlockers({ roomId, blockers, connected, expiredTaskIds = []
       const id = key(request);
       const inline = id === inlineKey;
       const approval = request.operation?.approvalId && availableHostApprovalIds.includes(request.operation.approvalId);
-      const label = approval ? '其他命令操作' : request.kind === 'decision' ? '回复问题' : request.title;
-      return <div key={id} className="question-entry">
+      const replyable = request.actions.some(action => action.id === 'reply');
+      const label = approval ? '其他命令操作' : request.title;
+      return <div key={id} className="question-entry" role={replyable ? 'status' : undefined}>
         {inline && <Button className="question-reply" onClick={onClarificationReply} disabled={!connected}>
           <MessageCircleQuestion size={17} aria-hidden="true" />回复问题</Button>}
         {(!inline || request.actions.some(action => action.id !== 'reply')) && <Button
           ref={element => { if (element) triggers.current.set(id, element); else triggers.current.delete(id); }}
+          className={inline ? 'question-more' : replyable ? 'question-reply' : undefined}
           aria-haspopup="dialog" aria-expanded={activeKey === id} onClick={() => show(request)}
           aria-label={inline ? '其他处理方式' : `${request.title}：${request.question}`}>
-          {!inline && <CircleAlert size={16} aria-hidden="true" />}
-          {inline ? '其他处理方式' : label}
+          {!inline && (replyable ? <MessageCircleQuestion size={17} aria-hidden="true" /> : <CircleAlert size={16} aria-hidden="true" />)}
+          {inline ? <><Ellipsis size={18} aria-hidden="true" /><span>其他处理方式</span></> : label}
           {request.source && <span>{request.source.roomTitle}</span>}
+          {replyable && !inline && <ChevronRight size={14} aria-hidden="true" />}
         </Button>}
       </div>;
     })}
@@ -208,7 +214,11 @@ export function HumanBlockers({ roomId, blockers, connected, expiredTaskIds = []
               </>}
               {error && <p role="alert">{error}</p>}
               {busy && <p role="status">正在提交…</p>}
+              {skipContent && <p id="skip-question-effect" className="question-skip-effect">
+                跳过此项将授权团队省略相关内容。稍后处理会保留待办。
+              </p>}
               <div className="question-actions">
+                {reply && <Dialog.Close disabled={busy}>稍后处理</Dialog.Close>}
                 {actions.filter(action => action.id !== 'reply' && action.id !== 'newWindow').map(action => button(action))}
                 {reply ? !isInline && button(reply, true) : renew && button(renew, true)}
               </div>

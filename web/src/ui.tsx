@@ -107,7 +107,7 @@ export const phaseLabel = (task: WebTask | undefined) =>
     : task.phase === "ended"
       ? {
           complete: "已完成",
-          partial: "部分完成",
+          partial: "部分交付",
           failed: "执行失败",
           stopped: "已停止",
         }[task.outcome ?? "failed"]

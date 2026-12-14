@@ -2,7 +2,7 @@
   grid-template-columns: var(--sidebar-width) minmax(0, 1fr) 0;
 }
 .workspace.panel-workspace.has-details {
-  grid-template-columns: var(--sidebar-width) minmax(0, 1fr) var(--details-width);
+  grid-template-columns: var(--sidebar-width) minmax(0, 1fr) var(--panel-width, var(--details-width));
 }
 .panel-workspace .sidebar {
   grid-column: 1;
@@ -76,7 +76,7 @@
   top: 0;
   bottom: 0;
   right: 0;
-  width: var(--details-width);
+  width: var(--panel-width, var(--details-width));
   max-width: calc(100vw - 32px);
   z-index: 40;
   box-shadow: -10px 0 40px #1c2c3110;
@@ -122,6 +122,47 @@
   position: absolute;
   right: 9px;
   top: 24px;
+}
+
+/* Reading is scoped to the open report. The saved width still drives all other views. */
+.panel-workspace:has(.report-navigation[data-expanded="true"]) {
+  --panel-width: var(--reading-width);
+}
+.report-navigation {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 23px;
+  border-bottom: 1px solid var(--line);
+}
+.report-navigation .result-back {
+  color: #3c634e;
+  min-height: 36px;
+  margin-bottom: 0;
+}
+.report-navigation[data-expanded="false"] .report-expand {
+  display: var(--expand-display, inline-flex);
+}
+.details:has(.report-navigation) .result-details {
+  max-width: 760px;
+  margin-inline: auto;
+  padding-top: 18px;
+}
+.details-panel:has(.report-navigation[data-expanded="true"]) > .panel-separator,
+.is-mobile-layout .details-panel:has(.report-navigation) > .panel-separator,
+.is-mobile-layout .report-navigation .report-expand {
+  display: none;
+}
+.panel-workspace.is-mobile-layout .details-panel:has(.report-navigation) {
+  width: 100%;
+  max-width: 100%;
+}
+.panel-workspace.is-mobile-layout:has(.report-navigation) .chat-main {
+  interactivity: inert;
+}
+.is-mobile-layout .report-navigation .result-back {
+  min-height: 44px;
 }
 @media (pointer: coarse) {
   .panel-separator { width: 16px; }

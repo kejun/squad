@@ -110,7 +110,8 @@ function taskStatus(view: TaskView | undefined, cleanup: boolean): WebRoom['stat
     || modelNetworkSnapshot(c, Date.now()).task?.status === 'paused') return 'attention';
   if (phase !== 'ended') return 'running';
   if (c.outcome === 'complete') return 'complete';
-  if (c.outcome === 'partial' || c.outcome === 'failed') return 'fault';
+  if (c.outcome === 'partial') return 'partial';
+  if (c.outcome === 'failed') return 'fault';
 }
 
 function traceReadMetadataOnly(action: LocalAction): boolean {

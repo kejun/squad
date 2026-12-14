@@ -1,11 +1,11 @@
 import { useState } from "react";
 import { Button } from "@base-ui/react/button";
-import { ArrowDownToLine, ArrowUpRight, GitCompareArrows } from "lucide-react";
+import { ArrowUpRight, GitCompareArrows } from "lucide-react";
 import type { Artifact } from "../../src/types";
 import type { RoomSnapshot, WebTask } from "../../src/web/contracts";
 import type { DetailTarget } from "./ResultLinks";
 import { artifactDocument, isPublishedArtifact } from "./detail-document";
-import { downloadDetailDocument } from "./DetailActions";
+import { FileDownload } from "./DetailActions";
 import { MessageText } from "./MessageText";
 
 type Open = (target: DetailTarget) => void;
@@ -103,10 +103,8 @@ export function ReportComparison({ snapshot, task, artifact }: { snapshot: RoomS
     </Button>
     {expanded && <div>
       <ChangedRange previous={baseline.previous} current={artifact} />
-      <Button className="result-link" aria-label={`下载旧版 ${baseline.previous.name}`}
-        onClick={() => downloadDetailDocument(artifactDocument(baseline.previous, baseline.taskId))}>
-        <ArrowDownToLine size={15} /> 下载旧版
-      </Button>
+      <FileDownload document={artifactDocument(baseline.previous, baseline.taskId)}
+        subject="旧版" qualifier={` ${baseline.previous.name}`} />
     </div>}
   </section>;
 }

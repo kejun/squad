@@ -35,8 +35,8 @@ Given('群聊输入区有一项正在等用户回复的任务', async function (
 
 When('用户用输入区另开一条独立委托', async function (this: SpecWorld) {
   const panel = fixture(this);
-  await panel.click('新委托');
-  assert.equal(panel.label('新委托').getAttribute('aria-pressed'), 'true');
+  await panel.click('另写新委托');
+  assert.equal(panel.label('返回原草稿').getAttribute('aria-pressed'), 'true');
   await panel.typeMessage('@B 整理另一个问题');
   await panel.click('发送消息');
 });

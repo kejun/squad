@@ -343,7 +343,7 @@ Then('页面不应重复展示成员入口且成员详情仍可使用', function
   const f = state(this).fixture;
   assert.equal(f.container.querySelector('.team-bar, .team-avatar-stack, .stack-avatar-button'), null);
   assert.equal(f.query('.agent-profile h2').textContent, '方案师');
-  for (const label of ['复制详情', '导出详情', '关闭详情']) assert(f.label(label));
+  for (const label of ['复制成员记录', '导出成员记录', '关闭详情']) assert(f.label(label));
 });
 
 Given('宽屏工作区的导航已自定义宽度且详情展开', async function (this: SpecWorld) {

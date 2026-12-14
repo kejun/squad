@@ -125,7 +125,7 @@ Then('详情的必要身份、状态、预算或离线提示应保留', function
   const s = view(this);
   assert(s.html.includes('aria-label="关闭详情"'));
   if (s.mode === '任务空产物') {
-    for (const text of ['验证恢复方案', '暂无产物', '负责人', '方案师', '执行请求', '3 / 300', '交付检查', '1 / 30', '等待补充版本范围']) {
+    for (const text of ['验证恢复方案', '暂无产物', '负责人', '方案师', '执行额度', '3 / 300', '核检额度', '1 / 30', '等待补充版本范围']) {
       assert(s.html.includes(text), text);
     }
   } else {

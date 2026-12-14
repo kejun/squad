@@ -179,7 +179,7 @@ Then('应仅发送一条执行摘要且不安排核检调用', function (this: S
   assert.deepEqual(fixture.requests.map(request => request.kind), ['owner']);
   assert(!snapshot.works.some(work => work.kind === 'check'));
   const details = buildDetailDocument(snapshot, { target: { taskId: snapshot.tasks[0]!.id } });
-  assert(details && !details.content.includes('交付检查：'));
+  assert(details && !/交付检查：|核检额度：/.test(details.content));
 });
 
 Given('群聊使用执行摘要且两个分片仅有一个成功', async function (this: SpecWorld) {

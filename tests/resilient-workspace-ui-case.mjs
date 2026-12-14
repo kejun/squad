@@ -327,7 +327,7 @@ export class ResilientWorkspaceUICase {
       await this.page.getByRole('button', { name: '回复', exact: true }).dblclick();
       await current.entered; await current.release();
     }
-    if (n === 83) { await this.human(); await this.page.getByRole('button', { name: '跳过', exact: true }).click(); }
+    if (n === 83) { await this.human(); await this.page.getByRole('button', { name: '跳过此项', exact: true }).click(); }
     if (n === 84) {
       await this.host.until(() => Date.now(), now => now >= this.context().resilience.window.hardDeadline, 'actual window elapsed');
       this.event({ type: 'SUPERVISE', at: this.context().resilience.window.hardDeadline, trigger: 'timer' });
@@ -362,21 +362,22 @@ export class ResilientWorkspaceUICase {
       this.engine.refreshSchedule = this.originalRefreshSchedule;
       await this.host.until(() => this.snapshot().tasks.find(task => task.id === this.taskId).supervision.status,
         status => status !== 'faulted', 'real timer recovers the host fault');
-      await this.page.getByText('等待你的回复', { exact: true }).waitFor();
+      await this.page.getByText('执行服务故障', { exact: true }).waitFor({ state: 'hidden' });
+      await this.page.getByRole('button', { name: '需要你的回复：修复后仍需你明确回复', exact: true, includeHidden: true }).waitFor();
       this.facts.waitingVisible = true;
     }
     if ([87, 88, 89].includes(n)) {
       await this.page.locator('header').getByRole('button', { name: '查看任务详情', exact: true }).click();
       await this.page.getByRole('region', { name: '冻结交付说明' }).waitFor();
       if (n === 87) await this.page.getByText(/^历史产物（/).click();
-      if (n === 88 || n === 89) this.facts.download = await this.host.download(this.page.getByRole('button', { name: '下载最终宿主报告', exact: true }), 'frozen-report.md');
+      if (n === 88 || n === 89) this.facts.download = await this.host.download(this.page.getByRole('button', { name: '下载核验报告（部分交付）', exact: true }), 'frozen-report.md');
       if (n === 88) await this.page.getByRole('complementary', { name: '任务详情', exact: true }).getByRole('button', { name: '查看 new-goal.md', exact: true }).click();
       if (n === 89 && this.check) {
         const c = this.context(); const reply = this.engine.send(this.room.id, this.taskId, { type: 'CHECK_RESULT', id: 'late-check', at: Date.now(),
           workId: this.check.id, attempt: this.check.attempt, fence: this.check, resultId: 'late-check', candidateRevision: c.candidate.revision,
           criteriaResults: c.candidate.acceptance.criteria.map(item => ({ criterionId: item.id, status: 'passed' })) });
         this.facts.lateReply = reply;
-        this.facts.secondDownload = await this.host.download(this.page.getByRole('button', { name: '下载最终宿主报告', exact: true }), 'frozen-report-again.md');
+        this.facts.secondDownload = await this.host.download(this.page.getByRole('button', { name: '下载核验报告（部分交付）', exact: true }), 'frozen-report-again.md');
       }
     }
     if (n === 90) {
@@ -579,7 +580,7 @@ export class ResilientWorkspaceUICase {
     if (n === 86) {
       assert(this.facts.offline && this.facts.faultVisible && this.facts.waitingVisible);
       assert(this.context().trace.some(trace => trace.event === 'SUPERVISE'));
-      await this.page.getByText('等待你的回复', { exact: true }).waitFor();
+      await this.page.getByRole('button', { name: '需要你的回复：修复后仍需你明确回复', exact: true, includeHidden: true }).waitFor();
     }
     if (n === 87) {
       await this.page.getByRole('button', { name: '查看 old-goal.md', exact: true }).waitFor();
@@ -588,7 +589,7 @@ export class ResilientWorkspaceUICase {
     }
     if (n === 88) {
       for (const word of ['partial', '目标版本', '未核验', '失败', '跳过', '未决']) assert(this.facts.download.includes(word), word);
-      await this.page.getByText(/原始产物或历史资料；核验结论以最终宿主报告为准/).waitFor();
+      await this.page.getByText(/原始产物或历史资料，核验结论以核验报告为准/).waitFor();
       assert.equal(this.context().artifacts.find(artifact => artifact.name === 'new-goal.md').content, '全部资料均已处理完成');
     }
     if (n === 89) { assert.equal(this.facts.download, this.facts.secondDownload); assert.equal(this.context().outcome, 'partial'); }

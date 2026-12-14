@@ -20,7 +20,7 @@ Preconditions: `VERIFY_STOP` 夹具保留第一次 owner HTTP 请求直到用户
 - **运行。** `node .agents/skills/verify-squad/scripts/verify.mjs --feature control`；动作位于 `control()`。
 - **在途。** 发送 `VERIFY_STOP 停止后继续原任务`，快照应有 inflight，保存 `control-inflight`。
 - **停止。** 点 button「停止」，等 outcome=stopped 且模型 HTTP 连接真实关闭，保存 `control-stopped`。
-- **继续。** 点「继续执行」，等完成；任务总数=1、taskId 不变、至少有一个 cancelled 执行记录，保存 `control-continued` 与快照。
+- **继续。** 点「继续执行」，在确认窗口选「沿用原窗口继续」，等完成；任务总数=1、taskId 不变、至少有一个 cancelled 执行记录，保存 `control-continued` 与快照。
 - **扩展。** 补充输入需可释放的延迟 HTTP 前提；等待决定需模型先返回 askUser。分别发送用户输入并核对安全边界后应用。在途崩溃恢复另设独立实例与持久化前提，记录各自证据。
 
 ## Gotchas
