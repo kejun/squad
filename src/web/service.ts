@@ -915,9 +915,9 @@ export class WebService {
               return result;
             },
           } satisfies NonNullable<WorkScope["localTools"]> } : {}),
-          regenerateModelOutput: (issue) => {
+          regenerateModelOutput: (issue, diagnostic) => {
             if (!scope.regenerateModelOutput) throw new Error('Model output repair authorization unavailable');
-            scope.regenerateModelOutput(issue);
+            scope.regenerateModelOutput(issue, diagnostic);
             this.append(roomId, work, "error", "模型输出格式不合规，重新生成", issue);
           },
           authorizeAdditionalRequest: (id, purpose) => {

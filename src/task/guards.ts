@@ -10,6 +10,7 @@ import { helpResultContinuesReview, nextReviewer, reviewCanDispatch, savedHelpRe
 import { canCoordinateIncompleteDelivery, checkDisposition, deliveryInterruptionPending, deliverySubmissionProblem, isBoundedCheck, needsCheckRecoveryRetry, publicationCheckForTechnicalRetry, recoveryCheckExhausted, settlingDeliveryCheck } from './delivery.js';
 import { canRetryDeliveryCheck, canRetryWork } from './budget.js';
 import { reviewsCollaborativePublication } from './publication-review.js';
+import { nextPublicationRepair, publicationRepairExhausted } from './publication-repair.js';
 
 type TaskGuardArgs = { context: TaskContext; event: TaskEvent };
 const handoffReady = (context: TaskContext) => context.discussion?.status === 'ready' && !context.stopped && !incompatibleExecution(context)
@@ -77,6 +78,11 @@ export const taskGuards = {
     mapQueueNeedsProgress: ({ context, event }: { context: TaskContext; event: TaskEvent }) => mapQueueNeedsProgress(context, event.at ?? context.lastActivityAt),
     hostRetryBatchNeedsSync: ({ context }: { context: TaskContext }) => hostRetryBatchNeedsSync(context),
     valid,
+    publicationRepairExhausted: args => {
+      const { context, event } = args;
+      if (event.type !== 'REGENERATE_MODEL_OUTPUT' || !valid(args)) return false;
+      return publicationRepairExhausted(nextPublicationRepair(context.intents.find(work => work.id === event.intentId)!, event));
+    },
     reactivateHostRetry: args => valid(args) && args.event.type === 'REQUEST_HOST_RETRY' && args.context.outcome !== null
       && !findHostRetry(args.context, args.event.sourceWorkId, args.event.sourceOperationId),
     hostRetryReady: ({ context, event }) => canStartHostRetry(context, event.at ?? context.lastActivityAt),

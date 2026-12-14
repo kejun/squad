@@ -2,7 +2,7 @@ import { processingWindow, workInCleanup, freezeIncomplete, adoptCleanup, taskHu
 import { cancelHostRetries } from '../host-retry.js';
 import { settleDeliveryCycle } from './delivery-cycle.js';
 import { acceptanceCriteria } from '../delivery-acceptance.js';
-import { type ArtifactDraft, type Candidate, type Intent, type TaskContext, type TaskEvent } from '../types.js';
+import { type ArtifactDraft, type Candidate, type DiscussionRound, type Intent, type TaskContext, type TaskEvent } from '../types.js';
 import { compactMessage, isLongResult } from '../presentation.js';
 import { renderSourceItems } from '../source-items.js';
 import { capabilities, completeProblem, discussionActive, fence, unresolvedInput } from './facts.js';
@@ -109,6 +109,23 @@ export function conversationInput(c: TaskContext) {
     ...(c.discussion && !c.discussion.stage ? { discussion: structuredClone(c.discussion) } : {}) };
 }
 
+/** Keep member evidence, but don't replay the coordinator's editorial brief after review. */
+function omitSummaryAdvice(c: TaskContext, payload: Intent['payload']) {
+  const summaries = new Set(c.intents.filter(work => work.kind === 'discussionSummary' && work.goalVersion === c.goalVersion)
+    .map(work => work.id));
+  if (!summaries.size) return;
+  if (payload.discussion) {
+    const { summary, ...materials } = payload.discussion as DiscussionRound;
+    payload.discussion = materials;
+  }
+  const files = new Set(c.artifacts.filter(file => file.workId && summaries.has(file.workId)).map(file => file.id));
+  for (const key of ['artifacts', 'artifactHistory', 'artifactIds'] as const) {
+    const entries = payload[key];
+    if (Array.isArray(entries)) payload[key] = entries.filter(entry => !files.has(typeof entry === 'string' ? entry : entry.id));
+  }
+  if (Array.isArray(payload.messages)) payload.messages = payload.messages.filter(message => !summaries.has(message.workId));
+}
+
 export function owner(c: TaskContext, e: TaskEvent, payload: Record<string, unknown> = {}) {
   if (c.stopped || taskHumanGate(c) || unresolvedInput(c) || discussionActive(c) || c.intents.some(work => localPhysicalPending(work) && !workInCleanup(c, work))) return;
   const top = summaryTop(c);
@@ -141,6 +158,7 @@ export function owner(c: TaskContext, e: TaskEvent, payload: Record<string, unkn
       board: c.board, ...artifacts, ...stage, ...assistanceInput, repeat: c.repeat, ...conversationInput(c),
       capabilities: capabilities(c), roster: c.config.bots.map(b => ({ id: b.id, name: b.name, instructions: b.instructions, tools: b.tools })) };
   const work = intent(c, e.at, 'owner', c.owner, { ...assignment, ...revision, acceptanceCriteria: acceptanceCriteria(c) });
+  if (revision) omitSummaryAdvice(c, work.payload);
   c.nextCheckAt = e.at + c.config.limits.progressIntervalMs;
   return work;
 }

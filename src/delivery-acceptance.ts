@@ -12,7 +12,7 @@ export type CriterionSource = { kind: 'goal' | 'input' | 'publication'; id: stri
 export type AcceptanceCriterion = { id: string; text: string; goalVersion: number; sources: CriterionSource[] };
 export type CriterionJudgment = { criterionId: string; source?: { id: string; quote: string } } & (
   | { status: 'passed'; reason?: string }
-  | { status: 'failed' | 'unverified'; reason: string }
+  | { status: 'failed' | 'unverified'; reason: string; affectedFields?: string[] }
 );
 export type DeliveryAcceptance = { revision: string; criteria: AcceptanceCriterion[] };
 export type CheckReferenceSource = { id: string; taskId: string; kind: InputReference['kind']; content: string; unavailable?: true };
@@ -168,6 +168,11 @@ export function acceptanceCriteria(c: TaskContext): AcceptanceCriterion[] {
   return [...criteria.values()];
 }
 
+/** A user constraint may have the same wording and own the merged criterion's ID. */
+export function publicationCriteria(c: TaskContext) {
+  return acceptanceCriteria(c).filter(item => item.sources.some(source => source.kind === 'publication'));
+}
+
 const nonempty = z.string().regex(/\S/);
 const judgmentFields = {
   criterionId: nonempty,
@@ -175,7 +180,8 @@ const judgmentFields = {
 };
 export const judgmentsSchema = z.array(z.discriminatedUnion('status', [
   z.strictObject({ ...judgmentFields, status: z.literal('passed'), reason: nonempty.optional() }),
-  z.strictObject({ ...judgmentFields, status: z.enum(['failed', 'unverified']), reason: nonempty }),
+  z.strictObject({ ...judgmentFields, status: z.enum(['failed', 'unverified']), reason: nonempty,
+    affectedFields: z.array(nonempty).min(1).optional() }),
 ]));
 
 export function validCriterionJudgments(value: unknown): value is CriterionJudgment[] {
@@ -186,6 +192,7 @@ const criterionRequirements: Record<string, string> = {
   criterionId: 'Use the exact ID of a supplied requirement.',
   status: 'Use passed, failed or unverified.',
   reason: 'Provide a nonempty reason for failed or unverified. For passed, omit it or provide a nonempty string.',
+  affectedFields: 'For localized findings use a nonempty list of text, summary or exact deliverable artifact IDs.',
   source: 'Omit source or provide an object with id and a verbatim quote.',
   id: 'Use an exact source ID from the supplied source index or material you read.',
   quote: 'Provide a nonempty verbatim quote of at most 400 characters.',

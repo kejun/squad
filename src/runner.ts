@@ -30,9 +30,10 @@ import type { LocalRuntime } from './local-runtime.js';
 import type { CoordinationView } from './coordination-view.js';
 import { LocalToolError, type SkillPage } from './local-skills.js';
 import type { TeamEngine } from './engine.js';
-import type { Artifact, ArtifactDraft, Candidate, Decision, DeliveryFinding, InputIntentSpec, InputReference, Intent, ModelOutputIssue, TaskContext, TaskEvent, ToolFailureFeedback } from './types.js';
+import type { Artifact, ArtifactDraft, Candidate, Decision, DeliveryFinding, InputIntentSpec, InputReference, Intent, ModelOutputIssue, OutputRepairDiagnostic, TaskContext, TaskEvent, ToolFailureFeedback } from './types.js';
 import { inputIntentSchema, validInputIntent } from './input-intent.js';
 import { validArtifactDrafts, validSummary } from './presentation.js';
+import { isPublicationRevision } from './task/publication-repair.js';
 import { stageStepSchema, type StageStep } from './task/stages.js';
 import { scopePartitionStandards } from './task/partition-criteria.js';
 import { findSkills, SkillSearchFailure, type FoundSkill, type SkillSearchTransport } from './skills.js';
@@ -89,7 +90,7 @@ export interface WorkScope {
   evidencePageStall?(): ReadProgress['evidencePageStall'];
   unreadEvidenceAlternative?(excludedSourceId: string): Extract<LocalAction, { type: 'readEvidence' }> | undefined;
   /** Authorize and persist a format repair before another request; absent hosts fail closed. */
-  regenerateModelOutput?(issue: ModelOutputIssue): void;
+  regenerateModelOutput?(issue: ModelOutputIssue, diagnostic?: OutputRepairDiagnostic): void;
   /** Persist a known settled Web failure before the adapter asks for an alternative decision. */
   recordToolFailure?(failure: ToolFailureFeedback): void;
   observeModel?(observation: ModelObservation): void;
@@ -523,12 +524,19 @@ export class WorkRunner {
       }
       const category = work.kind === 'tool' ? 'externalTool' : requestId.startsWith('findSkills:') ? 'findSkills' : 'model';
       report({ phase: 'budget.authorized', requestId, category });
-    }, regenerateModelOutput: issue => {
+    }, regenerateModelOutput: (issue, diagnostic) => {
       controller.signal.throwIfAborted();
+      const id = `repair:${work.id}:${work.attempt}:${++repairSequence}`;
       const response = send({ type: 'REGENERATE_MODEL_OUTPUT', intentId: work.id, issue,
-        id: `repair:${work.id}:${work.attempt}:${++repairSequence}`, at: this.clock(),
+        id, at: this.clock(), ...(diagnostic && isPublicationRevision(work) ? { diagnostic } : {}),
         fence: { epoch: work.epoch, goalVersion: work.goalVersion } });
-      if (!response.ok) throw new WorkFailure(`模型输出不符合协议，无法继续自动修正 (${response.code})`, false, false, undefined, response.code);
+      if (!response.ok || response.duplicate) {
+        const code = response.duplicate ? 'REQUEST_ALREADY_AUTHORIZED' : response.code;
+        if (code === 'PUBLICATION_REPAIR_EXHAUSTED')
+          report({ phase: 'work.result', requestId: modelRequestId, eventId: id, eventType: 'REGENERATE_MODEL_OUTPUT', accepted: false, code });
+        throw new WorkFailure(`模型输出不符合协议，无法继续自动修正 (${code})`, false, false, undefined, code);
+      }
+      if (isPublicationRevision(work)) work.outputRepair = currentWork().outputRepair!;
     }, recordToolFailure: failure => {
       controller.signal.throwIfAborted();
       if (this.engine.config.webTools?.enabled === false) throw new WorkFailure('WEB_TOOLS_DISABLED');
@@ -1206,6 +1214,10 @@ export class WorkRunner {
     }
     catch (error) {
       if (this.detached || error instanceof ExecutionDetached) { this.controllers.delete(executionKey); return true; }
+      // The repair event has already frozen the private candidate and settled this work.
+      if (error instanceof WorkFailure && error.code === 'PUBLICATION_REPAIR_EXHAUSTED' && currentWork().status === 'done') {
+        this.controllers.delete(executionKey); return true;
+      }
       if (controller.signal.reason instanceof ApprovalSuspended) { this.controllers.delete(executionKey); return true; }
       if (error instanceof ReadPrerequisiteWait && !controller.signal.aborted) {
         const deferred = this.engine.deferReadPrerequisite(roomId, taskId, work, error.key);

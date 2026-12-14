@@ -1793,12 +1793,16 @@ stateDiagram-v2
 
 ### 协作成稿的发布核检（BT_F96–BT_F105）
 
+BT_F118–BT_F127 沿用下图的核检与修订路径。见[发布交接](requirements/publication-handoff.md)、[修订上限](requirements/publication-repair-limit.md)和[局部更正](requirements/publication-edits.md)。局部更正是模型适配器在当前主笔工作中按候选版本组装完整交付的方式，不能直接更新持久稿件。
+
 类型：真实 `taskMachine` 转移，沿用 `running`、`checking`、`ended`。适用范围为配置了协作成稿核检、已接收本轮成员产出后生成的交付。成员原稿、查证失败与分工结论留在已保存的讨论、协助结果和操作回执。可供下游核检查读的成员附件不进入正式附件指针。BT_F109 覆盖因工具请求被拒、关键判据仍缺证据时保留同一候选的路径。
 
 ```mermaid
 stateDiagram-v2
     running --> checking: DELIVER [候选有效且可核检] / 固定公开稿，随本版核检意图保存可选交接说明
-    running --> running: REGENERATE_MODEL_OUTPUT [协作修订含未要求的核检回复且准许重写] / 仅摘要有误时固定其余字段并重写摘要
+    running --> running: REGENERATE_MODEL_OUTPUT [修订输出无效且未达上限] / 记录失败，按可定位范围纠正
+    running --> ended: REGENERATE_MODEL_OUTPUT [协作修订达到同类或累计上限] / 保留候选，停止自动修订
+    running --> checking: DELIVER [当前版本局部更正已组装且可核检] / 冻结完整新候选，重新核检
     running --> running: CONSUME [多人新长行程稿且有追加请求许可] / 主笔接收一次只读编辑请求
     running --> ended: STOP [协作中且无当前候选] / 保存现有执行记录，提示尚无成稿
     checking --> running: CHECK_RESULT [当前稿件未通过且可自动修订] / 传递候选、核检意见和当前目标的成员原件

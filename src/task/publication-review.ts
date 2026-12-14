@@ -50,7 +50,10 @@ export function collaborationArtifacts(c: TaskContext): Set<string> {
   return new Set([...assigned, ...c.artifacts.filter(a => a.workId && workIds.has(a.workId)).map(a => a.id)]);
 }
 
-export function unpublishedCollaborationNotice(c: TaskContext): string {
+export function unpublishedCollaborationNotice(c: TaskContext, reason?: string): string {
+  const issue = c.candidate?.deliveryIssue;
+  if (c.candidate?.goalVersion === c.goalVersion && issue?.code === 'PUBLICATION_REPAIR_EXHAUSTED' && reason && reason === issue.detail)
+    return '修订稿多次校验失败，已停止自动纠错。协作稿尚未通过发布核检，候选和执行记录已保存在任务详情。';
   return c.candidate?.goalVersion === c.goalVersion
     ? '协作稿尚未通过发布核检，候选和执行记录已保存在任务详情。'
     : '协作尚未形成成稿，执行记录已保存在任务详情。';
