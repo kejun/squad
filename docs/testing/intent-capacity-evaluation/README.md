@@ -38,3 +38,26 @@ TSX_TSCONFIG_PATH=tests/bdd/tsconfig.json node --import tsx \
 ```
 
 这轮验证限于意图解析、派生派工和离线路由回归。真实成员执行、归并质量和可长期复现的供应商结果仍需另验。
+
+## 按空闲成员分工的复验（GA-10，BT_Q08、BT_Q62）
+
+以 `634b0cc` 为基线，沿用[分片容量状态图](../../state-diagrams.md#mapreduce-分片容量kej-99)和真实 taskMachine。变更只调整意图提示，成员选择、分批、额度和协议均沿用原逻辑。实现前以下三条模型路径通过，覆盖四人交回后归并续办、单人直做、并行派发。实现后复跑通过，两个 feature 直接执行 143 个场景均通过。
+
+```sh
+node --import tsx --input-type=module -e "import {completeCapacityModelGate} from './tests/map-capacity-model-fixture.ts'; import {ordinaryMapModelGate,parallelMapModelGate} from './tests/map-model-gate-fixture.ts'; completeCapacityModelGate(); ordinaryMapModelGate(); parallelMapModelGate(); console.log('3 gates passed')"
+TSX_TSCONFIG_PATH=tests/bdd/tsconfig.json node --import tsx node_modules/@cucumber/cucumber/bin/cucumber.js features/21_input_intent.feature features/26_map_reduce.feature --import 'tests/bdd/*.ts' --format summary
+```
+
+默认模型接口返回 HTTP 402，改用项目配置的 qwen4-max。两版分别以空的内存房间提交同一批合成请求，每题每版一次，只执行首轮理解，按已保存的计划和实际待领取成员计数。关闭本地工具和技能搜索，通过调整成员名单控制并发。每格为总分片数 / 首批协助人数。
+
+| 请求 | 可并发 | 基线 | 本次 |
+| --- | ---: | ---: | ---: |
+| 根据四周周报链接写月报，总结成果、进度和风险 | 4 | 4 / 4 | 4 / 4 |
+| 总结本周科技、财经、体育领域的重要新闻，各列三条并附出处 | 4 | 3 / 3 | 3 / 3 |
+| 制定一份欧洲 15 天自由行攻略 | 4 | 2 / 2 | 4 / 4 |
+| 同一攻略 | 2 | 2 / 2 | 5 / 2 |
+| 同一攻略 | 1 | 0 / 0 | 0 / 0 |
+| 只由你独自制定一份欧洲 15 天自由行攻略 | 4 | 0 / 0 | 0 / 0 |
+| 把 hello 翻译成中文 | 4 | 0 / 0 | 0 / 0 |
+
+两人时新版将景点按区域拆成两份，另有交通、住宿和餐饮，首批两人，其余排队。样本仅验证首轮计划及派发，未测完成耗时、实际归并质量或重复采样稳定性。

@@ -46,9 +46,12 @@ Given('分片容量受到{string}约束', function (this: SpecWorld, limit: stri
   if (limit === '仅三名空闲成员') value.busyMember(); const s = state(this); s.model = value; s.fixture = prepareCapacitySnapshot(limit); s.variant = limit; s.preparedModelCap = value.work.payload.maxPartitions; s.preparedEngineCap = s.fixture.work.payload.maxPartitions;
 });
 When('为本次输入理解准备已计费的容量快照', async function (this: SpecWorld) { model(this).claim(); model(this).consume(); assert.equal(await fixture(this).run(), true); });
-Then('最大分片数应为{int}且不改变调度权限', function (this: SpecWorld, expected: number) {
+Then('规划时应告知可同时委派{int}名成员、最多{int}个分片且不改变调度权限', function (this: SpecWorld, slots: number, expected: number) {
   const s = state(this), m = model(this), f = fixture(this); if (s.variant !== '仅三名空闲成员') { assert.equal(s.preparedModelCap, expected); assert.equal(s.preparedEngineCap, expected); }
   assert.equal(m.work.payload.maxPartitions, expected); assert.equal(m.context.usage.ordinary, 1); assert.equal(m.context.usage.assists, 0);
+  assert.equal(m.work.payload.maxConcurrentPartitions, slots);
+  assert.equal(f.requests[0]!.context.maxConcurrentPartitions, slots);
+  assert.match(f.requests[0]!.messages[0]!.content, new RegExp(`${slots} idle bots.*${expected} total partitions`));
   f.assertCapacity(expected); assert.equal(f.beforeProviderUsage[0]!.ordinary, 1); assert.equal(f.beforeProviderUsage[0]!.assists, 0);
 });
 Given('本次理解的最大分片数为{int}', function (this: SpecWorld, expected: number) { assert(expected === 0 || expected === 1); const s = state(this); s.fixture = new MapCapacityFixture(expected); s.model = new CapacityModel(input => { input.config.limits.ordinary = expected + 3; }); s.spec = capacityModelIntent(); delete s.spec.decomposition; s.variant = String(expected); });
