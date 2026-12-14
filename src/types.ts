@@ -170,6 +170,8 @@ export interface ReviewHandoff {
   previousFindings?: CriterionJudgment[];
 }
 export interface Candidate {
+  /** Only the host-generated download of the body. A separately supplied result.md is independent. */
+  textArtifactId?: string;
   text: string; artifactIds: string[]; goalVersion: number; summary?: string; workId?: string;
   revision?: string; requiresBoundCheck?: boolean; backgroundArtifactIds?: string[]; acceptance?: DeliveryAcceptance;
   deliveryIssue?: { code: string; detail?: string };

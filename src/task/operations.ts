@@ -15,6 +15,7 @@ import { resultAggregationHandoff, submittedResultAggregation } from './result-a
 import { stageOwnerContext } from './stages.js';
 import { resourceAcquisitionProblem } from '../resource-acquisition.js';
 import { inheritClosedReadScope } from './read-progress.js';
+import { isPublicationRevision } from './publication-repair.js';
 import { awaitsPublicationReview, collaborationArtifacts, unpublishedCollaborationNotice } from './publication-review.js';
 
 export function message(c: TaskContext, e: TaskEvent, author: string, text: string, kind: TaskContext['messages'][number]['kind'], extra: Partial<TaskContext['messages'][number]> = {}, summary?: string) {
@@ -165,7 +166,20 @@ export function owner(c: TaskContext, e: TaskEvent, payload: Record<string, unkn
 
 export function ownerWithEvidenceHandoff(c: TaskContext, e: TaskEvent, payload: Record<string, unknown>, predecessor?: Intent) {
   const previousOwner = previousEvidenceOwner(c);
-  const work = owner(c, e, payload);
+  const prior = previousOwner?.payload;
+  const handoff = prior?.publicationReviewHandoff as { candidateRevision?: string } | undefined;
+  const inputs = prior?.inputs as TaskContext['inputs'] | undefined;
+  const sameRevision = previousOwner && previousOwner.epoch === c.epoch && isPublicationRevision(previousOwner)
+    && !payload.publicationReviewHandoff && !payload.publicationRevision && !payload.continued
+    && c.candidate?.goalVersion === c.goalVersion && !!c.candidate.revision && handoff?.candidateRevision === c.candidate.revision
+    && inputs?.length === c.inputs.length && c.inputs.every((note, i) => note.applied && inputs[i]?.id === note.id);
+  const work = owner(c, e, sameRevision ? {
+    ...payload, publicationReviewHandoff: structuredClone(handoff), artifactIds: [...collaborationArtifacts(c)],
+    ...(prior?.publicationRevision === true ? { publicationRevision: true } : {}),
+  } : payload);
+  // A handoff continues the same revision, but grants no model or tool authorizations to the new work.
+  const publication = sameRevision && previousOwner.outputRepair?.publication;
+  if (work && publication) work.outputRepair = { count: 0, issue: publication.issue, publication: structuredClone(publication) };
   if (work && !work.payload.resultAggregation) inheritEvidencePages(c, work, previousOwner, predecessor);
   return work;
 }

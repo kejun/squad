@@ -101,8 +101,71 @@ export function publicationRepairInterruptionGate() {
   run.assertPrivate();
 }
 
+export function beginRevisionHandoff(manual: boolean) {
+  const { run } = firstPublicationFinding();
+  run.context.config.limits.retries = 30;
+  run.context.config.limits.ordinary = 50;
+  if (manual) {
+    run.submit('仍待补正的稿件');
+    const check = run.claimCheck();
+    assert(run.review(check, false).ok);
+    assert(run.send({ type: 'CONTINUE', text: '保留原来的标题' }).ok);
+  }
+  const work = run.claim(run.pending('owner')[0]!);
+  for (let i = 0; i < 2; i++) {
+    assert(run.send({ type: 'CONSUME', intentId: work.id, attempt: work.attempt, fence: work }).ok);
+    assert(run.send({ type: 'REGENERATE_MODEL_OUTPUT', intentId: work.id, attempt: work.attempt,
+      fence: work, issue: 'invalid_work_output', diagnostic: { invalidFields: ['text'] } }).ok);
+  }
+  return { run, work, revision: run.context.candidate!.revision };
+}
+
+export function transferRevision({ run, work }: ReturnType<typeof beginRevisionHandoff>, ask: boolean) {
+  assert(run.send({ type: 'CONSUME', intentId: work.id, attempt: work.attempt, fence: work }).ok);
+  const identity = { workId: work.id, attempt: work.attempt, fence: work };
+  if (ask) {
+    assert(run.send({ type: 'HELP', ...identity, requestId: 'revision-help', caller: work.target, target: 'B',
+      question: '核对来源', expected: '日期' }).ok);
+    const help = run.claim(run.pending('assistance')[0]!);
+    assert(run.send({ type: 'HELP_RESULT', workId: help.id, attempt: help.attempt, fence: help, requestId: 'revision-help',
+      resultId: 'revision-answer', status: 'success', answer: '七月一日' }).ok);
+  } else {
+    assert(run.send({ type: 'STAGE_RESULT', ...identity,
+      step: { action: 'save', name: '核对日期', inputs: [], text: '七月一日' } }).ok);
+  }
+}
+
+export function assertRevisionHandoff({ run, work }: ReturnType<typeof beginRevisionHandoff>) {
+  const next = run.pending('owner')[0]!;
+  assert.notEqual(next.id, work.id);
+  assert(work.payload.publicationReviewHandoff);
+  assert.deepEqual(next.payload.publicationReviewHandoff, work.payload.publicationReviewHandoff);
+  assert.equal(next.payload.publicationRevision, work.payload.publicationRevision);
+  assert.equal((next.payload.discussion as { summary?: unknown } | undefined)?.summary, undefined);
+  assert.equal(next.outputRepair?.publication?.consecutiveFailures, 2);
+  run.assertRevisionHasMaterials();
+}
+
+export function rejectAfterHandoff({ run, revision }: ReturnType<typeof beginRevisionHandoff>) {
+  const next = run.claim(run.pending('owner')[0]!);
+  const retries = run.context.usage.retries;
+  assert(run.send({ type: 'CONSUME', intentId: next.id, attempt: next.attempt, fence: next }).ok);
+  assert.equal(run.send({ type: 'REGENERATE_MODEL_OUTPUT', intentId: next.id, attempt: next.attempt,
+    fence: next, issue: 'invalid_work_output', diagnostic: { invalidFields: ['text'] } }).code, 'PUBLICATION_REPAIR_EXHAUSTED');
+  assert.equal(run.context.candidate!.revision, revision);
+  assert.equal(run.snapshot.value, 'ended');
+  assert.equal(run.context.usage.retries, retries);
+  run.assertPrivate();
+}
+
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   publicationRepairLimitModelGate(false);
   publicationRepairLimitModelGate(true);
   publicationRepairInterruptionGate();
+  for (const manual of [false, true]) for (const ask of [false, true]) {
+    const state = beginRevisionHandoff(manual);
+    transferRevision(state, ask);
+    assertRevisionHandoff(state);
+    rejectAfterHandoff(state);
+  }
 }

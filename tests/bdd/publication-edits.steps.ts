@@ -14,6 +14,7 @@ const body = '本月交付两项。来源为第一周周报。\n\n来源为第�
 const summary = '两项按期交付。';
 const table = '一组完成集成。\n二组完成验收。';
 const appendix = '周报来源清单。';
+const longBody = body.repeat(24);
 const note = '已按核检意见修订。';
 type Edit = { field: string; before?: string; after: string };
 interface Example { run: InputIntentFixture; base: Candidate; edits: Edit[]; start: number }
@@ -23,15 +24,18 @@ const patch = ({ base, edits }: Example) => ({ type: 'deliver', candidateRevisio
 
 After(async function (this: SpecWorld) { runs.get(this)?.run.close(); });
 
-Given('月报只有发布判据未通过且问题位于「{word}」', async function (this: SpecWorld, location: string) {
+async function prepare(world: SpecWorld, location: string, copy?: string) {
   const run = new InputIntentFixture({ ...intentConfig({ ordinary: 40, checks: 6, retries: 8 }),
     deliveryReport: 'summary', reviewCollaborativeDelivery: true }, true);
   const changeText = location.includes('正文') || location === '旧版未定位';
   const changeFile = location.includes('附件');
   const changeSummary = location === '摘要';
-  assert(run.submit(goal, { goal: { text: goal, constraints: [], criteria: [], requiredArtifacts: 2 } }).ok);
+  const text = copy ? '请汇总两份周报成一份月报，并提供下载件。' : goal;
+  assert(run.submit(text, { goal: { text, constraints: [], criteria: [], requiredArtifacts: copy ? 1 : 2 } }).ok);
   run.response = ({ kind }) => {
-    if (kind === 'interpretation') return modelResponse({ type: 'interpretation', spec: { ...mapIntent(), objective: goal } });
+    if (kind === 'interpretation') return modelResponse({ type: 'interpretation', spec: { ...mapIntent(), objective: text } });
+    if (kind === 'owner' && copy) return modelResponse({ type: 'deliver', text: longBody + log, artifactIds: [],
+      ...(copy === '系统生成' ? {} : { artifacts: [{ name: 'result.md', content: longBody }] }) });
     if (kind === 'owner') return modelResponse({ type: 'deliver', text: body + (changeText ? log : ''),
       summary: summary + (changeSummary ? log : ''), artifactIds: [], artifacts: [
         { name: '进度.md', content: table + (changeFile ? log : '') }, { name: '附录.md', content: appendix },
@@ -55,7 +59,17 @@ Given('月报只有发布判据未通过且问题位于「{word}」', async func
   assert(await run.run());
   assert.equal(run.view().phase, 'running');
   run.response = undefined;
-  runs.set(this, { run, base, edits, start: run.requests.length });
+  runs.set(world, { run, base, edits, start: run.requests.length });
+}
+Given('月报只有发布判据未通过且问题位于「{word}」', function (this: SpecWorld, location: string) {
+  return prepare(this, location);
+});
+Given('长月报附带「{word}」的同名文件且仅正文需修订', async function (this: SpecWorld, copy: string) {
+  await prepare(this, '正文片段', copy);
+  const { run, base } = example(this);
+  assert.equal(base.artifactIds.length, 1);
+  assert.equal(base.textArtifactId, copy === '系统生成' ? base.artifactIds[0] : undefined);
+  run.reopen();
 });
 
 When('主笔只提交该版月报的局部修改', async function (this: SpecWorld) {
@@ -136,4 +150,27 @@ Then('仅纠正请求不再携带上游建议且固定已写好的摘要和附�
   assert.equal(request.context.text, body + note);
   assert.equal(request.messages.length, 2);
   verifyCandidate(item);
+});
+
+Then('系统生成的下载副本应随正文更版并接受核检而独立附件应原样保留', async function (this: SpecWorld) {
+  const { run, base } = example(this);
+  assert.equal(run.view().phase, 'checking');
+  const { candidate, artifacts } = run.context();
+  assert.equal(candidate!.text, longBody);
+  const original = base.artifactIds[0]!;
+  const file = artifacts.find(item => candidate!.artifactIds.includes(item.id))!;
+  assert.equal(candidate!.artifactIds.length, 1);
+  assert.equal(file.name, 'result.md');
+  assert.equal(file.content, longBody);
+  if (base.textArtifactId) {
+    assert.equal(file.replacesArtifactId, original);
+    assert.equal(candidate!.textArtifactId, file.id);
+    assert.equal(artifacts.find(item => item.id === original)!.content, longBody + log);
+  } else assert.equal(file.id, original);
+  assert.deepEqual(publicationIds(run.context()), []);
+  assert(await run.run());
+  const check = run.requests.at(-1)!;
+  assert.equal(check.kind, 'check');
+  assert.deepEqual((check.context.artifacts as Artifact[]).map(a => a.content), [longBody]);
+  assert.deepEqual(publicationIds(run.context()), [file.id]);
 });

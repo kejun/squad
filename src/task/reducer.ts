@@ -380,6 +380,16 @@ export function reduce(original: TaskContext, e: TaskEvent): TaskContext {
       const references = summaryOnly ? [] : checkReferenceSources(c);
       cancelWork(c, e);
       const existingIds = delivery.artifactIds.filter(id => c.artifacts.some(a => a.id === id && a.goalVersion === c.goalVersion));
+      let textArtifactId: string | undefined;
+      if (publicationReview && !submissionGaps.length) {
+        if (!delivery.artifacts?.length && drafts.length) textArtifactId = artifactIds[0];
+        else if (previousReview && previous?.textArtifactId) {
+          const copy = previous.textArtifactId;
+          if (existingIds.includes(copy) && previous.text === e.text) textArtifactId = copy;
+          else textArtifactId = artifactIds[drafts.findIndex(draft => draft.replacesArtifactId === copy && draft.content === e.text
+            && draft.name === 'result.md' && !draft.sourceItems)];
+        }
+      }
       const submissionNote = !summaryOnly && submissionGaps.length
         ? '\n\n交付时尚缺少：\n' + submissionGaps.map(gap => `- ${deliveryGapMessage(gap.reason)}`).join('\n') : '';
       const deliveryFindings = summaryOnly ? [
@@ -387,6 +397,7 @@ export function reduce(original: TaskContext, e: TaskEvent): TaskContext {
         ...(e.deliveryFindings ?? []),
       ] : [];
       c.candidate = { text: e.text + submissionNote, artifactIds: [...new Set([...existingIds, ...artifactIds])], goalVersion: c.goalVersion,
+        ...(textArtifactId ? { textArtifactId } : {}),
         revision: acceptance.revision, ...(delivery.backgroundArtifactIds?.length ? { backgroundArtifactIds: [...new Set(delivery.backgroundArtifactIds)] } : {}),
         ...(deliveryFindings.length ? { deliveryFindings } : {}),
         ...(e.summary === undefined ? {} : { summary: e.summary }), ...(e.workId ? { workId: e.workId } : {}), acceptance };

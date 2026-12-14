@@ -5,7 +5,7 @@ import { publicationIds } from '../../src/task/delivery.js';
 import { InputIntentFixture, intentConfig } from '../input-intent-fixture.js';
 import { mapIntent } from '../map-reduce-fixture.js';
 import { modelResponse } from '../model-regeneration-fixture.js';
-import { publicationRepairModel, resumePublicationRepair } from '../publication-repair-limit-model-fixture.js';
+import { publicationRepairModel, resumePublicationRepair, beginRevisionHandoff, transferRevision, assertRevisionHandoff, rejectAfterHandoff } from '../publication-repair-limit-model-fixture.js';
 import type { SpecWorld } from './steps.js';
 
 const draft = '执行 CLI 命令，退出码 0。';
@@ -132,3 +132,21 @@ Then('仅第一次错误能获得重试许可且不能绕过核检', function (t
 });
 
 After({ tags: '@BT_F121 or @BT_F122' }, function (this: SpecWorld) { runs.get(this)?.close(); });
+
+const handoffs = new WeakMap<SpecWorld, ReturnType<typeof beginRevisionHandoff>>();
+
+Given(/^主笔在「(自动返工|用户继续)」中已连续两次提交同类错误$/, function (this: SpecWorld, mode: string) {
+  handoffs.set(this, beginRevisionHandoff(mode === '用户继续'));
+});
+
+When(/^主笔「(求助成员|保存阶段成果)」后继续处理原候选$/, function (this: SpecWorld, activity: string) {
+  transferRevision(handoffs.get(this)!, activity === '求助成员');
+});
+
+Then('主笔应保留同一核检要求和修订范围且不再收到原汇总建议', function (this: SpecWorld) {
+  assertRevisionHandoff(handoffs.get(this)!);
+});
+
+Then('第三次同类错误应停止纠错并保留原候选', function (this: SpecWorld) {
+  rejectAfterHandoff(handoffs.get(this)!);
+});

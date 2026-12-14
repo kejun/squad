@@ -9,7 +9,7 @@ import { deliveryVerificationEvidence, deliveryVerificationPlan, deliveryVerific
 import { resourceAcquisitionProblem } from '../resource-acquisition.js';
 import { webRecoveryExhausted } from './tool-recovery.js';
 import { stageSources } from './stages.js';
-import { awaitsPublicationReview, collaborationArtifacts, reviewsCollaborativePublication } from './publication-review.js';
+import { awaitsPublicationReview, collaborationArtifacts, reviewsCollaborativePublication, submittedPublicationReview } from './publication-review.js';
 
 type Delivery = Extract<TaskEvent, { type: 'DELIVER' }>;
 type CheckResult = Extract<TaskEvent, { type: 'CHECK_RESULT' }>;
@@ -110,6 +110,13 @@ function includeCliArtifacts(c: TaskContext, e: Delivery): Delivery {
 
 export function normalizeDeliveryArtifacts(c: TaskContext, e: Delivery): Delivery {
   if (reviewsCollaborativePublication(c)) {
+    // A reference to the automatic download means keep it in sync, even if the new body is short.
+    const copy = c.candidate?.textArtifactId;
+    if (copy && e.artifactIds.includes(copy) && e.text !== c.candidate?.text && submittedPublicationReview(c, e.workId)
+      && !e.artifacts?.some(draft => draft.replacesArtifactId === copy)) {
+      e = { ...e, artifactIds: e.artifactIds.filter(id => id !== copy),
+        artifacts: [...(e.artifacts ?? []), { name: 'result.md', content: e.text, replacesArtifactId: copy }] };
+    }
     const internal = collaborationArtifacts(c);
     const references = e.artifactIds.filter(id => internal.has(id));
     if (references.length) e = { ...e, artifactIds: e.artifactIds.filter(id => !internal.has(id)),
