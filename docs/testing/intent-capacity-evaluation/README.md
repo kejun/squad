@@ -61,3 +61,30 @@ TSX_TSCONFIG_PATH=tests/bdd/tsconfig.json node --import tsx node_modules/@cucumb
 | 把 hello 翻译成中文 | 4 | 0 / 0 | 0 / 0 |
 
 两人时新版将景点按区域拆成两份，另有交通、住宿和餐饮，首批两人，其余排队。样本仅验证首轮计划及派发，未测完成耗时、实际归并质量或重复采样稳定性。
+
+## 任务规划验证（GA-10-V1）
+
+在 `af6386b` 上用 qwen4-max、合成输入和隔离的 MemoryStore 采集 12 次意图解析。每次只执行理解请求，读取待派工队列。[样本](planning.ndjson)保存经协议接收的计划、容量、请求状态及已识别的问题。两人攻略重复一次，保留两次不同结果。waves 在同一次解析内请求了两次。未抓取周报网页。
+
+在仓库根目录执行下列命令。离线回放用固定响应经过真实适配器和 TeamEngine。首列为用例名，之后为分片总数、首批成员和问题。没有分片时显示负责人。
+
+```sh
+node --import tsx docs/testing/intent-capacity-evaluation/planning.mjs
+node --import tsx docs/testing/intent-capacity-evaluation/planning.mjs --strict
+```
+
+- 默认执行检查新增偏差，打印所有发现。每次另用七个单一改动核对检出能力，包括周报重复、周报缺失、成员重复、并发闲置、来源越界、显式等待依赖和新闻主题重复。
+- 严格检查遇到任一问题返回非零。当前 9/12 无发现，3/12 有来源问题。分片职责按本组合成任务核对，短语检查只筛出部分明显的依赖，不能证明任意自然语言计划都能独立执行。
+- 配置模型后用 `node --import tsx docs/testing/intent-capacity-evaluation/planning.mjs --live` 实时重新采样。此命令调用付费模型，逐题输出 JSON 行到标准输出，检查摘要写入标准错误。实时结果始终严格检查，模型不可用也计为失败。离线回放不会重新评估提示词对模型选择的影响。
+
+| 用例 | 可复验的偏差 |
+| --- | --- |
+| month、waves | 分片能由正文定位四份独立周报，但宿主必读来源集合为空。原句中的“根据”“总结”“独立分析”没有触发 `requestedSourceLinks` 的读取意图。read 明示逐份阅读并提取，四个来源正确绑定。 |
+| two | 无输入来源，四个分片均给出 `sourceIndices: [1]`。协议接受后没有对应资源。two-repeat 使用相同输入和容量，六片均未引用虚构编号。 |
+
+真实状态机沿用[分片容量图](../../state-diagrams.md#mapreduce-分片容量kej-99)。原三条模型路径及以下队列回放通过。BT_Q83 在可用协作者为 2、3、4 人时逐次核对补位、来源唯一性和归并时机，使用受控回答。连同 BT_Q08、BT_Q62 等直接运行 146 个场景全部通过。未改变生产识别或派工逻辑。
+
+```sh
+node --import tsx --input-type=module -e "import {queueWaveGate} from './tests/map-queue-fixture.ts'; queueWaveGate()"
+TSX_TSCONFIG_PATH=tests/bdd/tsconfig.json node --import tsx node_modules/@cucumber/cucumber/bin/cucumber.js features/21_input_intent.feature features/26_map_reduce.feature --import 'tests/bdd/*.ts' --format summary
+```

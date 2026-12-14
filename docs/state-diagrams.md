@@ -1670,7 +1670,7 @@ sourceArtifact 为可选只读输入，旧快照缺字段维持原行为；规�
 
 ## MapReduce 分片容量（KEJ-99）
 
-类型为真实 XState 任务的理解意图及讨论生命周期细化。状态由 `taskMachine` 持有，`src/task/input.ts`、`src/task/map-reduce.ts` 和 `src/task/reducer.ts` 处理意图与派发。分工建议来自 `src/model-adapter.ts` 的同一次理解请求。验收 BT_Q07–Q12、BT_Q34–Q35、BT_Q62、BT_Q66–Q71，复验 BT_Q02–Q05。
+类型为真实 XState 任务的理解意图及讨论生命周期细化。状态由 `taskMachine` 持有，`src/task/input.ts`、`src/task/map-reduce.ts` 和 `src/task/reducer.ts` 处理意图与派发。分工建议来自 `src/model-adapter.ts` 的同一次理解请求。验收 BT_Q07–Q12、BT_Q34–Q35、BT_Q62、BT_Q66–Q71、BT_Q83，复验 BT_Q02–Q05。
 
 ```mermaid
 flowchart TD

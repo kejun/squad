@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { After, Given, Then, When } from '@cucumber/cucumber';
 import type { SpecWorld } from './steps.js';
-import { InputIntentFixture, parsedIntent } from '../input-intent-fixture.js';
+import { InputIntentFixture, intentConfig, parsedIntent } from '../input-intent-fixture.js';
 import { documentUrls, groupedIntent } from '../map-capacity-fixture.js';
 import { modelResponse } from '../model-regeneration-fixture.js';
 
@@ -162,4 +162,43 @@ Then(/^宿主应保留全部要求并按计划派发「(四人各核对一周|�
   assert.equal(new Set(pending.map(work => work.target)).size, count);
   assert(pending.every(work => work.kind === 'assistance' && work.target !== run.context().owner));
   assert.deepEqual(pending.map(work => work.payload.partition), run.context().inputAnalyses?.at(-1)?.spec?.decomposition?.partitions);
+});
+
+Given('月报需要逐份提取四周进展且有{int}名空闲协作者', function (this: SpecWorld, slots: number) {
+  const config = intentConfig();
+  config.bots = config.bots.slice(0, slots + 1);
+  const run = new InputIntentFixture(config);
+  fixtures.set(this, run);
+  assert(run.submit(tasks.get('四份周报写月报')!).ok);
+  assert.equal(run.work.payload.maxConcurrentPartitions, slots);
+});
+
+When('主笔按四个独立周报分片收取各项进展', async function (this: SpecWorld) {
+  const run = fixture(this);
+  run.replies.push({ type: 'interpretation', spec: plans.get('按周提取') });
+  assert(await run.run());
+  run.response = request => {
+    assert.equal(request.kind, 'assistance');
+    const week = (request.context.partition as { objective: string }).objective;
+    return modelResponse({ type: 'answer', status: 'success', text: '进展来自 ' + week });
+  };
+  for (let remaining = weeks.length; remaining > 0; --remaining) {
+    const pending = run.engine.pending(run.room, run.task);
+    assert.equal(pending.length, Math.min(run.config.bots.length - 1, remaining));
+    assert(pending.every(w => w.kind === 'assistance' && w.target !== run.context().owner));
+    assert.equal(new Set(pending.map(w => w.target)).size, pending.length);
+    assert(await run.run());
+  }
+});
+
+Then('每轮应充分利用空闲成员且每份周报只核对一次', function (this: SpecWorld) {
+  const sent = fixture(this).requests.slice(1);
+  assert.deepEqual(sent.map(r => (r.context.partition as { objective: string }).objective).sort(), [...weeks].sort());
+});
+
+Then('收齐四份进展后才应发起一次归并', function (this: SpecWorld) {
+  const run = fixture(this);
+  assert.deepEqual(run.engine.pending(run.room, run.task).map(w => w.kind), ['discussionSummary']);
+  assert.equal(run.context().intents.filter(w => w.kind === 'discussionSummary').length, 1);
+  assert.deepEqual(run.context().discussion!.results.map(r => r.answer).sort(), weeks.map(url => '进展来自 ' + url).sort());
 });
