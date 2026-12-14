@@ -311,3 +311,12 @@ PR #97 以 `bd4699e` 中与覆盖清单逐项同字节的源码为基线，审�
 - 同句并列指令、名称列表、格式列表、否定与取消由 [BT_A75、BT_A77](../../../../features/17_result_artifacts.feature) 和[真实状态机属性](../../../../tests/delivery-files.property.test.ts)验证。原有限图没有穷举自然语言。两类漏报的最小输入和重放种子见[业务属性复核](../../../../docs/requirements/business-properties.md)。
 
 `d96584f` 补充 HTML15 的带宾语指令和混合列表。相对 `20987a0`，改动仍限于文件清单提取。对照九项验证的回放脚本、形式化与组合夹具及普通交付模型夹具，共 32 个文件的 3,588 个静态字符串，四处产生非空清单，所有清单前后一致。九份覆盖清单的 1,200 条指纹逐项核对通过。BT_A75 新增九例，修复前四例失败，修复后全部通过。状态转移、来源与权限前提不变，沿用既有有限域和独立读回。
+
+## 协作稿发布标准与修订上限（BT_F118–127）
+
+相对 `72ab792`，`15a11bb` 新增工作内的有界输出纠错。原交付模型覆盖核检、发布版本和持久化边界。它没有枚举一次主笔工作内的每次模型请求。此次同时审阅九份清单，保留历史 syncCommit，加入局部编辑、发布修订判断及计数模块。
+
+- `discussion`、`hierarchical-summary`、`result-aggregation` 与 `operations` 分发同一条发布标准，并在修订交接时去除上游普通汇总。分区来源、工具权限、分片领取和协调调度不变。分组准入必须计入公共条款，`specs/smt/aggregation-criteria-budget.mjs` 增加带协作核检的分组边界和单独漏算条款的负对照。
+- `delivery-acceptance`、`model-work-output-schema`、`publication-edits` 和 `model-adapter` 从当版核检定位生成受限输出协议，在生成 DELIVER 前匹配片段、组装整稿。原件、版本、目标、权限和独立核检仍由原有提交路径验证。BT_F125–127 覆盖位置和内容处理。模型不证明文字质量或核检定位的准确性。
+- `types`、`runner` 和 Web 转发诊断，`publication-repair`、`policy`、`guards`、`lifecycle`、`reducer` 对有效的 REGENERATE_MODEL_OUTPUT 决定计数与是否停止。到限时在同一任务转移中结算当前工作，`publication-review` 和 `resilience` 保留后台候选，向用户展示停止原因。没有新增执行工具、写入宿主、重试外部效果或发布的授权。恢复和重复请求按现有工作和尝试隔离。
+- 补充验证见 `docs/testing/publication-repair-formal.md`。TLC、Z3 与真实任务机、内存和 SQLite 回放覆盖同类和累计上限、计费、取消、恢复、重复和过期事件。九项既有验证及其独立读回以当前提交的 CI 结果为准，历史覆盖证据不外推到新增路径。

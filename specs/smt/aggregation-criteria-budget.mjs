@@ -13,12 +13,14 @@ const examples = [
   { name: 'assigned', lengths: [9200, 6800], bound: true },
   { name: 'overlap', lengths: [6700, 6400, 600], bound: true },
   { name: 'saved pages', lengths: [18_000, 6800], bound: true },
+  { name: 'publication', lengths: [6700, 6400, 600], bound: true, publication: true },
 ];
 
 // Run the normal planning, partition settlement, and group/owner scheduling paths.
 function handoff(example, memberWindow, ownerWindow) {
   const model = new MapModel(input => {
     input.config.limits.assists = 20;
+    if (example.publication) input.config.reviewCollaborativeDelivery = true;
     for (const bot of input.config.bots) bot.model = bot.id === input.owner ? 'owner' : 'member';
     const service = input.config.models.services.test;
     input.config.models.services.owner = { ...service, maxTokens: outputTokens, contextWindowTokens: ownerWindow };
@@ -69,20 +71,29 @@ function requiredWindows({ groups, saved, owner }) {
 }
 
 const rows = [];
+const isPublication = item => item.sources.some(source => source.kind === 'publication');
 for (const example of examples) {
   const material = handoff(example, largeWindow, largeWindow);
   assert(material, example.name);
-  assert(material.groups.every(group => group.acceptanceCriteria.length === (example.bound ? 2 : 0)));
-  if (example.name === 'overlap') assert(material.groups.some(group => group.sources.length === 2));
+  const shared = material.owner.acceptanceCriteria.filter(isPublication);
+  assert.equal(shared.length, example.publication ? 1 : 0);
+  for (const group of material.groups) {
+    assert.equal(group.acceptanceCriteria.length, (example.bound ? 2 : 0) + shared.length);
+    assert.deepEqual(group.acceptanceCriteria.filter(isPublication), shared);
+  }
+  if (example.lengths.length === 3) assert(material.groups.some(group => group.sources.length === 2));
   if (example.name === 'saved pages') assert(material.groups.some(group => group.artifacts.some(item => item.content === undefined)));
   for (const [role, minimum] of Object.entries(requiredWindows(material))) {
+    const criteria = role === 'member' ? material.groups[0].acceptanceCriteria : material.owner.acceptanceCriteria;
+    const omittedBytes = bytes(criteria) - bytes([]);
+    const sharedBytes = bytes(criteria) - bytes(criteria.filter(item => !isPublication(item)));
+    if (example.publication) assert(sharedBytes > 0);
     for (const window of [minimum - 1, minimum, minimum + 1]) {
       const at = limit => Boolean(handoff(example, role === 'member' ? limit : largeWindow, role === 'root' ? limit : largeWindow));
-      const criteria = role === 'member' ? material.groups[0].acceptanceCriteria : material.owner.acceptanceCriteria;
-      const omittedBytes = bytes(criteria) - bytes([]);
       // Negative control: observing the real scheduler with this many extra bytes simulates
       // crediting the role for the criteria while the receiver still gets the same material.
-      rows.push({ role, window, minimum, admitted: at(window), credited: at(window + omittedBytes) });
+      rows.push({ role, window, minimum, admitted: at(window), credited: at(window + omittedBytes),
+        ...(example.publication ? { creditedPublication: at(window + sharedBytes) } : {}) });
     }
   }
 }
@@ -107,4 +118,6 @@ solve('Admitted below receiver byte requirement', row => row.admitted, underfund
 solve('Rejected at funded boundary', row => row.admitted, '(and (not admitted) (bvuge window needed))', 'unsat');
 for (const role of ['member', 'root']) {
   solve('Credit omitted criteria to ' + role, row => row.role === role ? row.credited : row.admitted, underfunded, 'sat');
+  solve('Credit only the publication criterion to ' + role,
+    row => row.role === role ? row.creditedPublication ?? row.admitted : row.admitted, underfunded, 'sat');
 }
