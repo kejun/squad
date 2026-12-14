@@ -320,3 +320,9 @@ PR #97 以 `bd4699e` 中与覆盖清单逐项同字节的源码为基线，审�
 - `delivery-acceptance`、`model-work-output-schema`、`publication-edits` 和 `model-adapter` 从当版核检定位生成受限输出协议，在生成 DELIVER 前匹配片段、组装整稿。原件、版本、目标、权限和独立核检仍由原有提交路径验证。BT_F125–127 覆盖位置和内容处理。模型不证明文字质量或核检定位的准确性。
 - `types`、`runner` 和 Web 转发诊断，`publication-repair`、`policy`、`guards`、`lifecycle`、`reducer` 对有效的 REGENERATE_MODEL_OUTPUT 决定计数与是否停止。到限时在同一任务转移中结算当前工作，`publication-review` 和 `resilience` 保留后台候选，向用户展示停止原因。没有新增执行工具、写入宿主、重试外部效果或发布的授权。恢复和重复请求按现有工作和尝试隔离。
 - 补充验证见 `docs/testing/publication-repair-formal.md`。TLC、Z3 与真实任务机、内存和 SQLite 回放覆盖同类和累计上限、计费、取消、恢复、重复和过期事件。九项既有验证及其独立读回以当前提交的 CI 结果为准，历史覆盖证据不外推到新增路径。
+
+### 同稿续修与长正文副本（BT_F128–129）
+
+`154348c` 的 `types`、`delivery` 与 `reducer` 保存宿主生成的正文下载件标识，沿用标识的正文更正按原文件版本链更版，独立文件不按名称推断来源。新旧文件仍须通过版本、可见性与当版核检。旧快照没有标识时不推断副本。BT_F128 以 SQLite 重开和同名独立文件对照覆盖此路径。
+
+`operations.ownerWithEvidenceHandoff` 在同轮同目标同稿、输入未变的求助和阶段交接中延续核检范围和发布纠错次数，不转移旧工作的请求许可与工具授权。BT_F129 驱动自动修订和用户继续两条路径。补充的 PublicationRepair 有限模型按一轮修订计数，工作切换的对应由任务机交接测试核对。
