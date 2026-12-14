@@ -137,11 +137,11 @@
     "src/tool-recommendation.ts": "35d8a62330a3dd45526b9742692536ab0155e6d71ca309da5ea2bf9c7e3d055c",
     "src/types.ts": "4327ff980b88ed747b47e9a0843538bec7ec5a7ff5c3318e13d3671baad7def8",
     "src/web-tools.ts": "f305909e95af6c926b7c82e2e93a3ccde029a06096090301ba56dedf14092cb2",
-    "src/web/contracts.ts": "1a725cc562e99931d4768ae0cc985aac5a62ff41a49fe9f42a5263eeafc380e5",
+    "src/web/contracts.ts": "19c9c1fa961bd1ca36739051a5a9aa7805c450d67205ef84f1a5b76def0b03b7",
     "src/web/debug-journal.ts": "5894a650d045569bdfe5e161a54ace71d2e2a89d30a50b2a4c84a6249106eebe",
     "src/web/http.ts": "b1ba142cab17763c04e6b75af234df4d9a91030bb09ee8b0657abf72db532640",
     "src/web/service-lifecycle.ts": "4f5a76926ff291149feba2f3177578145c5476ddddfa62fca862200034979644",
-    "src/web/service.ts": "6327c56da776d0fd66702b46b1e3f86db3a10a2bc855a12b3328cd88e853cd4a",
+    "src/web/service.ts": "6967aa6db2b680b8c8a4c90be98702c8c84762ca051ef393769c658a17264391",
     "team.config.ts": "206948c33c5f921fe6c909739ab8406c9e26dc888885dfe68b412e027697577f",
     "src/catalog-bm25.ts": "2707c6242d45ece8d367ceccf2fbb3d5c6d7f2d625807d4b9160483559b95390",
     "src/catalog-bm25-worker.ts": "2159a69346168ac97568f57540c807b55807e959dda8831dd94d7e22479781ae",
@@ -159,7 +159,8 @@
     "src/task/partition-resources.ts": "f8191b49cf691bde9f533df34688d4731e2aba45cf7b9376daed16e9fbdf8ca4",
     "src/task/read-prerequisite-scheduling.ts": "0057d2efc7c7d483191b13919f8cf2d1387d78ae7260719434a6504c61959b01",
     "src/task/publication-repair.ts": "d7109fad7b580e8418ff66f6a0fda00f5fd7cd84629eae88f7f7259b8cc6fc1d",
-    "src/publication-edits.ts": "38308ef353aeaced50809337be1d1fb10b606d0ae01f9958e19eee1a50a0b19d"
+    "src/publication-edits.ts": "38308ef353aeaced50809337be1d1fb10b606d0ae01f9958e19eee1a50a0b19d",
+    "src/web/task-presentation.ts": "96aaa5c204dd0a23f1be305a66ec5ca626ff33caa1247b4cac02cde59dfeb4de"
   },
   "maintenanceReviews": [
     {

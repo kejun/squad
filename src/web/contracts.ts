@@ -6,6 +6,7 @@ import type {
   BoardEntry,
   Intent,
   InputAnalysis,
+  MapPartitionRun,
   Message,
   Outcome,
   Phase,
@@ -27,6 +28,7 @@ export interface WebRoom {
   archived?: boolean;
   archiveVersion?: number;
   deletion?: WebRoomDeletion;
+  status?: 'attention' | 'fault' | 'running' | 'complete';
 }
 export interface WebRoomDeletion {
   id: string; version: number; status: 'preparing' | 'waiting' | 'deleting' | 'paused';
@@ -90,7 +92,31 @@ export interface WebModelNetwork {
   retryAt?: number;
   actions?: { retry: boolean; partial: boolean };
 }
+export interface WebPartition {
+  id: string;
+  objective: string;
+  status: MapPartitionRun['status'];
+  target?: string;
+  workId?: string;
+  reused?: boolean;
+}
+export interface WebPublicationReview {
+  status: 'checking' | 'revising' | 'approved' | 'stopped' | 'incomplete';
+  candidateRevision: string;
+  /** Counts and findings refer only to this saved review, possibly the previous draft. */
+  reviewedRevision?: string;
+  passed?: number;
+  total?: number;
+  findings: { criterionId: string; reason: string; fields: string[] }[];
+  consecutiveFailures: number;
+  totalFailures: number;
+  invalidFields: string[];
+}
 export interface WebTask {
+  partitions?: WebPartition[];
+  publicationReview?: WebPublicationReview;
+  /** Message ID to verified outcome. An unbound historical message has no entry. */
+  finalOutcomes?: Record<string, Outcome>;
   deliveryReport?: 'summary';
   modelNetwork?: WebModelNetwork;
   supervision?: { status: 'running' | 'repairing' | 'waitingHuman' | 'waitingResources' | 'cleaning' | 'faulted' | 'settled'; reason: string; nextWakeAt: number | null; hardDeadlineAt: number | null; failureCode?: 'WINDOW_EXPIRED' };

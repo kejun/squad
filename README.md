@@ -103,6 +103,8 @@ npm start
 
 ## 状态模型
 
+[协作工作区的阅读与交付](docs/state-diagrams.md#协作工作区的阅读与交付)覆盖草稿归属、待处理事项、分工进度和核检版本（BT_U23–U35）。[调研与验收依据](docs/requirements/workspace-interactions.md)
+
 负责人可根据已保存的输入在执行中开启分片，归并结果随后交回原负责人。阶段的成果版本、失败和交接可恢复。见[负责人执行中的阶段分工](docs/state-diagrams.md#负责人执行中的阶段分工)（BT_Q72–BT_Q79）。
 
 并行工作命中当前任务的人工授权门时，原工具调用等待明确决定并沿用原身份重新准入。见[宿主授权期间的工具准入](docs/implementation/host-approval-gates.md#已领取分片的工具准入等待)。

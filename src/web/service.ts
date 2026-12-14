@@ -9,7 +9,7 @@ import { findHostRetry, hostRetryProblem } from '../host-retry.js';
 import { createHash, randomUUID } from "node:crypto";
 import { setTimeout as hostTimeout, clearTimeout as clearHostTimeout } from 'node:timers';
 import { DatabaseSync } from "node:sqlite";
-import { TeamEngine, type CommandResult, type Submission } from "../engine.js";
+import { TeamEngine, type CommandResult, type Submission, type TaskView } from "../engine.js";
 import { artifactSourceMetadata } from '../types.js';
 import { assistanceRetryProblem } from "../task.machine.js";
 import { retryableAssistance, retryProblemText } from "../assistance-retry.js";
@@ -26,10 +26,11 @@ import {
 import { operationLeaseOwner, SqliteStore, type ScheduledTask } from "../store.js";
 import { RoomDeletionCoordinator } from '../room-deletion-coordinator.js';
 import type { RuntimeCleanupInventory, SavedRoomDeletion } from '../room-deletion.machine.js';
+import { taskPresentation } from './task-presentation.js';
 import { DebugJournal } from "./debug-journal.js";
 import type { DebugFeed } from "../task-debug.js";
 import type { InputIntentSpec, Intent, TaskContext, TeamConfig } from "../types.js";
-import { approvalGateSuperseded, effectiveWork, processingWindow } from '../task/resilience.js';
+import { approvalGateSuperseded, effectiveWork, processingWindow, taskHumanGate } from '../task/resilience.js';
 import { modelNetworkDeferred, modelNetworkEventProblem } from '../task/model-network.js';
 import { stageSources } from '../task/stages.js';
 import { coordinationView, type CoordinationView } from '../coordination-view.js';
@@ -94,6 +95,22 @@ function modelNetworkSnapshot(c: TaskContext, at: number) {
   return { task, works };
 }
 
+function needsCleanupReview(c?: TaskContext) {
+  return c?.resilience?.gates.some(g => g.scope === 'cleanup' && g.status === 'open' && !approvalGateSuperseded(c, g));
+}
+
+function taskStatus(view: TaskView | undefined, cleanup: boolean): WebRoom['status'] {
+  // Cleanup can outlive its task. All other decisions belong to the current task.
+  if (cleanup) return 'attention';
+  if (!view) return;
+  const { phase, context: c } = view;
+  if (phase === 'waitingHuman' || taskHumanGate(c)
+    || modelNetworkSnapshot(c, Date.now()).task?.status === 'paused') return 'attention';
+  if (phase !== 'ended') return 'running';
+  if (c.outcome === 'complete') return 'complete';
+  if (c.outcome === 'partial' || c.outcome === 'failed') return 'fault';
+}
+
 function traceReadMetadataOnly(action: LocalAction): boolean {
   return isSavedRead(action) || action.type === 'readWorkspaceText';
 }
@@ -126,6 +143,7 @@ export class WebService {
   private storageClosed = false;
   private hostFault = false;
   private readonly failedRooms = new Set<string>();
+  private readonly roomStatuses = new Map<string, { version: number; status: WebRoom['status'] }>();
   private timer?: ReturnType<typeof setTimeout>;
   private turn: ReturnType<typeof setImmediate> | undefined;
   private readonly readyRooms = new Map<string, { tasks: Map<string, ScheduledTask>; recover: boolean; deletion: boolean; reindex: boolean }>();
@@ -177,7 +195,7 @@ export class WebService {
           });
     this.deletions = new RoomDeletionCoordinator(this.store, this.engine, {
       prepare: async roomId => {
-        this.retiredRooms.add(roomId);
+        this.retiredRooms.add(roomId); this.roomStatuses.delete(roomId);
         const runner = this.runners.get(roomId);
         runner?.abortExecutions(roomId);
         if (runner) { await runner.drainExecutions(this.config.resilience?.cancelGraceMs ?? 5000); runner.detachExecutions(); }
@@ -200,7 +218,7 @@ export class WebService {
         return this.localRuntime.cleanupRoom(claim, signal);
       },
       filesGone: (inventory, force) => this.localRuntime ? this.localRuntime.verifyRoomCleanup(inventory, force) : Promise.resolve(inventory.assets.length === 0 && inventory.sessions.length === 0),
-      retire: roomId => { this.runners.get(roomId)?.abortExecutions(roomId); this.retiredRooms.add(roomId); this.debugJournal?.removeRoom(roomId); this.runners.get(roomId)?.detachExecutions(); this.runners.delete(roomId); this.failedRooms.delete(roomId); },
+      retire: roomId => { this.runners.get(roomId)?.abortExecutions(roomId); this.retiredRooms.add(roomId); this.roomStatuses.delete(roomId); this.debugJournal?.removeRoom(roomId); this.runners.get(roomId)?.detachExecutions(); this.runners.delete(roomId); this.failedRooms.delete(roomId); },
       erased: (_roomId, keys) => { for (const key of new Set(['resources', ...keys])) this.localRuntime?.notifyWorkspace(key); },
       projectionsGone: roomId => !this.runners.has(roomId) && !this.failedRooms.has(roomId) && !(this.debugJournal?.read(roomId).records.length),
       failed: roomId => { this.hostFault = true; this.hostError(roomId, new Error('DELETION_STORAGE_FAULT')); },
@@ -209,7 +227,7 @@ export class WebService {
     if (localRuntime) {
       this.startup = this.recoverLocal().then(() => {
         this.advanceLifecycle('RECOVERED');
-        if (this.initialized) for (const room of this.rooms()) this.kick(room.id);
+        if (this.initialized) for (const room of this.roomRecords()) this.kick(room.id);
       }).catch(error => {
         this.advanceLifecycle('RECOVERY_FAILED');
         throw error;
@@ -218,7 +236,7 @@ export class WebService {
       void this.startup.catch(() => {});
     } else {
       this.advanceLifecycle('RECOVERED');
-      for (const room of this.rooms()) { this.engine.recover(room.id); this.kick(room.id); }
+      for (const room of this.roomRecords()) { this.engine.recover(room.id); this.kick(room.id); }
     }
     this.armMaintenance();
   }
@@ -252,7 +270,7 @@ export class WebService {
       hostId: process.env.SQUAD_SUPERVISION_ID ?? null };
   }
   private async recoverLocal(): Promise<void> {
-    const rooms = this.rooms().filter(room => !room.deletion);
+    const rooms = this.roomRecords().filter(room => !room.deletion);
     for (const room of rooms) { if (this.closing) return; this.engine.recover(room.id); }
     for (const room of rooms) {
       for (const { context } of this.engine.viewTasks(room.id)) {
@@ -289,6 +307,36 @@ export class WebService {
     }
   }
   rooms(id?: string): WebRoom[] {
+    const rooms = this.roomRecords(id);
+    // SqliteStore replaces the runtime row on every changed room. Never reuse a
+    // missing/invalidated index entry (e.g. direct database writes from outside).
+    const runtime = this.db.prepare("SELECT rowid AS version FROM room_runtime WHERE room_id=? AND unsafe_work<>'null'");
+    for (const room of rooms) {
+      if (room.deletion) continue;
+      if (this.failedRooms.has(room.id)) { room.status = 'fault'; continue; }
+      const version = runtime.get(room.id)?.version;
+      const cached = this.roomStatuses.get(room.id);
+      if (cached && cached.version === version) {
+        if (cached.status) room.status = cached.status;
+        continue;
+      }
+      try {
+        const stored = this.store.read(room.id);
+        const taskId = stored.activeTaskId ?? Object.keys(stored.tasks).at(-1);
+        const view = taskId ? this.engine.viewTasks(room.id, { ...stored, tasks: { [taskId]: stored.tasks[taskId] } })[0] : undefined;
+        // Inspect just the gate flags in older records without restoring their actors.
+        const cleanup = Object.values(stored.tasks).some(task => needsCleanupReview((task as { snapshot?: TaskView })?.snapshot?.context));
+        const status = taskStatus(view, cleanup);
+        if (status) room.status = status;
+        if (typeof version === 'number') this.roomStatuses.set(room.id, { version, status });
+      } catch {
+        // An incompatible task must not block access to unrelated rooms.
+        room.status = 'fault';
+      }
+    }
+    return rooms;
+  }
+  private roomRecords(id?: string): WebRoom[] {
     const select = 'SELECT id, title, createdAt FROM web_rooms';
     const rooms = (id === undefined ? this.db.prepare(select + ' ORDER BY createdAt, rowid').all()
       : this.db.prepare(select + ' WHERE id=?').all(id)) as unknown as WebRoom[];
@@ -359,7 +407,7 @@ export class WebService {
   private room(id: string): WebRoom {
     const deletion = this.engine.roomDeletion(id);
     if (deletion && (deletion.value === 'deleted' || deletion.context.force && deletion.context.dataErased)) throw new WebError(410, '这个群聊已删除。', { ok: false, code: 'ROOM_DELETED', detail: '这个群聊已删除。', roomId: id, deletionVersion: deletion.context.revision });
-    const room = this.rooms(id)[0];
+    const room = this.roomRecords(id)[0];
     if (!room) throw new WebError(404, "找不到这个群聊。");
     return room;
   }
@@ -425,7 +473,7 @@ export class WebService {
     this.kick(roomId); return reply;
   }
   coordinationSnapshot(): CoordinationView {
-    const rooms = this.rooms().map(room => {
+    const rooms = this.roomRecords().map(room => {
       const stored = this.store.read(room.id);
       return { id: room.id, title: room.title, archived: room.archived ?? false, activeTaskId: stored.activeTaskId,
         ...(room.deletion ? { deletion: { status: room.deletion.status, reason: room.deletion.reason } } : {}),
@@ -482,6 +530,7 @@ export class WebService {
       const stage = c.stages?.goalVersion === c.goalVersion ? stageSources(c) : undefined;
       const stageQueue = stage && c.discussion?.stage ? c.discussion.mapReduce?.queue : undefined;
       tasks.push({
+        ...taskPresentation(c, phase),
         ...(modelNetwork.task ? { modelNetwork: modelNetwork.task } : {}),
         ...(stage ? { stage: {
           name: c.stages!.name,
@@ -603,7 +652,10 @@ export class WebService {
       )
       .all(roomId) as unknown as ExecutionEvent[];
     for (const event of events) event.detail = publicEventDetail(event.kind, event.detail);
-    for (const blocker of this.workspaceBlockers(roomId, views.find(v => v.context.taskId === stored.activeTaskId)?.context ?? views.at(-1)?.context)) if (!blockers.some(existing => existing.id === blocker.id)) blockers.push(blocker);
+    const current = views.find(v => v.context.taskId === stored.activeTaskId) ?? views.at(-1);
+    const status = this.failedRooms.has(roomId) ? 'fault' : taskStatus(current, views.some(view => needsCleanupReview(view.context)));
+    if (status && !room.deletion) room.status = status;
+    for (const blocker of this.workspaceBlockers(roomId, current?.context)) if (!blockers.some(existing => existing.id === blocker.id)) blockers.push(blocker);
     return {
       room,
       agents,
@@ -639,7 +691,7 @@ export class WebService {
     }
     if (!owners.size) return [];
     const blockers: WebBlocker[] = [];
-    for (const source of this.rooms()) for (const { context: sourceContext } of this.engine.viewTasks(source.id)) {
+    for (const source of this.roomRecords()) for (const { context: sourceContext } of this.engine.viewTasks(source.id)) {
       const sourceTaskId = sourceContext.taskId;
       for (const work of sourceContext.intents) {
         for (const op of work.localOperations ?? []) {
@@ -1107,7 +1159,7 @@ export class WebService {
     }
   }
   private async stopRunning(): Promise<void> {
-    for (const room of this.rooms()) {
+    for (const room of this.roomRecords()) {
       const roomId = room.id;
       if (this.engine.roomDeletion(roomId)?.value && this.engine.roomDeletion(roomId)?.value !== 'idle') continue;
       for (const { context } of this.engine.viewTasks(roomId)) {
@@ -1127,7 +1179,7 @@ export class WebService {
     }
     for (const runner of this.runners.values()) runner.abortExecutions();
     await Promise.all([...this.runners.values()].map(runner => runner.drainExecutions(this.config.resilience?.cancelGraceMs ?? 5000)));
-    for (const room of this.rooms()) for (const { context: c } of this.engine.viewTasks(room.id)) {
+    for (const room of this.roomRecords()) for (const { context: c } of this.engine.viewTasks(room.id)) {
       if (this.engine.roomDeletion(room.id)?.value && this.engine.roomDeletion(room.id)?.value !== 'idle') continue;
       const taskId = c.taskId;
       if (!c.intents.some(work => work.status === 'inflight' && !localAwaitingApproval(work) || work.status === 'uncertain')) continue;

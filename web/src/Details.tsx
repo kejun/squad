@@ -5,7 +5,6 @@ import { Collapsible } from "@base-ui/react/collapsible";
 import {
   ArrowDownToLine,
   ArrowLeft,
-  ArrowUpRight,
   Check,
   ChevronDown,
   Circle,
@@ -15,7 +14,7 @@ import {
   LoaderCircle,
   Terminal,
 } from "lucide-react";
-import type { ArtifactReference, ArtifactSourceMetadata } from "../../src/types";
+import type { ArtifactReference, ArtifactSourceMetadata, Message } from "../../src/types";
 import { normalizeCoordinatorReportText } from "./coordinator-report-presentation";
 import type {
   ExecutionEvent,
@@ -33,9 +32,11 @@ import {
 } from "./ui";
 import { MessageText } from "./MessageText";
 import type { DetailTarget } from "./ResultLinks";
-import { artifactsForAgent, canReferenceArtifact, messageArtifacts, taskArtifacts } from "./ResultLinks";
-import { DetailActions, downloadDetailDocument } from "./DetailActions";
-import { artifactDocument, buildDetailDocument } from "./detail-document";
+import { artifactsForAgent, referenceAvailability, messageArtifacts, taskArtifacts } from "./ResultLinks";
+import { CopyPublication, DetailActions, downloadDetailDocument, ExportRecord } from "./DetailActions";
+import { artifactDocument, buildDetailDocument, isPublishedArtifact, latestFinal, publicationText, type DetailDocument } from "./detail-document";
+import { ReportComparison, ReportSources, TaskSources } from "./ReportReferences";
+import { finalLabel, TaskProgress } from "./TaskProgress";
 import { HostRetryButton } from './HostRetryButton';
 
 const kindLabel: Record<WebWork["kind"], string> = {
@@ -106,8 +107,9 @@ export function Details({
   onReference?: ((reference: ArtifactReference & { name: string }) => void) | undefined;
 }) {
   const [tab, setTab] = useState("process");
-  const [opened, setOpened] = useState<DetailTarget | null | undefined>(undefined);
-  const focused = opened === undefined ? target : opened ?? undefined;
+  const [trail, setTrail] = useState<DetailTarget[]>([]);
+  const focused = trail.at(-1) ?? target;
+  const open = (item: DetailTarget) => setTrail(previous => [...previous, item]);
   const task =
     focused ? snapshot?.tasks.find((task) => task.id === focused.taskId)
       : snapshot?.tasks.find((task) => task.id === snapshot.activeTaskId) ?? snapshot?.tasks.at(-1);
@@ -115,12 +117,14 @@ export function Details({
     snapshot?.works.filter(
       (work) => work.agentId === agent?.id && work.kind !== "cancel",
     ) ?? [];
-  const delivery = taskArtifacts(task);
-  const artifacts = agent ? artifactsForAgent(snapshot, agent.id) : delivery.current;
+  const artifacts = agent ? artifactsForAgent(snapshot, agent.id) : [];
+  const otherGaps = task?.deliveryGaps?.filter(gap => !task.publicationReview?.findings
+    .some(item => item.criterionId === gap.criterionId && item.reason === gap.reason));
   const detailDocument = useMemo(() => focused ? null : buildDetailDocument(snapshot, { agent, tab }),
     [snapshot, agent, tab, focused]);
   if (focused) return <ResultDetails snapshot={snapshot} target={focused} connected={connected} onClose={onClose} onAgent={onAgent} onReference={onReference}
-    onOpen={setOpened} onBack={() => setOpened(target ? { taskId: target.taskId, ...(target.messageId ? { messageId: target.messageId } : {}) } : null)} />;
+    onOpen={open} onBack={() => setTrail(previous => previous.length ? previous.slice(0, -1) :
+      [{ taskId: focused.taskId, ...(focused.messageId ? { messageId: focused.messageId } : {}) }])} />;
   return (
     <aside
       className="details"
@@ -163,7 +167,7 @@ export function Details({
                 执行过程 <span>{works.length}</span>
               </Tabs.Tab>
               <Tabs.Tab value="artifacts">
-                {!agent && task?.currentArtifactIds ? '当前交付' : '产物'} <span>{artifacts.length}</span>
+                产物 <span>{artifacts.length}</span>
               </Tabs.Tab>
             </Tabs.List>
             <Tabs.Panel className="tab-panel" value="process">
@@ -264,13 +268,7 @@ export function Details({
             </Tabs.Panel>
             <Tabs.Panel className="tab-panel" value="artifacts">
               <Scroll>
-                <Artifacts artifacts={artifacts} onOpen={(artifact) => setOpened({ taskId: artifact.taskId, artifactId: artifact.id })} />
-                {!agent && !!delivery.history.length && (
-                  <details>
-                    <summary>历史产物（{delivery.history.length}）</summary>
-                    <Artifacts artifacts={delivery.history} onOpen={(artifact) => setOpened({ taskId: artifact.taskId, artifactId: artifact.id })} />
-                  </details>
-                )}
+                <Artifacts artifacts={artifacts} onOpen={(artifact) => open({ taskId: artifact.taskId, artifactId: artifact.id })} />
               </Scroll>
             </Tabs.Panel>
           </Tabs.Root>
@@ -284,13 +282,14 @@ export function Details({
         <Scroll>
           <div className="task-details">
             <h2>{task?.goal ?? "从一条消息开始"}</h2>
-            <span className="task-state">
+            <span className="task-state" data-outcome={task?.outcome}>
               {connected ? phaseLabel(task) : "连接中断"}
             </span>
-            {task && (
+            {task && snapshot && detailDocument && (
               <>
-                <SourceArtifactLink source={task.sourceArtifact} onOpen={setOpened} />
-                <FrozenDelivery task={task} />
+                <TaskProgress task={task} agents={snapshot.agents} />
+                <TaskResults snapshot={snapshot} task={task} onOpen={open} onAgent={onAgent ?? noAgentAction} />
+                <RecordHeading document={detailDocument} />
                 <div className="task-info">
                   <span>负责人</span>
                   <strong>
@@ -322,16 +321,16 @@ export function Details({
                       {!!result.artifactIds.length && <Artifacts
                         artifacts={task.artifacts.filter(artifact => result.artifactIds.includes(artifact.id))
                           .map(artifact => ({ ...artifact, taskId: task.id }))}
-                        onOpen={artifact => setOpened({ taskId: task.id, artifactId: artifact.id })} />}
+                        onOpen={artifact => open({ taskId: task.id, artifactId: artifact.id })} />}
                     </div>)}
                   </details>}
                 </section>}
-                {task.deliveryGaps?.length ? (
+                {otherGaps?.length ? (
                   <Collapsible.Root className="task-log">
                     <Collapsible.Trigger>待补验收项 <ChevronDown size={14} /></Collapsible.Trigger>
                     <Collapsible.Panel>
                       <p className="task-reason">{task.reason}</p>
-                      {task.deliveryGaps.map((gap, index) => (
+                      {otherGaps.map((gap, index) => (
                         <div className="board-entry" key={`${gap.candidateRevision}:${index}`}>
                           <p>{gap.reason}</p>
                           <small>候选 {gap.candidateRevision}</small>
@@ -359,38 +358,7 @@ export function Details({
                     </Collapsible.Panel>
                   </Collapsible.Root>
                 )}
-                <h3 className="detail-section-heading">交付产物</h3>
-                <Artifacts artifacts={artifacts} onOpen={(artifact) => setOpened({ taskId: artifact.taskId, artifactId: artifact.id })} />
-                {!!delivery.history.length && <details><summary>历史产物（{delivery.history.length}）</summary>
-                  <Artifacts artifacts={delivery.history} onOpen={(artifact) => setOpened({ taskId: artifact.taskId, artifactId: artifact.id })} />
-                </details>}
-                {!!task.board.length && (
-                  <>
-                    <h3 className="detail-section-heading">共享记录</h3>
-                    {task.board.map((entry) => (
-                      <div className="board-entry" key={entry.id}>
-                        <span>
-                          {entry.author} · {entry.kind}
-                        </span>
-                        <p>{entry.text}</p>
-                        {entry.sources.map((source) =>
-                          /^https?:\/\//.test(source) ? (
-                            <a
-                              href={source}
-                              key={source}
-                              target="_blank"
-                              rel="noreferrer"
-                            >
-                              查看来源 <ArrowUpRight size={12} />
-                            </a>
-                          ) : (
-                            <code key={source}>{source}</code>
-                          ),
-                        )}
-                      </div>
-                    ))}
-                  </>
-                )}
+                <TaskEvents snapshot={snapshot} task={task} />
                 <Collapsible.Root className="task-log">
                   <Collapsible.Trigger>
                     调度记录 <ChevronDown size={14} />
@@ -415,7 +383,9 @@ export function Details({
 function Artifacts({
   artifacts,
   onOpen,
+  published,
 }: {
+  published?: boolean;
   artifacts: { id: string; name: string; content: string; taskId: string }[];
   onOpen: (artifact: { id: string; taskId: string }) => void;
 }) {
@@ -428,10 +398,12 @@ function Artifacts({
     );
   return (
     <div className="artifact-list">
-      {artifacts.map((artifact) => (
+      {artifacts.map((artifact, index) => (
         <div className="artifact-item" key={`${artifact.taskId}:${artifact.id}`}>
           <FileText size={18} />
           <Button className="artifact-name" aria-label={`查看 ${artifact.name}`} onClick={() => onOpen(artifact)}>{artifact.name}</Button>
+          {published && <CopyPublication document={artifactDocument(artifact, artifact.taskId)}
+            label={artifacts.length > 1 ? `复制成稿 ${index + 1} · ${artifact.name}` : "复制成稿"} />}
           <Button
             className="icon-button"
             aria-label={`下载 ${artifact.name}`}
@@ -452,15 +424,75 @@ function SourceArtifactLink({ source, onOpen }: {
   if (!source) return null;
   return <Button className="result-link" aria-label={`来源 ${source.name}`}
     onClick={() => onOpen({ taskId: source.sourceTaskId, artifactId: source.artifactId })}>
-    来源 {source.name}
+    来源 {source.name} · 第 {source.revision} 版
   </Button>;
+}
+
+function RecordHeading({ document }: { document: DetailDocument }) {
+  return <div className="task-record-heading">
+    <h3>任务记录</h3>
+    <ExportRecord document={document} />
+    <p>包含内部过程和调度记录</p>
+  </div>;
+}
+
+function TaskEvents({ snapshot, task }: { snapshot: RoomSnapshot; task: WebTask }) {
+  const events = snapshot.events.filter(event => event.taskId === task.id);
+  if (!events.length) return null;
+  return <details className="result-events" aria-label="执行记录">
+    <summary>执行记录（{events.length}）</summary>
+    {events.map(event => <details className={`result-event ${event.kind}`} key={event.id}>
+      <summary><EventIcon event={event} /><span>{event.title}</span><time>{time(event.at)}</time></summary>
+      <pre>{event.detail || "没有附加内容"}</pre>
+    </details>)}
+  </details>;
+}
+
+function TaskResults({ snapshot, task, message, historical, onOpen, onAgent }: {
+  snapshot: RoomSnapshot;
+  task: WebTask;
+  message?: Message | undefined;
+  historical?: boolean;
+  onOpen: (target: DetailTarget) => void;
+  onAgent: (id: string) => void;
+}) {
+  const delivery = taskArtifacts(task);
+  const files = message ? messageArtifacts(snapshot, message).map(item => ({ ...item, taskId: task.id })) : delivery.current;
+  const published = historical || message && message.kind !== "final" ? [] : files.filter(item => isPublishedArtifact(task, item));
+  const other = files.filter(file => !published.includes(file));
+  const manuscript = publicationText(snapshot, task, message);
+  const open = (item: { id: string }) => onOpen({ taskId: task.id, ...(message && { messageId: message.id }), artifactId: item.id });
+  return <>
+    {!historical && <FrozenDelivery task={task} />}
+    {message && !manuscript && <MessageText text={normalizeCoordinatorReportText(message.detailText ?? message.text,
+      message.author === 'facilitator' && message.kind === 'final')} agents={snapshot.agents} onAgent={onAgent} />}
+    {(published.length > 0 || manuscript) && <section className="publication" aria-label="成稿">
+      <h3>成稿</h3>
+      {manuscript && <>
+        <CopyPublication document={manuscript} />
+        <MessageText text={manuscript.content} agents={snapshot.agents} onAgent={onAgent} />
+      </>}
+      {published.length > 0 && <Artifacts artifacts={published} published onOpen={open} />}
+    </section>}
+    {!message && !manuscript && !task.artifacts.length && <Artifacts artifacts={[]} onOpen={open} />}
+    {other.length > 0 && <>
+      <h3 className="detail-section-heading">{message ? "消息附件" : task.delivery?.status === "incomplete" ? "部分交付 · 核验记录与原始文件" : "任务文件"}</h3>
+      <Artifacts artifacts={other} onOpen={open} />
+    </>}
+    <SourceArtifactLink source={task.sourceArtifact} onOpen={onOpen} />
+    <TaskSources snapshot={snapshot} task={task} onAgent={onAgent} onOpen={onOpen} />
+    {!message && !!delivery.history.length && <details className="report-history">
+      <summary>{task.publicationReview && task.publicationReview.status !== "approved" ? "未核准稿件与历史产物" : "历史产物"}（{delivery.history.length}）</summary>
+      <Artifacts artifacts={delivery.history} onOpen={open} />
+    </details>}
+  </>;
 }
 
 function FrozenDelivery({ task }: { task: WebTask }) {
   const delivery = task.delivery;
   if (!delivery) return null;
   const report = task.artifacts.find(artifact => artifact.id === delivery.reportArtifactId);
-  return <section aria-label="冻结交付说明">
+  return <section className="delivery-notes" aria-label="冻结交付说明">
     <p>{delivery.status === 'complete' ? '已核验完整交付' : '部分交付，仍有缺失或未核验内容'}</p>
     <p>目标版本 {delivery.goalVersion} · 执行轮次 {delivery.epoch} · 交付版本 {delivery.revision}</p>
     <p>最终报告包含核验结论、失败、跳过与未决清理项；原始产物的内容和历史另行保留。</p>
@@ -485,9 +517,10 @@ function ResultDetails({ snapshot, target, onClose, onOpen, onBack, connected, o
   const message = target.messageId ? snapshot?.messages.find((item) => item.taskId === target.taskId && item.id === target.messageId) : undefined;
   const artifact = target.artifactId ? task?.artifacts.find((item) => item.id === target.artifactId) : undefined;
   const available = !!task && (!target.messageId || !!message) && (!target.artifactId || !!artifact);
-  const delivery = taskArtifacts(task);
-  const artifacts = message ? messageArtifacts(snapshot, message).map((item) => ({ ...item, taskId: target.taskId })) : delivery.current;
-  const events = snapshot?.events.filter((event) => event.taskId === target.taskId) ?? [];
+  const historical = message?.kind === "final" && !!task && !!snapshot
+    && (task.phase !== "ended" || latestFinal(snapshot, task)?.id !== message.id);
+  const resultOutcome = historical && message ? task?.finalOutcomes?.[message.id] : task?.outcome;
+  const reference = artifact && referenceAvailability(task, artifact);
   const author = artifact?.author ?? message?.author;
   const agent = snapshot?.agents.find((item) => item.id === author);
   const detailDocument = useMemo(() => buildDetailDocument(snapshot, { target }),
@@ -499,49 +532,39 @@ function ResultDetails({ snapshot, target, onClose, onOpen, onBack, connected, o
       </DetailActions>
       <Scroll>
         <div className="task-details result-details">
-          {available && <SourceArtifactLink source={task?.sourceArtifact} onOpen={onOpen} />}
-          {!available ? <p className="no-record">内容已不可用</p> : artifact ? <>
-            <Button className="result-back" onClick={onBack}><ArrowLeft size={13} /> 返回详情</Button>
+          {target.artifactId && <Button className="result-back" onClick={onBack}><ArrowLeft size={13} /> 返回详情</Button>}
+          {!available || !task || !snapshot || !detailDocument ? <p className="no-record">内容已不可用</p> : artifact ? <>
             <div className="report-heading"><h2>{artifact.name}</h2></div>
             {task?.delivery && <p>{artifact.id === task.delivery.reportArtifactId ? '冻结宿主报告' : '原始产物或历史资料；核验结论以最终宿主报告为准'} · 目标版本 {artifact.goalVersion}</p>}
             {author && <p className="report-author">{agent?.name ?? author}</p>}
-            {onReference && canReferenceArtifact(task, artifact) && <Button className="result-link" aria-label="引用到新任务"
-              onClick={() => onReference({ sourceTaskId: task!.id, artifactId: artifact.id, name: artifact.name })}>
-              引用到新任务
-            </Button>}
+            {!historical && isPublishedArtifact(task, artifact) ? <section className="publication" aria-label="成稿">
+              <h3>成稿</h3>
+              <CopyPublication document={detailDocument} />
+            </section> : !task.delivery && <p className="report-original">原始文件{artifact.revision && ` · 第 ${artifact.revision} 版`}</p>}
+            <div className="report-actions">
+              <SourceArtifactLink source={task.sourceArtifact} onOpen={onOpen} />
+              {onReference && reference === "available" && <Button className="result-link" aria-label="引用到新任务"
+                onClick={() => onReference({ sourceTaskId: task.id, artifactId: artifact.id, name: artifact.name })}>
+                引用到新任务
+              </Button>}
+              {reference === "tooLarge" && <p className="reference-limit">正文超过 32 KiB，无法引用到新任务。仍可下载原件。</p>}
+            </div>
+            <ReportComparison key={artifact.id} snapshot={snapshot} task={task} artifact={artifact} />
+            <ReportSources task={task} artifact={artifact} onOpen={onOpen} />
             {/\.(?:md|markdown)$/i.test(artifact.name)
               ? <MessageText text={artifact.content} agents={onAgent ? snapshot?.agents ?? [] : []} onAgent={onAgent ?? noAgentAction} />
               : <pre className="report-plain"><code>{artifact.content}</code></pre>}
           </> : <>
-            <h2>{task!.goal}</h2>
-            <span className="task-state">{connected ? phaseLabel(task) : "连接中断"}</span>
-            <FrozenDelivery task={task!} />
-            {message && <MessageText text={normalizeCoordinatorReportText(message.detailText ?? message.text, message.author === 'facilitator' && message.kind === 'final')} agents={onAgent ? snapshot?.agents ?? [] : []} onAgent={onAgent ?? noAgentAction} />}
-            {!message && task!.reason && <p className="task-reason">{task!.reason}</p>}
-            {!message && task!.currentArtifactIds && <h3 className="detail-section-heading">当前交付</h3>}
-            {!!artifacts.length && <Artifacts artifacts={artifacts} onOpen={(item) => onOpen({ ...target, artifactId: item.id })} />}
-            {!message && !!delivery.history.length && <details>
-              <summary>历史产物（{delivery.history.length}）</summary>
-              <Artifacts artifacts={delivery.history} onOpen={(item) => onOpen({ ...target, artifactId: item.id })} />
-            </details>}
-            {!!task!.board.length && <section className="result-evidence" aria-label="依据">
-              <h3 className="detail-section-heading">依据</h3>
-              {task!.board.map((entry) => <div className="board-entry" key={entry.id}>
-                <MessageText text={entry.text} agents={onAgent ? snapshot?.agents ?? [] : []} onAgent={onAgent ?? noAgentAction} />
-                {entry.sources.map((source) => /^https?:\/\//.test(source)
-                  ? <a href={source} key={source} target="_blank" rel="noreferrer">查看来源 <ArrowUpRight size={12} /></a>
-                  : <code key={source}>{source}</code>)}
-              </div>)}
-            </section>}
-            {!!events.length && <section className="result-events" aria-label="执行记录">
-              <h3 className="detail-section-heading">执行记录</h3>
-              {events.map((event) => <details className={`result-event ${event.kind}`} key={event.id}>
-                <summary><EventIcon event={event} /><span>{event.title}</span><time>{time(event.at)}</time></summary>
-                <pre>{event.detail || "没有附加内容"}</pre>
-              </details>)}
-            </section>}
-            {!!task!.trace.length && <details className="result-trace"><summary>调度记录</summary>
-              {task!.trace.map((trace, index) => <div className="trace-row" key={index}><span>{traceLabel[trace.event] ?? trace.event}</span><time>{time(trace.at)}</time></div>)}
+            <h2>{task.goal}</h2>
+            <span className="task-state" data-outcome={resultOutcome}>{message?.kind === "final" ? finalLabel(task, message.id, !historical)
+              : connected ? phaseLabel(task) : "连接中断"}</span>
+            {!historical && <TaskProgress task={task} agents={snapshot.agents} />}
+            <TaskResults snapshot={snapshot} task={task} message={message} historical={historical} onOpen={onOpen} onAgent={onAgent ?? noAgentAction} />
+            <RecordHeading document={detailDocument} />
+            {!message && task.reason && <p className="task-reason">{task.reason}</p>}
+            <TaskEvents snapshot={snapshot} task={task} />
+            {!!task.trace.length && <details className="result-trace"><summary>调度记录</summary>
+              {task.trace.map((trace, index) => <div className="trace-row" key={index}><span>{traceLabel[trace.event] ?? trace.event}</span><time>{time(trace.at)}</time></div>)}
             </details>}
           </>}
         </div>

@@ -245,11 +245,20 @@ export class ResilientWorkspaceUICase {
   async dismiss() {
     await this.page.keyboard.press('Escape');
   }
+  dismissedDecisions = new Set();
   async dismissFresh() {
     const roomId = await this.page.evaluate(() => localStorage.getItem('squad-room'));
-    if (roomId && this.host.service.snapshot(roomId).blockers?.some(gate => gate.status === 'open'))
-      await this.page.getByRole('button', { name: '暂时关闭处理提示', exact: true }).waitFor();
+    const gate = roomId && this.host.service.snapshot(roomId).blockers?.find(item => item.status === 'open');
+    if (!gate) return;
+    const identity = JSON.stringify([roomId, gate.taskId, gate.id, gate.version]);
+    if (this.dismissedDecisions.has(identity)) {
+      await this.page.getByRole('button', { name: `${gate.title}：${gate.question}`, exact: true }).waitFor();
+      assert.equal(await this.page.getByRole('dialog').count(), 0, 'The dismissed decision remains accessible without reopening');
+      return;
+    }
+    await this.page.getByRole('button', { name: '暂时关闭处理提示', exact: true }).waitFor();
     await this.dismiss();
+    if (gate.kind === 'decision') this.dismissedDecisions.add(identity);
   }
   async human() {
     await this.page.getByRole('button', { name: /需要你的回复：请选择当前任务的处理方式/, includeHidden: true }).waitFor();
