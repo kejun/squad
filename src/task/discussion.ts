@@ -1,4 +1,5 @@
 import { codePointLength, savedPageCodePoints } from '../saved-page.js';
+import { acceptanceCriteria } from '../delivery-acceptance.js';
 import { localPhysicalPending } from '../local-operation.js';
 import { compactMessage } from '../presentation.js';
 import { savedAcquisitions, verifiedResourceAcquisition } from '../resource-acquisition.js';
@@ -7,6 +8,7 @@ import { capabilities, discussionActive, fence } from './facts.js';
 import { hierarchicalContext, settleHierarchicalLayer, summaryTop, validShortArtifact } from './hierarchical-summary.js';
 import { mapClaimDeadline, recordMapResult } from './map-queue.js';
 import { conversationInput, intent, message, release, saveReports } from './operations.js';
+import { reviewsCollaborativePublication } from './publication-review.js';
 import { workInCleanup } from './resilience.js';
 import { beginResultAggregation, validGroupResult } from './result-aggregation.js';
 import { partitionWebRecoveryReceipts } from './tool-recovery.js';
@@ -17,6 +19,7 @@ export function discussionIntent(c: TaskContext, e: TaskEvent, kind: Intent['kin
     ? hierarchicalContext(c)
     : { goal: c.goal, board: c.board, artifacts: c.artifacts, ...conversationInput(c), roster: c.config.bots, capabilities: capabilities(c) }));
   work.discussionId = c.discussion!.id;
+  if (kind === 'discussionSummary' && reviewsCollaborativePublication(c)) work.payload.acceptanceCriteria = acceptanceCriteria(c);
   return work;
 }
 

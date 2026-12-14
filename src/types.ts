@@ -103,6 +103,17 @@ export interface ModelNetworkRetry {
 }
 export const modelOutputIssues = ['invalid_json', 'invalid_object', 'invalid_type', 'check_passed_boolean', 'check_gaps_strings', 'invalid_work_output', 'invalid_decision', 'invalid_tool_request', 'invalid_input_intent'] as const;
 export type ModelOutputIssue = typeof modelOutputIssues[number];
+export interface OutputRepairDiagnostic {
+  invalidFields: readonly string[];
+  rule?: 'publication_review_reply';
+}
+export interface PublicationRepair {
+  issue: ModelOutputIssue;
+  rule: ModelOutputIssue | 'publication_review_reply';
+  invalidFields: string[];
+  consecutiveFailures: number;
+  totalFailures: number;
+}
 export const toolFailureCodes = ['WEB_TOOL_UNSUPPORTED_RESOURCE', 'WEB_TOOL_CONFIGURATION_UNAVAILABLE', 'WEB_TOOL_UNAVAILABLE',
   'WEB_TOOL_TIMEOUT', 'WEB_TOOL_CONVERSION_FAILED', 'WEB_TOOL_HTTP_ERROR', 'WEB_TOOL_RATE_LIMITED'] as const;
 export type ToolFailureCode = typeof toolFailureCodes[number];
@@ -133,7 +144,7 @@ export interface Intent extends Fence {
   /** Settled page operations from the predecessor, available to this work as read evidence. */
   inheritedEvidencePageIds?: string[];
   /** Persisted format-repair authorization; never stores the rejected model body. */
-  outputRepair?: { count: number; issue: ModelOutputIssue; toolActionUsed?: true };
+  outputRepair?: { count: number; issue: ModelOutputIssue; toolActionUsed?: true; publication?: PublicationRepair };
   /** The independently checked criteria for this work's fixed candidate revision. */
   criteriaResults?: CriterionJudgment[];
   /** Bounded check failures, retained across recovery without rejected model text. */
@@ -159,6 +170,8 @@ export interface ReviewHandoff {
   previousFindings?: CriterionJudgment[];
 }
 export interface Candidate {
+  /** Only the host-generated download of the body. A separately supplied result.md is independent. */
+  textArtifactId?: string;
   text: string; artifactIds: string[]; goalVersion: number; summary?: string; workId?: string;
   revision?: string; requiresBoundCheck?: boolean; backgroundArtifactIds?: string[]; acceptance?: DeliveryAcceptance;
   deliveryIssue?: { code: string; detail?: string };
@@ -286,7 +299,7 @@ export type TaskEvent = Envelope & (
   | { type: 'DISCUSSION_HANDOFF' }
   | { type: 'STAGE_RESULT'; step: StageStep }
   | { type: 'INTERPRETATION_RESULT'; inputId: string; spec: InputIntentSpec }
-  | { type: 'REGENERATE_MODEL_OUTPUT'; intentId: string; issue: ModelOutputIssue }
+  | { type: 'REGENERATE_MODEL_OUTPUT'; intentId: string; issue: ModelOutputIssue; diagnostic?: OutputRepairDiagnostic }
   | { type: 'RECORD_TOOL_FAILURE'; intentId: string; requestId: string; tool: WebToolKind; code: ToolFailureCode }
   | { type: 'HELP'; requestId: string; caller: string; target: string; question: string; expected: string; refs?: string[]; requiredTools?: string[] }
   | { type: 'HELP_RESULT'; requestId: string; resultId: string; status: 'success' | 'partial' | 'failed' | 'timeout'; answer: string; summary?: string; artifactIds?: string[] }

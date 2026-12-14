@@ -2,7 +2,7 @@ import { processingWindow, workInCleanup, freezeIncomplete, adoptCleanup, taskHu
 import { cancelHostRetries } from '../host-retry.js';
 import { settleDeliveryCycle } from './delivery-cycle.js';
 import { acceptanceCriteria } from '../delivery-acceptance.js';
-import { type ArtifactDraft, type Candidate, type Intent, type TaskContext, type TaskEvent } from '../types.js';
+import { type ArtifactDraft, type Candidate, type DiscussionRound, type Intent, type TaskContext, type TaskEvent } from '../types.js';
 import { compactMessage, isLongResult } from '../presentation.js';
 import { renderSourceItems } from '../source-items.js';
 import { capabilities, completeProblem, discussionActive, fence, unresolvedInput } from './facts.js';
@@ -15,6 +15,7 @@ import { resultAggregationHandoff, submittedResultAggregation } from './result-a
 import { stageOwnerContext } from './stages.js';
 import { resourceAcquisitionProblem } from '../resource-acquisition.js';
 import { inheritClosedReadScope } from './read-progress.js';
+import { isPublicationRevision } from './publication-repair.js';
 import { awaitsPublicationReview, collaborationArtifacts, unpublishedCollaborationNotice } from './publication-review.js';
 
 export function message(c: TaskContext, e: TaskEvent, author: string, text: string, kind: TaskContext['messages'][number]['kind'], extra: Partial<TaskContext['messages'][number]> = {}, summary?: string) {
@@ -109,6 +110,23 @@ export function conversationInput(c: TaskContext) {
     ...(c.discussion && !c.discussion.stage ? { discussion: structuredClone(c.discussion) } : {}) };
 }
 
+/** Keep member evidence, but don't replay the coordinator's editorial brief after review. */
+function omitSummaryAdvice(c: TaskContext, payload: Intent['payload']) {
+  const summaries = new Set(c.intents.filter(work => work.kind === 'discussionSummary' && work.goalVersion === c.goalVersion)
+    .map(work => work.id));
+  if (!summaries.size) return;
+  if (payload.discussion) {
+    const { summary, ...materials } = payload.discussion as DiscussionRound;
+    payload.discussion = materials;
+  }
+  const files = new Set(c.artifacts.filter(file => file.workId && summaries.has(file.workId)).map(file => file.id));
+  for (const key of ['artifacts', 'artifactHistory', 'artifactIds'] as const) {
+    const entries = payload[key];
+    if (Array.isArray(entries)) payload[key] = entries.filter(entry => !files.has(typeof entry === 'string' ? entry : entry.id));
+  }
+  if (Array.isArray(payload.messages)) payload.messages = payload.messages.filter(message => !summaries.has(message.workId));
+}
+
 export function owner(c: TaskContext, e: TaskEvent, payload: Record<string, unknown> = {}) {
   if (c.stopped || taskHumanGate(c) || unresolvedInput(c) || discussionActive(c) || c.intents.some(work => localPhysicalPending(work) && !workInCleanup(c, work))) return;
   const top = summaryTop(c);
@@ -141,13 +159,27 @@ export function owner(c: TaskContext, e: TaskEvent, payload: Record<string, unkn
       board: c.board, ...artifacts, ...stage, ...assistanceInput, repeat: c.repeat, ...conversationInput(c),
       capabilities: capabilities(c), roster: c.config.bots.map(b => ({ id: b.id, name: b.name, instructions: b.instructions, tools: b.tools })) };
   const work = intent(c, e.at, 'owner', c.owner, { ...assignment, ...revision, acceptanceCriteria: acceptanceCriteria(c) });
+  if (revision) omitSummaryAdvice(c, work.payload);
   c.nextCheckAt = e.at + c.config.limits.progressIntervalMs;
   return work;
 }
 
 export function ownerWithEvidenceHandoff(c: TaskContext, e: TaskEvent, payload: Record<string, unknown>, predecessor?: Intent) {
   const previousOwner = previousEvidenceOwner(c);
-  const work = owner(c, e, payload);
+  const prior = previousOwner?.payload;
+  const handoff = prior?.publicationReviewHandoff as { candidateRevision?: string } | undefined;
+  const inputs = prior?.inputs as TaskContext['inputs'] | undefined;
+  const sameRevision = previousOwner && previousOwner.epoch === c.epoch && isPublicationRevision(previousOwner)
+    && !payload.publicationReviewHandoff && !payload.publicationRevision && !payload.continued
+    && c.candidate?.goalVersion === c.goalVersion && !!c.candidate.revision && handoff?.candidateRevision === c.candidate.revision
+    && inputs?.length === c.inputs.length && c.inputs.every((note, i) => note.applied && inputs[i]?.id === note.id);
+  const work = owner(c, e, sameRevision ? {
+    ...payload, publicationReviewHandoff: structuredClone(handoff), artifactIds: [...collaborationArtifacts(c)],
+    ...(prior?.publicationRevision === true ? { publicationRevision: true } : {}),
+  } : payload);
+  // A handoff continues the same revision, but grants no model or tool authorizations to the new work.
+  const publication = sameRevision && previousOwner.outputRepair?.publication;
+  if (work && publication) work.outputRepair = { count: 0, issue: publication.issue, publication: structuredClone(publication) };
   if (work && !work.payload.resultAggregation) inheritEvidencePages(c, work, previousOwner, predecessor);
   return work;
 }

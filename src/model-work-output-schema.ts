@@ -83,8 +83,9 @@ const schemas: Record<WorkOutput['type'], Schema> = {
 };
 
 /** Schema for final model results. The host still checks identifiers against the current work. */
-export function workOutputSchema(allowed: readonly WorkOutput['type'][], options: { manualCheck?: boolean; aggregationGroup?: boolean; evidenceCloseout?: boolean } = {}): Schema {
-  const variants = allowed.map(type => type === 'check' && options.manualCheck ? manualCheckOutput
+export function workOutputSchema(allowed: readonly WorkOutput['type'][], options: { manualCheck?: boolean; aggregationGroup?: boolean; evidenceCloseout?: boolean; edit?: Schema } = {}): Schema {
+  const variants = allowed.map(type => type === 'deliver' && options.edit ? embedded(options.edit)
+    : type === 'check' && options.manualCheck ? manualCheckOutput
     : type === 'answer' && options.aggregationGroup ? groupAnswer
     : type === 'decision' && options.evidenceCloseout ? evidenceCloseoutDecision : schemas[type]);
   const schema = variants.length === 1 ? variants[0]! : { oneOf: variants };

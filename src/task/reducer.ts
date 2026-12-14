@@ -35,6 +35,7 @@ import { activateReadProgress, beginReadFinalization, observeReadAcquisition, ob
 import { applyToolLoopEvent, retireToolLoopAdmission } from './tool-loop.js';
 import { savedEvidenceArtifactSource } from './evidence-artifact.js';
 import { awaitsPublicationReview, reviewsCollaborativePublication, submittedPublicationReview, summaryChangedFrom } from './publication-review.js';
+import { nextPublicationRepair, publicationRepairExhausted } from './publication-repair.js';
 
 function saveCliArtifact(c: TaskContext, event: TaskEvent & LocalEvent, work: Intent): TaskEvent & LocalEvent {
   if (event.type !== 'LOCAL_RESULT' && event.type !== 'LOCAL_RECONCILE' || !event.artifact || !event.result) return event;
@@ -366,7 +367,9 @@ export function reduce(original: TaskContext, e: TaskEvent): TaskContext {
       const problem = summaryOnly ? null : deliverySubmissionProblem(c, e);
       const previousReview = publicationReview ? submittedPublicationReview(c, e.workId) : undefined;
       const previous = c.candidate;
-      const reuseCandidateFiles = !!previousReview && previous?.text === e.text && previous.artifactIds.length === delivery.artifactIds.length
+      const reuseCandidateFiles = !!previousReview && !!previous
+        && (previous.text === e.text || previousReview.criteriaResults.some(item => item.status !== 'passed' && item.affectedFields?.includes('text')))
+        && previous.artifactIds.length === delivery.artifactIds.length
         && previous.artifactIds.every(id => delivery.artifactIds.includes(id));
       const { acceptance, drafts, gaps: submissionGaps, missingRequestedFiles } = deliveryPreflight(c, delivery, reuseCandidateFiles);
       const artifactIds = saveReports(c, e, '', c.owner, drafts);
@@ -377,6 +380,16 @@ export function reduce(original: TaskContext, e: TaskEvent): TaskContext {
       const references = summaryOnly ? [] : checkReferenceSources(c);
       cancelWork(c, e);
       const existingIds = delivery.artifactIds.filter(id => c.artifacts.some(a => a.id === id && a.goalVersion === c.goalVersion));
+      let textArtifactId: string | undefined;
+      if (publicationReview && !submissionGaps.length) {
+        if (!delivery.artifacts?.length && drafts.length) textArtifactId = artifactIds[0];
+        else if (previousReview && previous?.textArtifactId) {
+          const copy = previous.textArtifactId;
+          if (existingIds.includes(copy) && previous.text === e.text) textArtifactId = copy;
+          else textArtifactId = artifactIds[drafts.findIndex(draft => draft.replacesArtifactId === copy && draft.content === e.text
+            && draft.name === 'result.md' && !draft.sourceItems)];
+        }
+      }
       const submissionNote = !summaryOnly && submissionGaps.length
         ? '\n\n交付时尚缺少：\n' + submissionGaps.map(gap => `- ${deliveryGapMessage(gap.reason)}`).join('\n') : '';
       const deliveryFindings = summaryOnly ? [
@@ -384,6 +397,7 @@ export function reduce(original: TaskContext, e: TaskEvent): TaskContext {
         ...(e.deliveryFindings ?? []),
       ] : [];
       c.candidate = { text: e.text + submissionNote, artifactIds: [...new Set([...existingIds, ...artifactIds])], goalVersion: c.goalVersion,
+        ...(textArtifactId ? { textArtifactId } : {}),
         revision: acceptance.revision, ...(delivery.backgroundArtifactIds?.length ? { backgroundArtifactIds: [...new Set(delivery.backgroundArtifactIds)] } : {}),
         ...(deliveryFindings.length ? { deliveryFindings } : {}),
         ...(e.summary === undefined ? {} : { summary: e.summary }), ...(e.workId ? { workId: e.workId } : {}), acceptance };
@@ -593,7 +607,7 @@ export function reduce(original: TaskContext, e: TaskEvent): TaskContext {
         ? mapDeadline : Math.min(mapDeadline, e.at + c.config.limits.workTimeoutMs);
       // Legacy work receives trusted identity in the same pure transition as its claim.
       if (work.kind === 'facilitator' && work.payload.owner === undefined) work.payload.owner = c.owner;
-      if (work.kind === 'owner') work.payload.acceptanceCriteria ??= acceptanceCriteria(c);
+      if (work.kind === 'owner' || work.kind === 'discussionSummary' && reviewsCollaborativePublication(c)) work.payload.acceptanceCriteria ??= acceptanceCriteria(c);
       work.localSkills = [...(work.localSkills ?? []).filter(s => !c.localSkillVersions?.some(p => p.skillId === s.skillId)), ...(c.localSkillVersions ?? [])];
       const previousRequests = work.requestCount;
       work.status = 'inflight'; work.attempt++;
@@ -625,9 +639,18 @@ export function reduce(original: TaskContext, e: TaskEvent): TaskContext {
     }
     case 'REGENERATE_MODEL_OUTPUT': {
       const work = c.intents.find(i => i.id === e.intentId)!;
-      c.usage.retries++;
-      work.outputRepair = { count: (work.outputRepair?.count ?? 0) + 1, issue: e.issue,
+      const publication = nextPublicationRepair(work, e);
+      const exhausted = publicationRepairExhausted(publication);
+      work.outputRepair = { count: (work.outputRepair?.count ?? 0) + (exhausted ? 0 : 1), issue: e.issue,
+        ...(publication ? { publication } : {}),
         ...(e.issue === 'invalid_tool_request' || work.outputRepair?.toolActionUsed ? { toolActionUsed: true } : {}) };
+      if (exhausted) {
+        release(c, work.id);
+        finishIncompleteDelivery(c, e, '修订稿多次校验失败，已停止自动纠错。', 'PUBLICATION_REPAIR_EXHAUSTED');
+        reject(c, 'PUBLICATION_REPAIR_EXHAUSTED');
+        break;
+      }
+      c.usage.retries++;
       c.trace.push({ event: 'MODEL_OUTPUT_REPAIR', at: e.at, detail: JSON.stringify({ intentId: work.id, issue: e.issue, count: work.outputRepair.count }) });
       break;
     }

@@ -17,6 +17,7 @@ import { canReuseReadPrerequisiteClaim, readPrerequisiteEventProblem } from './r
 import { readPrerequisiteClaimProblem } from './read-prerequisite-scheduling.js';
 import { readFinalizationReason } from './read-progress.js';
 import { toolLoopEventProblem } from './tool-loop.js';
+import { isPublicationRevision } from './publication-repair.js';
 import { stageEventProblem } from './stages.js';
 
 export function permissionProblem(c: TaskContext, e: TaskEvent): string | null {
@@ -154,6 +155,10 @@ export function permissionProblem(c: TaskContext, e: TaskEvent): string | null {
       if (!['interpretation', 'owner', 'assistance', 'facilitator', 'discussionSummary', 'check'].includes(i.kind) || i.replay === 'unsafe') return 'OUTPUT_REPAIR_NOT_ALLOWED';
       if (i.epoch !== c.epoch || i.goalVersion !== c.goalVersion) return 'STALE_WORK';
       if (!modelOutputIssues.includes(e.issue)) return 'INVALID_OUTPUT_ISSUE';
+      if (isPublicationRevision(i)) {
+        if (localUnsettled(i)) return 'LOCAL_OPERATION_PENDING';
+        if (taskHumanGate(c)) return 'HUMAN_GATE_REQUIRED';
+      }
       if (windowExpired(c, e.at)) return 'WINDOW_EXPIRED';
       if (i.deadline !== null && e.at >= i.deadline) return 'WORK_EXPIRED';
       if (readFinalizationReason(i, e.at)) return 'READ_FINALIZATION_REQUIRED';

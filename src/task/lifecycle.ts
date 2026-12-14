@@ -89,7 +89,10 @@ export const taskLifecycle = {
     CLAIM: [{ guard: 'claimDiscussion', actions: 'apply' }, { guard: 'claimCancel', actions: 'apply' }],
     WORK_FAILED: [{ guard: 'windowFailed', target: '.waitingHuman', actions: 'apply' }, { guard: 'approvalBlockedFailure', target: '.waitingHuman', actions: 'apply' }, { guard: 'failedDiscussion', actions: 'apply' }],
     CONSUME: { guard: 'valid', actions: 'apply' },
-    REGENERATE_MODEL_OUTPUT: { guard: 'valid', actions: 'apply' },
+    REGENERATE_MODEL_OUTPUT: [
+      { guard: 'publicationRepairExhausted', target: '.ended', actions: 'apply' },
+      { guard: 'valid', actions: 'apply' },
+    ],
     RECORD_TOOL_FAILURE: [{ guard: 'valid', actions: 'apply' }, { actions: 'reject' }],
     SETTLE: { guard: 'valid', actions: 'apply' },
     RECOVER: [{ guard: 'recoverStopped', target: '.ended', actions: 'apply' }, { guard: 'recoverIncompatible', target: '.waitingHuman', actions: 'apply' }, { guard: 'activeWindowExpired', target: '.waitingHuman', actions: 'apply' }, { guard: 'hasTaskHumanGate', target: '.waitingHuman', actions: 'apply' }, { guard: 'recoveredCheckExhausted', target: '.ended', actions: 'apply' }, { guard: 'recoveredSafe', actions: 'apply' }, { target: '.waitingHuman', actions: 'apply' }],

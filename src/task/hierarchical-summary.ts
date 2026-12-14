@@ -1,4 +1,5 @@
 import { codePointLength, savedPageCodePoints } from '../saved-page.js';
+import { publicationCriteria } from '../delivery-acceptance.js';
 import type { Artifact, DiscussionRound, Intent, SummaryLayer, TaskContext, TaskEvent } from '../types.js';
 import { documentIdentity } from './delivery.js';
 import { capabilities, discussionActive, fence } from './facts.js';
@@ -75,7 +76,7 @@ export function summaryTop(c: TaskContext): Artifact | undefined {
 export function hierarchicalContext(c: TaskContext, batch?: readonly ArtifactIndex[]) {
   return {
     hierarchicalSummary: true,
-    ...(batch ? { goal: { text: c.goal.text }, acceptanceCriteria: [] }
+    ...(batch ? { goal: { text: c.goal.text }, acceptanceCriteria: publicationCriteria(c) }
       : { goal: c.goal, inputIntents: (c.inputAnalyses ?? []).filter(input => input.status === 'resolved') }),
     roster: c.config.bots.map(bot => ({ id: bot.id, name: bot.name, instructions: bot.instructions, tools: bot.tools })),
     capabilities: capabilities(c),

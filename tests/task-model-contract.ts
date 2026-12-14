@@ -164,7 +164,7 @@ function beforeResilienceEvidence(actual: DebugEvidence, label: string, salvage:
   const inserted = new Set(['windowFailed', 'activeWindowExpired', 'gateReplyExpired', 'recoverIncompatible', 'businessBlockedByHuman',
     'approvalBlockedFailure', 'approvalDecisionEnds', 'directHumanResponseExpired', 'humanDecisionExpired', 'recoverStopped',
     'hasTaskHumanGate', 'logicalStopped', 'safeFailureRetry', 'ownerWebRecoveryBudgetExhausted', 'ownerWebRecoveryExhausted',
-    'stageHandoffExhausted']);
+    'stageHandoffExhausted', 'publicationRepairExhausted']);
   const evaluations = actual.evaluations.flatMap(row => {
     if (row.source === 'waitingHuman' && ['CONSUME', 'LOCAL_REQUEST'].includes(row.event)) {
       assert.equal(row.passed, false, `${label}: approval advance changes this frozen trace`); return [];
@@ -181,6 +181,7 @@ function beforeResilienceEvidence(actual: DebugEvidence, label: string, salvage:
     }
     if (row.guard && inserted.has(row.guard)) { assert.equal(row.passed, false, `${label}: new guard changes this frozen trace`); return []; }
     const parts = row.ruleId.split(':'); let order = Number(parts.at(-1));
+    if (row.source === '*' && row.event === 'REGENERATE_MODEL_OUTPUT') order--;
     if (row.source === 'running' && row.event === 'WORK_FAILED' && order >= 5) order -= 2;
     if (row.source === 'running' && row.event === 'DELIVER' || row.source === 'coordinating' && row.event === 'COORDINATE'
       || row.source === 'checking' && ['CHECK_RESULT', 'SETTLE'].includes(row.event)) order--;
@@ -595,7 +596,8 @@ export function verifyLegacyDiagnostics() {
       return rule.id === '*:@always:1' ? [rule, ...hostRetryAlwaysRules] : [rule];
     }).flatMap(rule => rule.source === '*' && rule.event === '@always'
       ? [...(rule.order === 0 ? lifecycleRules : []), { ...rule, id: shiftedGlobal(rule.id), order: rule.order + 2 }] : [rule])
-    .flatMap(rule => rule.id === '*:REGENERATE_MODEL_OUTPUT:0' ? [rule, ...toolFailureRules] : [rule]);
+    .flatMap(rule => rule.id === '*:REGENERATE_MODEL_OUTPUT:0'
+      ? [...rules('*', 'REGENERATE_MODEL_OUTPUT', [['publicationRepairExhausted', 'ended'], ['valid', null]]), ...toolFailureRules] : [rule]);
   const extended = resilienceTransitions(transitions)
     .flatMap(rule => {
       if (rule.id === '*:RECORD_ACQUISITION:1') return [rule, ...modelNetworkRules];

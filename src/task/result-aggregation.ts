@@ -1,6 +1,6 @@
 import { localEnabled } from '../local-operation.js';
 import { hostRetryReservation } from '../host-retry.js';
-import { acceptanceCriteria, type AcceptanceCriterion } from '../delivery-acceptance.js';
+import { acceptanceCriteria, publicationCriteria, type AcceptanceCriterion } from '../delivery-acceptance.js';
 import { resolveModel } from '../model-config.js';
 import { compactMessage } from '../presentation.js';
 import { codePointLength, savedPageCodePoints } from '../saved-page.js';
@@ -69,6 +69,7 @@ function originalPartitions(c: TaskContext, round: DiscussionRound) {
 }
 
 function groupSources(c: TaskContext, round: DiscussionRound, eventId: string): Material[] {
+  const shared = publicationCriteria(c);
   return (round.mapReduce!.queue ?? []).flatMap((part, index) => {
     if (part.status !== 'succeeded' && part.status !== 'partial') return [];
     const result = round.results.find((item): item is Result & { id: string } => !!item.id && item.id === part.resultRef);
@@ -84,7 +85,7 @@ function groupSources(c: TaskContext, round: DiscussionRound, eventId: string): 
     if (!artifacts.length) return [];
     const source = { resultRef: result.id, artifactIds: artifacts.map(item => item.id) };
     const descriptionBytes = bytes(sourceDescription(round, source));
-    return [{ source, target: result.target, ...(textDraft ? { textDraft } : {}), criteria: partitionAcceptanceCriteria(round, part.partitionId),
+    return [{ source, target: result.target, ...(textDraft ? { textDraft } : {}), criteria: [...partitionAcceptanceCriteria(round, part.partitionId), ...shared],
       bodyBytes: bytes(artifacts.map(item => item.content)),
       inlineBytes: descriptionBytes + bytes(materialArtifacts(artifacts, true)),
       indexBytes: descriptionBytes + bytes(materialArtifacts(artifacts, false)),
@@ -167,7 +168,8 @@ export function aggregationGroupPayload(c: TaskContext, group: ResultAggregation
   const artifactIds = new Set(group.sources.flatMap(source => source.artifactIds));
   const artifacts = c.artifacts.filter(item => artifactIds.has(item.id));
   const sources = group.sources.map(source => sourceDescription(round, source));
-  const acceptanceCriteria = groupCriteria(sources.flatMap(source => source.partitionId ? partitionAcceptanceCriteria(round, source.partitionId) : []));
+  const scoped = sources.flatMap(source => source.partitionId ? partitionAcceptanceCriteria(round, source.partitionId) : []);
+  const acceptanceCriteria = groupCriteria([...scoped, ...publicationCriteria(c)]);
   return { ...groupTaskMaterial(c, round), resultAggregation: 'group', sources, acceptanceCriteria,
     artifacts: materialArtifacts(artifacts, group.inline),
     capabilities: { webSearch: false, webFetch: false, findSkills: false },

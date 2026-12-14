@@ -147,6 +147,8 @@ jobs:
         run: |
           node --import tsx tests/tool-action-repair-model-fixture.ts
           node --import tsx tests/execution-summary-model-fixture.ts
+          node --import tsx tests/publication-repair-limit-model-fixture.ts
+          node --import tsx tests/publication-edit-model-gate.ts
       - name: Verify input intent state model
         id: model_input_intent
         run: node --import tsx tests/internal-okr-model-fixture.ts
@@ -411,13 +413,14 @@ jobs:
       - name: Check complete finite domain and implementation correspondence
         id: composition_check
         run: python3 "${{ matrix.checker }}" --evidence "reports/ci-${{ matrix.slice }}"
-      - name: Check workspace read leases and aggregation budgets with Z3
+      - name: Check workspace read leases, aggregation budgets and publication repairs
         id: workspace_read_leases
         if: matrix.slice == 'local-effects'
         run: |
           python3 -m pip install --target "$RUNNER_TEMP/squad-z3" z3-solver==4.13.4.0
           PATH="$RUNNER_TEMP/squad-z3/bin:$PATH" node --import tsx specs/smt/workspace-read-leases.mjs
           PATH="$RUNNER_TEMP/squad-z3/bin:$PATH" node --import tsx specs/smt/aggregation-criteria-budget.mjs
+          PATH="$RUNNER_TEMP/squad-z3/bin:$PATH" node --import tsx specs/smt/publication-repair.mjs
       - name: Independently read back retained evidence
         id: composition_readback
         run: python3 "${{ matrix.checker }}" --verify-evidence "reports/ci-${{ matrix.slice }}"
