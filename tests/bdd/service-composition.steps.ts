@@ -3,14 +3,22 @@ import { After, Given, When, Then } from '@cucumber/cucumber';
 import { CompositionProcess } from '../web-composition-browser.js';
 import type { SpecWorld } from './steps.js';
 
-const cases = new WeakMap<SpecWorld, CompositionProcess>();
-const fixture = (world: SpecWorld) => { const current = cases.get(world); assert(current); return current; };
-const timeout = { timeout: 125_000 };
-async function start(world: SpecWorld, scenario: string, variant = '') {
-  const test = await CompositionProcess.start(scenario, variant, 'tests/service-composition-driver.mjs', ['./tests/service-composition-fault-loader.mjs', 'tsx']);
-  cases.set(world, test); await test.step('prepare');
+const cases = new WeakMap<SpecWorld, CompositionProcess[]>();
+function fixture(world: SpecWorld) {
+  const runs = cases.get(world);
+  assert(runs);
+  return { step: (command: string) => Promise.all(runs.map(test => test.step(command))) };
 }
-After(timeout, async function (this: SpecWorld) { await cases.get(this)?.close(); });
+const timeout = { timeout: 125_000 };
+async function start(world: SpecWorld, scenario: string) {
+  const runs: CompositionProcess[] = [];
+  cases.set(world, runs);
+  for (const variant of scenario === 'BT_K07' ? ['', 'pi-durable'] : ['']) {
+    runs.push(await CompositionProcess.start(scenario, variant, 'tests/service-composition-driver.mjs', ['./tests/service-composition-fault-loader.mjs', 'tsx']));
+  }
+  await fixture(world).step('prepare');
+}
+After(timeout, async function (this: SpecWorld) { await Promise.all((cases.get(this) ?? []).map(test => test.close())); });
 Given('真实数据库有两个待核对的本地操作且启动正等待第一条核对', timeout, async function (this: SpecWorld) { await start(this, 'BT_K03'); });
 When('用户关闭服务后第一条核对返回', timeout, async function (this: SpecWorld) { await fixture(this).step('act'); });
 Then('服务应完成关闭且不能发起第二条核对或新的模型请求', timeout, async function (this: SpecWorld) { await fixture(this).step('scope'); });

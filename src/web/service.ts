@@ -1,3 +1,5 @@
+import type { PiDurableHost } from '../pi-durable.js';
+import { reconcileUncertainTools, type ToolReceiptQuery } from '../pi-reconciliation.js';
 import { publicationIds } from '../task/delivery.js';
 import { initialTransition, transition } from 'xstate';
 import { serviceLifecycleMachine } from './service-lifecycle.js';
@@ -135,6 +137,8 @@ export class WebService {
   private readonly db: DatabaseSync;
   private readonly store: SqliteStore;
   private readonly adapter: WorkAdapter;
+  private pi?: PiDurableHost;
+  get piDurableHost() { return this.pi; }
   private readonly runners = new Map<string, WorkRunner>();
   private readonly running = new Map<string, { roomId: string; taskId: string; job: Promise<void> }>();
   private readonly cancellationJobs = new Map<string, { roomId: string; taskId: string; job: Promise<void> }>();
@@ -164,6 +168,7 @@ export class WebService {
     readonly debugEnabled = false,
     private readonly localRuntime?: LocalRuntime,
     measurementIdentity?: MeasurementIdentity,
+    private readonly backend?: { piDurable: true; queryReceipt?: ToolReceiptQuery },
   ) {
     this.measurement = measurementRun(config, measurementIdentity);
     // Web projections and task/deletion transactions share one database even for
@@ -218,14 +223,14 @@ export class WebService {
         return this.localRuntime.cleanupRoom(claim, signal);
       },
       filesGone: (inventory, force) => this.localRuntime ? this.localRuntime.verifyRoomCleanup(inventory, force) : Promise.resolve(inventory.assets.length === 0 && inventory.sessions.length === 0),
-      retire: roomId => { this.runners.get(roomId)?.abortExecutions(roomId); this.retiredRooms.add(roomId); this.roomStatuses.delete(roomId); this.debugJournal?.removeRoom(roomId); this.runners.get(roomId)?.detachExecutions(); this.runners.delete(roomId); this.failedRooms.delete(roomId); },
+      retire: roomId => { this.pi?.unbindRoom(roomId); this.runners.get(roomId)?.abortExecutions(roomId); this.retiredRooms.add(roomId); this.roomStatuses.delete(roomId); this.debugJournal?.removeRoom(roomId); this.runners.get(roomId)?.detachExecutions(); this.runners.delete(roomId); this.failedRooms.delete(roomId); },
       erased: (_roomId, keys) => { for (const key of new Set(['resources', ...keys])) this.localRuntime?.notifyWorkspace(key); },
       projectionsGone: roomId => !this.runners.has(roomId) && !this.failedRooms.has(roomId) && !(this.debugJournal?.read(roomId).records.length),
       failed: roomId => { this.hostFault = true; this.hostError(roomId, new Error('DELETION_STORAGE_FAULT')); },
     });
     this.deletions.resume();
-    if (localRuntime) {
-      this.startup = this.recoverLocal().then(() => {
+    if (localRuntime || backend) {
+      this.startup = this.recoverHost(path).then(() => {
         this.advanceLifecycle('RECOVERED');
         if (this.initialized) for (const room of this.roomRecords()) this.kick(room.id);
       }).catch(error => {
@@ -269,9 +274,36 @@ export class WebService {
     return { healthy: this.initialized && !this.closing && !this.hostFault && this.engine.healthy,
       hostId: process.env.SQUAD_SUPERVISION_ID ?? null };
   }
+  private async recoverHost(path: string): Promise<void> {
+    if (this.backend) {
+      if (!path || path === ':memory:') throw new Error('Pi Durable requires a file-backed WEB_DATABASE');
+      const { PiDurableHost } = await import('../pi-durable.js');
+      if (this.closing) return;
+      const host = await PiDurableHost.open(path + '.pi.sqlite', this.engine, room => this.runner(room), {
+        canDispatch: room => !this.closing && !this.retiredRooms.has(room) && !this.failedRooms.has(room),
+        onRoomError: (room, error) => this.hostError(room, error),
+        onWake: room => this.kick(room),
+        onRecoveredProgress: room => this.kick(room),
+        onFault: () => { this.hostFault = true; },
+      });
+      if (this.closing) { await host.close(); return; }
+      this.pi = host;
+    }
+    await this.recoverLocal();
+    if (!this.pi || this.closing) return;
+    for (const room of this.roomRecords()) {
+      if (room.deletion) continue;
+      await reconcileUncertainTools(this.engine, room.id, this.backend?.queryReceipt);
+      if (this.closing) return;
+      this.pi.bindRoom(room.id);
+    }
+    this.pi.resume();
+  }
+
   private async recoverLocal(): Promise<void> {
     const rooms = this.roomRecords().filter(room => !room.deletion);
     for (const room of rooms) { if (this.closing) return; this.engine.recover(room.id); }
+    if (!this.localRuntime) return;
     for (const room of rooms) {
       for (const { context } of this.engine.viewTasks(room.id)) {
         const taskId = context.taskId;
@@ -483,10 +515,31 @@ export class WebService {
       (workspaceId, owner, requests) => this.store.resourceBlockers(workspaceId, owner, requests));
     return this.localRuntime ? this.localRuntime.clean(view) : view;
   }
+  private requestCosts(roomId: string) {
+    // Transport starts with no known charge. Pair each provider report only with
+    // its physical attempt, including across restarts, without exposing raw telemetry.
+    const costs = new Map<string, (number | null)[]>();
+    const rows = this.db.prepare(`SELECT taskId,
+        CASE WHEN count(*) FILTER (WHERE title='model.usage') = 1
+          THEN max(json_extract(detail,'$.observation.usage.openRouterCredits')) END AS credits
+      FROM web_events
+      WHERE roomId=? AND kind='measurement' AND title IN ('model.transport','model.usage') AND json_valid(detail)
+      GROUP BY taskId, workId, json_extract(detail,'$.run.runId','$.attempt','$.observation.requestId')
+      ORDER BY min(id)`);
+    for (const { taskId, credits } of rows.iterate(roomId)) {
+      const id = String(taskId);
+      const requests = costs.get(id) ?? [];
+      requests.push(typeof credits === 'number' ? credits : null);
+      costs.set(id, requests);
+    }
+    return costs;
+  }
+
   snapshot(roomId: string): RoomSnapshot {
     const room = this.room(roomId);
     const stored = this.store.read(roomId);
     const tasks: WebTask[] = [];
+    const costs = this.requestCosts(roomId);
     const works: WebWork[] = [];
     const hostApprovals: WebHostApproval[] = [];
     const hostSessions: { taskId: string; grantId: string; host: string; account: string }[] = [];
@@ -559,6 +612,7 @@ export class WebService {
         outcome: c.outcome,
         reason: c.reason,
         usage: { ordinary: c.usage.ordinary, checks: c.usage.checks },
+        openRouterCreditsByRequest: costs.get(taskId) ?? [],
         limits: {
           ordinary: c.config.limits.ordinary,
           checks: c.config.limits.checks,
@@ -1103,18 +1157,25 @@ export class WebService {
       this.startTurn();
     });
   }
+  private scheduleWake(roomId: string) {
+    if (!this.pi?.healthy) return;
+    const at = this.engine.nextWake(roomId);
+    if (at !== null && at > Date.now()) void this.pi.schedule(roomId, at).catch(error => this.hostError(roomId, error));
+  }
   private kick(roomId: string) {
-    if (this.closing || !this.initialized) return;
+    if (this.closing || !this.initialized || this.retiredRooms.has(roomId)) return;
+    this.scheduleWake(roomId);
     this.enqueueTasks(this.store.scheduledTasks(Date.now(), roomId));
     this.startTurn();
   }
   private dispatchTask({ roomId, taskId, wakeAt, maintenance }: ScheduledTask) {
-    if (this.closing || this.failedRooms.has(roomId) || this.retiredRooms.has(roomId)) return;
+    if (this.closing || this.failedRooms.has(roomId) || this.retiredRooms.has(roomId) || (this.pi && !this.pi.healthy)) return;
     const deletion = this.engine.roomDeletion(roomId);
     if (deletion && deletion.value !== 'idle') return;
     if (wakeAt !== null && wakeAt <= Date.now() || maintenance) {
       this.scheduleCleanup(roomId, taskId);
       this.engine.serviceTask(roomId, taskId, !!maintenance);
+      this.scheduleWake(roomId);
     }
     if (this.engine.flushResults(roomId, taskId)) { this.kick(roomId); return; }
     for (const work of this.engine.pending(roomId, taskId)) {
@@ -1123,8 +1184,14 @@ export class WebService {
       let progressed = false;
       // The machine supplies eligibility; the transactional claim still checks every lock and budget.
       const job = Promise.resolve()
-        .then(() => this.closing ? false : this.runner(roomId).runOne(roomId, taskId, work.id))
-        .then(value => { progressed = value; })
+        .then(() => this.closing ? false : this.pi
+          ? this.pi.runOne(roomId, taskId, work.id)
+          : this.runner(roomId).runOne(roomId, taskId, work.id))
+        .then(async value => {
+          progressed = value;
+          if (this.pi && work.kind === 'tool' && this.backend?.queryReceipt && !this.closing)
+            await reconcileUncertainTools(this.engine, roomId, this.backend.queryReceipt);
+        })
         .catch((error) => this.hostError(roomId, error))
         .finally(() => {
           this.running.delete(key);
@@ -1148,7 +1215,15 @@ export class WebService {
     await this.deletions.close(grace);
     await this.bounded(this.startup.catch(() => {}), grace);
     try {
-      await this.stopRunning();
+      try { await this.stopRunning(); }
+      finally {
+        // STOP can fail on a broken store. Pi joins running tasks on close,
+        // so even this path must detach the runners before waiting for Pi.
+        for (const runner of this.runners.values()) runner.detachExecutions();
+        const jobs = [...this.running.values(), ...this.cancellationJobs.values()].map(work => work.job);
+        await this.bounded(Promise.allSettled([...jobs, ...this.cleanupJobs.values()]), 100);
+        await this.pi?.close();
+      }
     } finally {
       this.storageClosed = true;
       try { this.db.close(); }
@@ -1186,8 +1261,6 @@ export class WebService {
       this.engine.send(room.id, taskId, { type: 'RECOVER', id: randomUUID(), at: Date.now(), config: this.config });
       this.engine.send(room.id, taskId, { type: 'SUPERVISE', id: randomUUID(), at: Date.now(), trigger: 'recover' });
     }
-    for (const runner of this.runners.values()) runner.detachExecutions();
-    await this.bounded(Promise.allSettled([...this.running.values(), ...this.cancellationJobs.values()].map(work => work.job).concat([...this.cleanupJobs.values()])), 100);
   }
   private async bounded<T>(promise: Promise<T>, timeoutMs: number): Promise<T | undefined> {
     let timer: ReturnType<typeof hostTimeout> | undefined;

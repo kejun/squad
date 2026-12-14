@@ -26,6 +26,15 @@
   outline: 2px solid #547b69;
   outline-offset: 3px;
 }
+.model-fees {
+  color: #52615a;
+  font-size: 14px;
+  line-height: 1.6;
+  margin-bottom: 17px;
+}
+.model-fees .task-info { margin-bottom: 4px; }
+.model-fees ol { padding-left: 24px; font-variant-numeric: tabular-nums; }
+.model-fees p { margin-top: 4px; }
 .publication,
 .task-record-heading,
 .report-actions {

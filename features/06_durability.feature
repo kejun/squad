@@ -1,6 +1,7 @@
 # language: zh-CN
-@v0_4 @durability @req_06 @req_07 @req_08 @requires_pi_durable
+@v0_4 @durability @req_06 @req_07 @req_08
 功能: 故障恢复、结果去重与执行隔离
+  # 通过真实 Pi Durable 运行，业务提交及恢复仍须通过 TeamEngine 的持久授权。
   重新打开持久状态后，每个活动任务仍有可落实的下一步。
 
   背景:
@@ -59,7 +60,7 @@
       | 推进提交之前                 | 未消费   | 等待 R1          |
       | 推进提交之后但确认返回之前   | 已消费   | 已保存可执行动作 |
 
-  @BT_D07
+  @BT_D07 @real_browser
   场景: 刷新网页不取消后端执行
     假如 "T1"正在后端运行
     当 用户关闭网页后重新进入同一个群

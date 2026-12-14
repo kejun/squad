@@ -103,6 +103,15 @@ function eventSections(events: ExecutionEvent[]): string[] {
   return events.length ? ["## 执行记录", ...events.map((event) =>
     `### ${line(event.title)}\n\n时间：${stamp(event.at)}\n\n${fence(event.detail || "没有附加内容")}`)] : [];
 }
+export function requestFees(task: WebTask) {
+  const credits = task.openRouterCreditsByRequest ?? [];
+  const known = credits.filter(value => value !== null).length;
+  const items = credits.map(value => value === null ? "未知" : `${value} OpenRouter 点数`);
+  const summary = !known ? "未知" : items.length === 1 ? `已报告 1 笔 · ${items[0]}`
+    : known === items.length ? `已报告 ${known} 笔` : `${known} 笔已报告 · ${items.length - known} 笔未知`;
+  const note = "仅列出已记录的请求，实际扣费以提供方账单为准。停止任务不会撤销已发请求产生的费用。";
+  return { summary, items, note };
+}
 function taskSections(snapshot: RoomSnapshot, task: WebTask, message?: Message): string[] {
   const artifacts = message
     ? task.artifacts.filter((artifact) => message.artifactIds?.includes(artifact.id))
@@ -111,10 +120,13 @@ function taskSections(snapshot: RoomSnapshot, task: WebTask, message?: Message):
   const outcome = message?.kind === "final" && task.finalOutcomes?.[message.id];
   const status = outcome ? outcomeLabels[outcome] : historical ? "历史结果" : taskStatus(task);
   const result = message ?? (task.phase === "ended" ? latestFinal(snapshot, task) : undefined);
+  const fees = requestFees(task);
+  const breakdown = fees.items.length > 1 ? "\n\n" + fees.items.map((item, i) => `${i + 1}. ${item}`).join("\n") : "";
   return [
     `# ${message ? "消息详情" : "任务详情"}`,
     `## 目标\n\n${task.goal}`,
     `- 群聊：${line(snapshot.room.title)}\n- 任务：${line(task.id)}\n- 状态：${status}\n- 负责人：${line(nameOf(snapshot, task.owner))}\n- 执行请求：${task.usage.ordinary} / ${task.limits.ordinary}${task.deliveryReport !== "summary" ? `\n- 交付检查：${task.usage.checks} / ${task.limits.checks}` : ""}`,
+    ...(!historical ? [`## 模型费用 · ${fees.summary}\n\n${fees.note}${breakdown}`] : []),
     ...(result ? [`## ${historical ? "历史结果" : "结果"}\n\n作者：${line(nameOf(snapshot, result.author))}\n\n${result.detailText ?? result.text}`] : []),
     ...(!historical && task.reason ? [`## 任务说明\n\n${task.reason}`] : []),
     ...(task.inputAnalyses?.length ? ["## 输入理解", ...task.inputAnalyses.map(input =>

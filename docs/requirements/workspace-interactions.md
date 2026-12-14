@@ -58,4 +58,4 @@ done
 
 - BT_U23–U35 全部直接执行通过，其中 BT_U25–U27 使用 Chromium，其余场景按断言需要接入 DOM、服务或真实任务快照。另用 Chromium 走查月报切换到旅行任务、切群阅读、移动端待办与核检停止。使用受控模型响应，未接入真实外部模型。
 - 额外走查修正了两处验证时序。BT_U01 的停止验证等待主笔实际执行，再按同一个请求编号核对 HTTP 取消。BT_G04 按派发名单验证每位评审恰好完成一次，独立评审允许乱序返回。可用 `node .agents/skills/verify-squad/scripts/verify.mjs --feature all` 复验。
-- 在本机，默认检查遇到 Vitest 长时间缓冲输出和串行验收总时限。保留原样本、场景排除清单及超时设置，分别用 Vitest 的 `--disableConsoleIntercept` 和 Cucumber 的 `--parallel 3` 执行。597 项回归测试、2,753 个展开场景通过，`node --import tsx scripts/spec-coverage.ts` 核对通过。原有 Pi Durable 和费用展示 22 个待验收用例保持原登记，本次未增加缺口。
+- 在本机，默认检查遇到 Vitest 长时间缓冲输出和串行验收总时限。保留原样本、场景排除清单及超时设置，分别用 Vitest 的 `--disableConsoleIntercept` 和 Cucumber 的 `--parallel 3` 执行。597 项回归测试、2,753 个展开场景通过，`node --import tsx scripts/spec-coverage.ts` 核对通过。该次交互改动未增加验收缺口。当时登记的 22 个待验收用例现已纳入[持久执行和费用验收](durable-and-cost.md)。

@@ -34,7 +34,7 @@ import { MessageText } from "./MessageText";
 import type { DetailTarget } from "./ResultLinks";
 import { artifactsForAgent, referenceAvailability, messageArtifacts, taskArtifacts } from "./ResultLinks";
 import { CopyPublication, DetailActions, downloadDetailDocument, ExportRecord } from "./DetailActions";
-import { artifactDocument, buildDetailDocument, isPublishedArtifact, latestFinal, publicationText, type DetailDocument } from "./detail-document";
+import { artifactDocument, buildDetailDocument, isPublishedArtifact, latestFinal, publicationText, requestFees, type DetailDocument } from "./detail-document";
 import { ReportComparison, ReportSources, TaskSources } from "./ReportReferences";
 import { finalLabel, TaskProgress } from "./TaskProgress";
 import { HostRetryButton } from './HostRetryButton';
@@ -89,6 +89,18 @@ function EventIcon({ event }: { event: ExecutionEvent }) {
     <Circle size={9} />
   );
 }
+function ModelFees({ task }: { task: WebTask }) {
+  const { summary, items, note } = requestFees(task);
+  return <section className="model-fees" aria-label="模型费用">
+    <div className="task-info"><span>模型费用</span><strong>{summary}</strong></div>
+    {items.length > 1 && <details>
+      <summary>按请求查看（{items.length}）</summary>
+      <ol>{items.map((item, index) => <li key={index}>{item}</li>)}</ol>
+    </details>}
+    <p>{note}</p>
+  </section>;
+}
+
 export function Details({
   snapshot,
   agent,
@@ -309,6 +321,7 @@ export function Details({
                     {task.usage.checks} / {task.limits.checks}
                   </strong>
                 </div>}
+                <ModelFees task={task} />
                 {task.stage && <section className="task-log" aria-label="阶段进度">
                   <h3 className="detail-section-heading">{task.stage.name}</h3>
                   {task.stage.queue && <p>在途 {task.stage.queue.active} · 排队 {task.stage.queue.queued} · 已结算 {task.stage.queue.settled}</p>}
@@ -561,6 +574,7 @@ function ResultDetails({ snapshot, target, onClose, onOpen, onBack, connected, o
             {!historical && <TaskProgress task={task} agents={snapshot.agents} />}
             <TaskResults snapshot={snapshot} task={task} message={message} historical={historical} onOpen={onOpen} onAgent={onAgent ?? noAgentAction} />
             <RecordHeading document={detailDocument} />
+            {!historical && <ModelFees task={task} />}
             {!message && task.reason && <p className="task-reason">{task.reason}</p>}
             <TaskEvents snapshot={snapshot} task={task} />
             {!!task.trace.length && <details className="result-trace"><summary>调度记录</summary>

@@ -14,6 +14,10 @@ import type { WebHostApproval } from '../src/web/contracts.js';
 const binary = Buffer.from([0, 255, 128, 65, 10, 0, 32]);
 const sha = (data: Buffer) => createHash('sha256').update(data).digest('hex');
 const inputPath = '.tmp/input.bin';
+function descriptorIdentity(fd: number) {
+  const { dev, ino } = fstatSync(fd, { bigint: true });
+  return { dev, ino };
+}
 function image(): Buffer {
   const letters: Record<string, string[]> = { H: ['10001','10001','10001','11111','10001','10001','10001'],
     E: ['11111','10000','10000','11110','10000','10000','11111'], L: ['10000','10000','10000','10000','10000','10000','11111'],
@@ -35,6 +39,7 @@ export class CliStdinAcceptance {
   kind = '';
   rejected = false;
   original?: Buffer;
+  private snapshot?: ReturnType<typeof descriptorIdentity>;
   async prepareOcr() {
     this.local = await LocalFixture.create();
     this.original = image();
@@ -43,6 +48,12 @@ export class CliStdinAcceptance {
   }
   async recognize() {
     const f = this.local!;
+    const before = f.backend.before;
+    f.backend.before = input => {
+      before?.(input);
+      assert(input.stdinFd !== undefined);
+      this.snapshot = descriptorIdentity(input.stdinFd);
+    };
     f.replies.push({ type: 'invokeSkill', name: 'system.runCli', inputs: { executable: 'tesseract', args: ['stdin', 'stdout', '--psm', '7', '-l', 'eng'],
       stdin: { path: '.tmp/input.pgm' }, execution: 'sandbox' } }, { type: 'answer', text: '已识别 HELLO' });
     const work = f.h.engine.pending(f.h.room, f.h.task).find(work => work.kind === 'owner')!;
@@ -59,7 +70,12 @@ export class CliStdinAcceptance {
       .find(value => value?.type === 'tool_inventory');
     assert(inventory.actions.includes('runCli'));
     assert.equal(inventory.interfaces, undefined);
-    assert.throws(() => fstatSync(f.backend.calls[0]!.stdinFd!), { code: 'EBADF' }, 'the temporary input descriptor must close after settlement');
+    // A later open can reuse the descriptor number after the unlinked snapshot closes.
+    assert(this.snapshot);
+    let current;
+    try { current = descriptorIdentity(f.backend.calls[0]!.stdinFd!); }
+    catch (error) { assert.equal((error as NodeJS.ErrnoException).code, 'EBADF'); }
+    assert.notDeepEqual(current, this.snapshot, 'the temporary input descriptor must close after settlement');
   }
   async assertImageRetained() { assert.deepEqual(await readFile(join(this.local!.source, '.tmp/input.pgm')), this.original); }
   async prepareInvalid(kind: string) {

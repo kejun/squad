@@ -9,7 +9,7 @@ description: "验证 kejun/squad 的真实群聊网页和本地服务。用于�
 
 ## Launch
 
-在仓库根目录使用 Node.js 22.18+（22.x）或 24.11+：
+在仓库根目录使用 Node.js 22.19+（22.x）或 24.11+：
 
 ```sh
 npm ci

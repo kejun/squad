@@ -128,6 +128,8 @@ export interface WebTask {
   outcome: Outcome | null;
   reason: string;
   usage: { ordinary: number; checks: number };
+  /** One item per observed model request, including unknown charges for other providers. */
+  openRouterCreditsByRequest?: (number | null)[];
   limits: { ordinary: number; checks: number };
   artifacts: Artifact[];
   sourceArtifact?: ArtifactSourceMetadata;

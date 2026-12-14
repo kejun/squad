@@ -182,13 +182,25 @@ async function capture(name) {
   try {
     await cdp.send('DOM.enable');
     await cdp.send('CSS.enable');
-    const { root: document } = await cdp.send('DOM.getDocument');
-    const { nodeId } = await cdp.send('DOM.querySelector', { nodeId: document.nodeId, selector: '.message-text, .welcome h2' });
+    const fontNode = async () => {
+      const { root } = await cdp.send('DOM.getDocument');
+      const { nodeId } = await cdp.send('DOM.querySelector', { nodeId: root.nodeId, selector: '.message-text, .welcome h2' });
+      return nodeId;
+    };
+    let nodeId = await fontNode();
     if (nodeId) {
       const samples = [], startedAt = Date.now();
-      let fonts;
+      let fonts = { fonts: [] };
       do {
-        fonts = await cdp.send('CSS.getPlatformFontsForNode', { nodeId });
+        try {
+          fonts = await cdp.send('CSS.getPlatformFontsForNode', { nodeId });
+        } catch (error) {
+          // A snapshot update can replace the welcome heading with the first message.
+          if (!String(error).includes('Could not find node with given id')) throw error;
+          await new Promise(ready => setTimeout(ready, 25));
+          nodeId = await fontNode();
+          continue;
+        }
         samples.push({ elapsedMs: Date.now() - startedAt, ...fonts });
         if (fonts.fonts.some(font => font.glyphCount > 0 && /Noto Sans CJK|WenQuanYi|Microsoft YaHei|PingFang|Source Han|Droid Sans Fallback/i.test(font.familyName))) break;
         await new Promise(ready => setTimeout(ready, 25));

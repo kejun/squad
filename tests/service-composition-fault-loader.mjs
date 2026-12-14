@@ -49,8 +49,7 @@ registerHooks({ load(url, context, nextLoad) {
     if (['drop-execution-close', 'drop-pump-dedupe', 'drop-room-failstop'].includes(mode)) source = within(source,
       '  private kick(roomId: string) {', '  close(): Promise<void> {', section => {
         if (mode === 'drop-execution-close') return change(section,
-          'this.closing ? false : this.runner(roomId).runOne(roomId, taskId, work.id)',
-          'this.runner(roomId).runOne(roomId, taskId, work.id)', edits, 'WebService.kick.executionClose');
+          'this.closing ? false : this.pi', 'this.pi', edits, 'WebService.kick.executionClose');
         if (mode === 'drop-pump-dedupe') return change(section, 'if (this.running.has(key)) continue;',
           'if (false) continue;', edits, 'WebService.kick.pumpDedupe');
         return change(section, 'this.failedRooms.has(roomId) || ', '', edits, 'WebService.kick.roomFailStop');

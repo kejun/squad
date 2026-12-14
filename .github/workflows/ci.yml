@@ -413,7 +413,7 @@ jobs:
       - name: Check complete finite domain and implementation correspondence
         id: composition_check
         run: python3 "${{ matrix.checker }}" --evidence "reports/ci-${{ matrix.slice }}"
-      - name: Check workspace read leases, aggregation budgets and publication repairs
+      - name: Check workspace read leases, aggregation budgets, publication repairs and Pi recovery
         id: workspace_read_leases
         if: matrix.slice == 'local-effects'
         run: |
@@ -421,6 +421,7 @@ jobs:
           PATH="$RUNNER_TEMP/squad-z3/bin:$PATH" node --import tsx specs/smt/workspace-read-leases.mjs
           PATH="$RUNNER_TEMP/squad-z3/bin:$PATH" node --import tsx specs/smt/aggregation-criteria-budget.mjs
           PATH="$RUNNER_TEMP/squad-z3/bin:$PATH" node --import tsx specs/smt/publication-repair.mjs
+          node --import tsx specs/tla/pi-durable.mjs
       - name: Independently read back retained evidence
         id: composition_readback
         run: python3 "${{ matrix.checker }}" --verify-evidence "reports/ci-${{ matrix.slice }}"

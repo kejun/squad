@@ -15,6 +15,7 @@ delete process.env.MODEL_API_KEY;
 process.env.MODEL_BASE_URL = 'http://127.0.0.1:1/v1'; process.env.MODEL_NAME = 'service-composition-no-provider'; process.env.MODEL_NO_AUTH = 'true';
 const hash = file => createHash('sha256').update(readFileSync(file)).digest('hex');
 const paths = ['src/web/service.ts', 'src/runner.ts', 'src/engine.ts', 'src/local-runtime.ts', 'src/task.machine.ts', 'src/task/lifecycle.ts', 'src/task/execution.machine.ts', 'src/inspector.machine.ts'];
+if (variant === 'pi-durable') paths.push('src/pi-durable.ts', 'src/pi-reconciliation.ts');
 const before = paths.map(file => ({ file, sha256: hash(file) }));
 const run = { status: 'running', scenario, variant, evidence, source: execFileSync('git', ['rev-parse', 'HEAD'], { encoding: 'utf8' }).trim(), inputs: before, node: process.version,
   mutation: process.env.SERVICE_COMPOSITION_MUTATION ?? 'observe', steps: [], completed: [], cleanup: {} };

@@ -55,6 +55,7 @@ const service = new WebService(
     ...(status?.status === 0 ? { dirty: status.stdout.length > 0 } : {}),
     ...(process.env.SQUAD_MEASUREMENT_DATASET ? { dataset: process.env.SQUAD_MEASUREMENT_DATASET } : {}),
   },
+  process.env.SQUAD_PI_DURABLE === "1" ? { piDurable: true } : undefined,
 );
 await service.ready();
 const server = createWebServer(service, resolve("dist/web"));
