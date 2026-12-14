@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
+import { Button } from "@base-ui/react/button";
 import { ArrowDownToLine, Copy, LoaderCircle, X } from "lucide-react";
 import { IconButton } from "./ui";
 import { safeDownloadName, type DetailDocument } from "./detail-document";
@@ -36,11 +37,7 @@ interface View { document: DetailDocument | null }
 interface Request { view: View }
 interface Feedback { view: View; kind: "success" | "error"; text: string }
 
-export function DetailActions({ document: value, onClose, children }: {
-  document: DetailDocument | null;
-  onClose: () => void;
-  children: ReactNode;
-}) {
+function useDetailTransfer(value: DetailDocument | null) {
   const mounted = useRef(false);
   const current = useRef<View>({ document: value });
   // Object-only snapshot polling preserves feedback. A changed document gets a
@@ -97,6 +94,39 @@ export function DetailActions({ document: value, onClose, children }: {
     }
   };
 
+  return { busy, copy, exportFile, feedback: visibleFeedback &&
+    <div className={`detail-action-feedback${visibleFeedback.kind === "error" ? " is-error" : ""}`}
+      role={visibleFeedback.kind === "error" ? "alert" : "status"} aria-live={visibleFeedback.kind === "error" ? "assertive" : "polite"}>
+      {visibleFeedback.text}
+    </div> };
+}
+
+export function CopyPublication({ document, label = "复制成稿" }: { document: DetailDocument; label?: string }) {
+  const { busy, copy, feedback } = useDetailTransfer(document);
+  return <>
+    <Button className="result-link publication-copy" aria-label={label} disabled={busy} onClick={() => { void copy(); }}>
+      {busy ? <LoaderCircle size={15} className="spin" /> : <Copy size={15} />} 复制成稿
+    </Button>
+    {feedback}
+  </>;
+}
+
+export function ExportRecord({ document }: { document: DetailDocument }) {
+  const { exportFile, feedback } = useDetailTransfer(document);
+  return <>
+    <Button className="result-link" aria-label="导出任务记录" onClick={exportFile}>
+      <ArrowDownToLine size={15} /> 导出任务记录
+    </Button>
+    {feedback}
+  </>;
+}
+
+export function DetailActions({ document: value, onClose, children }: {
+  document: DetailDocument | null;
+  onClose: () => void;
+  children: ReactNode;
+}) {
+  const { busy, copy, exportFile, feedback } = useDetailTransfer(value);
   return <>
     <header className="details-header">
       {children}
@@ -110,9 +140,6 @@ export function DetailActions({ document: value, onClose, children }: {
         <IconButton label="关闭详情" onClick={onClose}><X size={17} /></IconButton>
       </div>
     </header>
-    {visibleFeedback && <div className={`detail-action-feedback${visibleFeedback.kind === "error" ? " is-error" : ""}`}
-      role={visibleFeedback.kind === "error" ? "alert" : "status"} aria-live={visibleFeedback.kind === "error" ? "assertive" : "polite"}>
-      {visibleFeedback.text}
-    </div>}
+    {feedback}
   </>;
 }

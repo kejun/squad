@@ -165,7 +165,7 @@ svg {
   justify-content: space-between;
   margin: 24px 11px 10px;
   font-size: 14px;
-  color: #969da6;
+  color: #5e6a74;
   font-weight: 500;
   letter-spacing: 0.3px;
 }
@@ -395,10 +395,10 @@ svg {
   align-items: center;
   gap: 5px;
   font-size: 14px;
-  color: #9ca6a0;
+  color: #5c6e65;
 }
 .connection-label.disconnected {
-  color: #b4876b;
+  color: #915132;
 }
 .chat-scroll {
   flex: 1;
@@ -558,6 +558,7 @@ svg {
   letter-spacing: -1px;
 }
 .composer-area {
+  container-type: inline-size;
   padding: 0 38px 22px;
   background: #fff;
 }
@@ -591,7 +592,7 @@ svg {
   scrollbar-width: thin;
 }
 .composer textarea::placeholder {
-  color: #a5adb3;
+  color: #64716c;
   font-size: 14px;
 }
 .composer textarea:disabled {
@@ -609,14 +610,14 @@ svg {
   flex-shrink: 0;
   align-items: center;
   gap: 6px;
-  color: #8c969d;
+  color: #596961;
   font-size: 14px;
   padding: 5px 2px;
   border-radius: 4px;
 }
 .mention-trigger:hover,
 .mention-trigger[aria-pressed="true"] {
-  color: #5d7868;
+  color: #335d47;
 }
 .mention-trigger[aria-pressed="true"] {
   background: #e9f2ed;
@@ -634,7 +635,7 @@ svg {
 }
 .send-hint {
   font-size: 14px;
-  color: #b1b7bd;
+  color: #626e77;
   text-align: right;
   overflow-wrap: anywhere;
 }
@@ -662,43 +663,77 @@ svg {
   color: #a2b1a8;
   background: #eaf0ec;
 }
+.task-controls {
+  display: flex;
+  align-items: center;
+  gap: 6px 10px;
+  flex-wrap: wrap;
+}
+.task-controls:not(:empty) { margin-bottom: 9px; }
+.task-controls .human-blockers { max-width: 100%; margin-bottom: 0; }
+.task-controls .host-session { flex-basis: 100%; }
 .task-status-row {
   display: flex;
-  flex-wrap: wrap;
+  flex: 1 1 238px;
   align-items: center;
-  margin: 0 1px 10px;
-  gap: 8px;
+  gap: 10px;
   min-width: 0;
 }
 .task-status-button {
   display: flex;
   align-items: center;
   gap: 7px;
-  text-align: left;
-  padding: 5px 0;
-  font-size: 14px;
+  flex: 0 1 auto;
   min-width: 0;
+  min-height: 36px;
+  padding: 6px 8px;
+  text-align: left;
+  font-size: 14px;
+  line-height: 1.55;
+  border-radius: 8px;
+  background: #f3f7f4;
+  color: #315e4c;
+  transition: background-color .15s;
+}
+.task-status-button[data-tone="attention"] {
+  background: #fff6e8;
+  color: #804919;
+}
+.task-status-button:hover {
+  background: #e8f1eb;
+}
+.task-status-button[data-tone="attention"]:hover {
+  background: #ffefd7;
 }
 .task-status-button strong {
-  font-weight: 500;
-  white-space: nowrap;
-  color: #718276;
-}
-.task-status-button > svg {
-  color: #a7b0aa;
+  font-weight: 600;
   flex-shrink: 0;
 }
-.task-status-icon {
-  color: #87968b;
+.task-status-icon,
+.task-status-button > svg {
+  flex-shrink: 0;
   display: inline-flex;
+}
+.task-status-copy {
+  display: flex;
+  align-items: baseline;
+  min-width: 0;
+  gap: 7px;
 }
 .status-summary {
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
-  max-width: 260px;
-  color: #a2aaa5;
-  font-size: 14px;
+  color: #4c5c56;
+  min-width: 0;
+  max-width: 46ch;
+  font-variant-numeric: tabular-nums;
+}
+.status-action {
+  white-space: nowrap;
+  font-weight: 550;
+  padding-left: 10px;
+  border-left: 1px solid #647a693d;
 }
 .stop-button,
 .continue-button {
@@ -706,19 +741,102 @@ svg {
   display: flex;
   align-items: center;
   gap: 5px;
-  border: 1px solid #e6e9e7;
-  border-radius: 5px;
-  padding: 5px 8px;
+  border: 1px solid #d7dfda;
+  border-radius: 7px;
+  min-height: 36px;
+  padding: 6px 10px;
   font-size: 14px;
   white-space: nowrap;
-  color: #859087;
+  color: #59645f;
 }
 .stop-button:hover {
-  color: #a26c59;
-  border-color: #d8bfb4;
+  color: #973c2c;
+  background: #fff6f4;
+  border-color: #d6aa9e;
+}
+.continue-button {
+  background: #37664f;
+  color: #fff;
+  border-color: #37664f;
 }
 .continue-button:hover {
-  background: #f0f5f1;
+  background: #29533f;
+}
+.progress-block {
+  color: #344940;
+  line-height: 1.55;
+  background: #f5f8f6;
+  border-radius: 10px;
+  padding: 14px;
+  overflow-wrap: anywhere;
+  margin: 0 0 16px;
+}
+.progress-block h3, .progress-block li {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 14px;
+  margin: 0;
+}
+.progress-block p, .progress-block summary {
+  color: #4c5c56;
+  margin: 5px 0 0;
+  font-variant-numeric: tabular-nums;
+}
+.progress-block summary {
+  cursor: pointer;
+  margin-top: 10px;
+}
+.progress-block ol {
+  padding: 0;
+  margin: 10px 0 0;
+}
+.progress-block li {
+  padding: 9px 0;
+  align-items: start;
+  color: var(--ink);
+  border-top: 1px solid #dce6df;
+}
+.progress-block li:last-child {
+  padding-bottom: 0;
+}
+.progress-block li svg {
+  flex: none;
+  margin-top: 3px;
+  color: #915525;
+}
+.progress-block li[data-state="queued"] svg { color: #68717a; }
+.progress-block li[data-state="running"] svg { color: #376d9a; }
+.progress-block li[data-state="succeeded"] svg { color: #38684d; }
+.progress-block li span {
+  display: block;
+  color: #52615a;
+}
+.progress-issue {
+  border-left: 3px solid #c78b42;
+  padding: 3px 0 3px 10px;
+  margin: 12px 0;
+  color: #79491e;
+}
+@container (max-width: 460px) {
+  .task-controls:has(.question-entry) .task-status-row { flex-basis: 211px; }
+  .task-controls:has(.question-entry) .status-action {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+}
+@container (max-width: 580px) {
+  .task-status-copy {
+    align-items: flex-start;
+    flex-direction: column;
+    gap: 1px;
+  }
+  .status-summary { max-width: 100%; }
+  .task-status-button { flex: 1; }
+  .task-status-button > svg { margin-left: auto; }
 }
 .stop-button:disabled,
 .continue-button:disabled {
@@ -998,11 +1116,12 @@ svg {
 }
 .delivery-label {
   font-size: 14px;
-  color: #71957e;
+  color: #406d54;
   display: flex;
   align-items: center;
   gap: 3px;
 }
+.delivery-label[data-complete="false"] { color: #86502c; }
 .help-label {
   font-size: 14px;
   color: #9a7ea7;
@@ -1508,7 +1627,7 @@ svg {
   align-items: center;
   gap: 6px;
   font-size: 14px;
-  color: #a3afa7;
+  color: #5b6b61;
 }
 .detail-empty {
   padding: 65px 20px;
@@ -1587,7 +1706,7 @@ svg {
   border: 1px solid #dfe8e1;
   border-radius: 5px;
   font-size: 14px;
-  color: #6b8272;
+  color: #466450;
   background: #f9fbf9;
   overflow-wrap: anywhere;
 }
@@ -1693,7 +1812,7 @@ svg {
 .task-state {
   display: inline-block;
   font-size: 14px;
-  color: #8da292;
+  color: #38634c;
   padding: 4px 7px;
   background: #edf3ee;
   border-radius: 4px;
@@ -1706,7 +1825,7 @@ svg {
   justify-content: space-between;
   margin-bottom: 17px;
   font-size: 14px;
-  color: #a3afa7;
+  color: #5b6b61;
 }
 .task-info > strong {
   font-weight: 400;
@@ -1910,9 +2029,6 @@ svg {
     padding-left: 10px;
     padding-right: 10px;
   }
-  .status-summary {
-    max-width: 160px;
-  }
   .has-details .welcome {
     padding-left: 21px;
     padding-right: 21px;
@@ -2065,9 +2181,6 @@ svg {
   .has-details .details {
     width: min(360px, 100vw);
   }
-  .status-summary {
-    max-width: 140px;
-  }
   .offline-banner,
   .config-banner {
     font-size: 14px;
@@ -2102,9 +2215,6 @@ svg {
   .send-hint,
   .has-details .send-hint {
     display: none;
-  }
-  .status-summary {
-    max-width: 85px;
   }
 }
 @media (prefers-reduced-motion: reduce) {

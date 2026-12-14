@@ -182,13 +182,25 @@ async function capture(name) {
   try {
     await cdp.send('DOM.enable');
     await cdp.send('CSS.enable');
-    const { root: document } = await cdp.send('DOM.getDocument');
-    const { nodeId } = await cdp.send('DOM.querySelector', { nodeId: document.nodeId, selector: '.message-text, .welcome h2' });
+    const fontNode = async () => {
+      const { root } = await cdp.send('DOM.getDocument');
+      const { nodeId } = await cdp.send('DOM.querySelector', { nodeId: root.nodeId, selector: '.message-text, .welcome h2' });
+      return nodeId;
+    };
+    let nodeId = await fontNode();
     if (nodeId) {
       const samples = [], startedAt = Date.now();
-      let fonts;
+      let fonts = { fonts: [] };
       do {
-        fonts = await cdp.send('CSS.getPlatformFontsForNode', { nodeId });
+        try {
+          fonts = await cdp.send('CSS.getPlatformFontsForNode', { nodeId });
+        } catch (error) {
+          // A snapshot update can replace the welcome heading with the first message.
+          if (!String(error).includes('Could not find node with given id')) throw error;
+          await new Promise(ready => setTimeout(ready, 25));
+          nodeId = await fontNode();
+          continue;
+        }
         samples.push({ elapsedMs: Date.now() - startedAt, ...fonts });
         if (fonts.fonts.some(font => font.glyphCount > 0 && /Noto Sans CJK|WenQuanYi|Microsoft YaHei|PingFang|Source Han|Droid Sans Fallback/i.test(font.familyName))) break;
         await new Promise(ready => setTimeout(ready, 25));
@@ -395,7 +407,8 @@ async function reports() {
 async function control() {
   const room = await newRoom();
   await send('VERIFY_STOP 停止后继续原任务');
-  const before = await until(() => get(`/api/rooms/${room.id}`), s => s.works.some(w => w.status === 'inflight'), 'inflight work');
+  // VERIFY_STOP holds the owner request. Interpretation can still be inflight after send.
+  const before = await running(room);
   await capture('control-inflight');
   await click('button', '停止');
   await until(() => get(`/api/rooms/${room.id}`), s => s.tasks[0]?.outcome === 'stopped', 'stopped outcome');
@@ -433,8 +446,11 @@ async function assistance() {
   await done(room, 'A');
   await send('大家都提提意见');
   const reviewed = await until(() => get(`/api/rooms/${room.id}`), s => s.tasks.length === 2 && s.tasks.at(-1)?.outcome === 'complete', 'team review');
-  assert.deepEqual(reviewed.tasks.at(-1).review.completed, ['B', 'builder-1', 'builder-2', 'builder-3']);
-  assert.equal(reviewed.tasks.at(-1).review.status, 'complete');
+  const { targets, completed, status } = reviewed.tasks.at(-1).review;
+  assert.deepEqual(targets, ['B', 'builder-1', 'builder-2', 'builder-3']);
+  // BT_G04 allows independent reviewers to finish in any order, exactly once each.
+  assert.deepEqual(completed.toSorted(), targets.toSorted());
+  assert.equal(status, 'complete');
   writeFileSync(join(evidence, 'assistance-review.snapshot.json'), JSON.stringify(reviewed, null, 2));
   await page.getByRole('log').getByText('builder-3 已核查完成', { exact: true }).waitFor();
   await capture('assistance-team-review');

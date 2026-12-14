@@ -45,12 +45,15 @@ import { ApiError, api, useWorkspace } from "./api";
 import { ResultLinks, type DetailTarget } from "./ResultLinks";
 import { PanelSeparator, usePanelLayout } from "./PanelLayout";
 import { Logo } from "./Logo";
-import { AgentAvatar, agentStatus, IconButton, phaseLabel, time } from "./ui";
+import { AgentAvatar, agentStatus, IconButton, time } from "./ui";
 import { roomList } from './room-list';
+import { useRoomReading } from './use-room-reading';
+import { useWorkspaceDrafts } from './use-workspace-drafts';
 import { HostApprovals } from './HostApprovals';
 import { HostRetryButton } from './HostRetryButton';
 import { RoomDeletion, RoomDeletionStatus } from './RoomDeletion';
-import { HumanBlockers } from './HumanBlockers';
+import { finalLabel, statusContent } from './TaskProgress';
+import { HumanBlockers, inlineClarificationFor } from './HumanBlockers';
 import { ModelNetworkRecovery } from './ModelNetworkRecovery';
 
 const MessageText = lazy(() =>
@@ -58,6 +61,7 @@ const MessageText = lazy(() =>
 );
 const Details = lazy(() => import("./Details").then((module) => ({ default: module.Details })));
 const TaskDebug = lazy(() => import("./TaskDebug").then(module => ({ default: module.TaskDebug })));
+const roomStatus = { attention: '待我处理', fault: '异常', running: '进行中', complete: '已完成' };
 
 export function App() {
   const workspace = useWorkspace();
@@ -97,12 +101,6 @@ export function Workspace({
   const panels = usePanelLayout(detailOpen);
   const [detailTarget, setDetailTarget] = useState<DetailTarget | null>(null);
   const [sidebarOpen, setSidebarOpen] = useState(false);
-  const [drafts, setDrafts] = useState<Record<string, string>>({});
-  const [mentionsByRoom, setMentionsByRoom] = useState<
-    Record<string, string[]>
-  >({});
-  const [sourcesByRoom, setSourcesByRoom] = useState<Record<string, (ArtifactReference & { name: string }) | undefined>>({});
-  const [newTaskByRoom, setNewTaskByRoom] = useState<Record<string, boolean>>({});
   const [candidatesByRoom, setCandidatesByRoom] = useState<Record<string, ArtifactSourceMetadata[]>>({});
   const [mentionOpen, setMentionOpen] = useState(false);
   const [mentionIndex, setMentionIndex] = useState(0);
@@ -110,19 +108,21 @@ export function Workspace({
   const [creating, setCreating] = useState(false);
   const [stopping, setStopping] = useState(false);
   const [extraOrdinary, setExtraOrdinary] = useState('');
-  const [continueOpen, setContinueOpen] = useState(false);
+  const [continueTarget, setContinueTarget] = useState<string | null>(null);
+  const [revisionRequest, setRevisionRequest] = useState('');
   const [continueMinutes, setContinueMinutes] = useState('180');
-  const [showArchived, setShowArchived] = useState(false);
+  const [roomFilter, setRoomFilter] = useState<'all' | 'attention' | 'archive'>('all');
+  const showArchived = roomFilter === 'archive';
   const roomListInitialized = useRef(false);
   const [roomAction, setRoomAction] = useState<string | null>(null);
-  const visibleRooms = roomList(rooms, showArchived);
+  const attentionRooms = roomList(rooms, false).filter(room => room.status === 'attention');
+  const visibleRooms = roomFilter === 'attention' ? attentionRooms : roomList(rooms, showArchived);
   const archivedCount = roomList(rooms, true).length;
   const textarea = useRef<HTMLTextAreaElement>(null);
+  const dismissedBlockers = useRef(new Set<string>());
   const navigationToggle = useRef<HTMLButtonElement>(null);
   const detailsToggle = useRef<HTMLDivElement>(null);
-  const chat = useRef<HTMLDivElement>(null);
-  const atBottom = useRef(true);
-  const [showScrollDown, setShowScrollDown] = useState(false);
+  const reading = useRoomReading(roomId, snapshot, workspace.deletedRooms);
   const sendIdentities = useRef<Record<string, {
     payload: string;
     id: string;
@@ -133,33 +133,46 @@ export function Workspace({
     if (!removed.length) return;
     for (const id of removed) { clearedRooms.current.add(id); delete sendIdentities.current[id]; }
     const omit = <T,>(values: Record<string, T>) => Object.fromEntries(Object.entries(values).filter(([id]) => !clearedRooms.current.has(id)));
-    setDrafts(omit); setMentionsByRoom(omit); setSourcesByRoom(omit); setCandidatesByRoom(omit); setNewTaskByRoom(omit);
+    setCandidatesByRoom(omit);
     if (roomId && removed.includes(roomId)) { setDetailOpen(false); setDetailTarget(null); setSelectedAgent(null); setDebugOpen(false); }
   }, [workspace.deletedRooms, roomId]);
   const draftKey = roomId ?? "new";
-  const text = drafts[draftKey] ?? "";
-  const sourceArtifact = sourcesByRoom[draftKey];
   const sourceCandidates = candidatesByRoom[draftKey] ?? [];
-  const newTask = newTaskByRoom[draftKey] === true;
   const agents = snapshot?.agents ?? [];
   const task = snapshot?.tasks.find(
     (task) => task.id === snapshot.activeTaskId,
   );
   const deleting = !!snapshot?.room.deletion;
   const latestTask = task ?? snapshot?.tasks.at(-1);
+  const taskBlocker = task?.phase === "waitingHuman" ? snapshot?.blockers?.find(blocker =>
+    blocker.taskId === task.id && blocker.scope === 'task' && blocker.requiredHuman && blocker.status === 'open' && !blocker.source) : undefined;
+  const drafts = useWorkspaceDrafts(draftKey, task, taskBlocker, workspace.deletedRooms);
+  const { newTask, draft: { text, mentions, source: sourceArtifact } } = drafts;
+  const isRevision = !!sourceArtifact || !!parseArtifactRequest(text.trim());
+  const changedTarget = drafts.changed && !isRevision && !!snapshot;
+  const loadingRoom = !!roomId && !snapshot;
   const selected = agents.find((agent) => agent.id === selectedAgent) ?? null;
   const activeAgents = agents.filter((agent) => !agent.retired);
   const query = /@([\w-]*)$/.exec(text)?.[1]?.toLowerCase() ?? "";
   const mentionCandidates = activeAgents.filter((agent) =>
     `${agent.id} ${agent.name}`.toLowerCase().includes(query),
   );
-  const setText = (value: string) => {
-    setDrafts((previous) => ({ ...previous, [draftKey]: value }));
+  const setText = (value: string, ids = mentions) => {
+    drafts.update({ text: value, mentions: ids });
     setCandidatesByRoom((previous) => ({ ...previous, [draftKey]: [] }));
   };
+  const switchDraft = (independent: boolean) => {
+    if (sending) return;
+    drafts.setMode(independent);
+    setMentionOpen(false);
+    setCandidatesByRoom(previous => ({ ...previous, [draftKey]: [] }));
+    setError('');
+    textarea.current?.focus();
+  };
+  const focusCurrentReply = () => switchDraft(false);
   const selectSource = (source: ArtifactReference & { name: string }) => {
     if (sending) return;
-    setSourcesByRoom(previous => ({ ...previous, [draftKey]: source }));
+    drafts.update({ source });
     setCandidatesByRoom(previous => ({ ...previous, [draftKey]: [] }));
     delete sendIdentities.current[draftKey];
     setError("");
@@ -167,7 +180,7 @@ export function Workspace({
   };
   const removeSource = () => {
     if (sending) return;
-    setSourcesByRoom(previous => ({ ...previous, [draftKey]: undefined }));
+    drafts.update({ source: undefined });
     setCandidatesByRoom(previous => ({ ...previous, [draftKey]: [] }));
     delete sendIdentities.current[draftKey];
     textarea.current?.focus();
@@ -180,18 +193,16 @@ export function Workspace({
     setDetailOpen(false);
     setDetailTarget(null);
     setDebugOpen(false);
-    setContinueOpen(false);
-    atBottom.current = true;
+    setContinueTarget(null);
+    setRevisionRequest('');
+    setContinueMinutes('180');
+    setExtraOrdinary('');
   }, [roomId]);
   useEffect(() => {
     if (roomListInitialized.current || !rooms.length) return;
     roomListInitialized.current = true;
-    setShowArchived(!!rooms.find(room => room.id === roomId)?.archived);
+    setRoomFilter(rooms.find(room => room.id === roomId)?.archived ? 'archive' : 'all');
   }, [rooms, roomId]);
-  useEffect(() => {
-    if (chat.current && atBottom.current)
-      chat.current.scrollTop = chat.current.scrollHeight;
-  }, [snapshot?.messages.length, roomId]);
   useEffect(() => {
     if (textarea.current) {
       textarea.current.style.height = "auto";
@@ -222,11 +233,8 @@ export function Workspace({
     const withoutQuery = text.replace(/@[\w-]*$/, "");
     setText(
       `${withoutQuery}${withoutQuery && !/\s$/.test(withoutQuery) ? " " : ""}@${agent.id} `,
+      [...new Set([...mentions, agent.id])],
     );
-    setMentionsByRoom((previous) => ({
-      ...previous,
-      [draftKey]: [...new Set([...(previous[draftKey] ?? []), agent.id])],
-    }));
     setMentionOpen(false);
     textarea.current?.focus();
   };
@@ -235,7 +243,7 @@ export function Workspace({
     setCreating(true);
     try {
       await createRoom();
-      setShowArchived(false);
+      setRoomFilter('all');
     } catch (error) {
       setError((error as Error).message);
     } finally {
@@ -248,7 +256,7 @@ export function Workspace({
     try {
       await workspace.setRoomArchived(id, archived);
       if (clearedRooms.current.has(id)) return;
-      setShowArchived(false);
+      setRoomFilter('all');
     } catch (cause) { if (!clearedRooms.current.has(id)) setError(cause instanceof Error ? cause.message : '群聊操作失败，请重试。'); }
     finally { setRoomAction(null); }
   };
@@ -260,7 +268,7 @@ export function Workspace({
         connected
       ) {
         event.preventDefault();
-        void createRoom().then(() => setShowArchived(false)).catch((error) => setError((error as Error).message));
+        void createRoom().then(() => setRoomFilter('all')).catch((error) => setError((error as Error).message));
       }
     };
     window.addEventListener("keydown", onShortcut);
@@ -279,28 +287,22 @@ export function Workspace({
     }
   };
   const send = async (continueTask = false, addedOrdinary?: number, newWindowMs?: number) => {
-    if (sending || deleting || !connected || (!text.trim() && !continueTask)) return;
+    if (sending || deleting || loadingRoom || !connected || (!continueTask && (!text.trim() || changedTarget))) return;
+    if (continueTask && addedOrdinary === undefined && (continueTarget !== latestTask?.id || !!task)) return;
     setSending(true);
     setError("");
     let submittedRoom = roomId;
     try {
       const targetRoom = roomId ?? (await createRoom());
       submittedRoom = targetRoom;
-      const content = continueTask ? "继续执行当前任务" : text.trim();
-      if (!roomId && !continueTask) {
-        setDrafts((previous) => ({ ...previous, [targetRoom]: text }));
-        setMentionsByRoom((previous) => ({
-          ...previous,
-          [targetRoom]: previous[draftKey] ?? [],
-        }));
-      }
-      const isRevision = !continueTask && (!!sourceArtifact || !!parseArtifactRequest(content));
-      const taskBlocker = task?.phase === "waitingHuman" ? snapshot?.blockers?.find(blocker =>
-        blocker.taskId === task.id && blocker.scope === 'task' && blocker.requiredHuman && blocker.status === 'open' && !blocker.source) : undefined;
+      const content = continueTask
+        ? (addedOrdinary === undefined && revisionRequest.trim()) || "继续执行当前任务"
+        : text.trim();
+      if (!roomId && !continueTask) drafts.moveToRoom(targetRoom);
       const clarificationGateId = taskBlocker?.kind === 'clarification' && taskBlocker.actions.some(action => action.id === 'reply') ? taskBlocker.id : undefined;
       const payload = {
         text: content,
-        mentions: (mentionsByRoom[draftKey] ?? []).filter((id) =>
+        mentions: continueTask ? [] : mentions.filter((id) =>
           content.split(/\s+/).includes(`@${id}`),
         ),
         ...(!continueTask && sourceArtifact ? { sourceArtifact: { sourceTaskId: sourceArtifact.sourceTaskId, artifactId: sourceArtifact.artifactId } } : {}),
@@ -321,24 +323,13 @@ export function Workspace({
       await api(`/rooms/${targetRoom}/messages`, { id, ...payload });
       if (clearedRooms.current.has(targetRoom)) return;
       delete sendIdentities.current[targetRoom];
-      if (continueTask) setContinueOpen(false);
+      if (continueTask) { setContinueTarget(null); setRevisionRequest(''); }
       if (addedOrdinary !== undefined) setExtraOrdinary('');
       if (!continueTask) {
-        setNewTaskByRoom(previous => ({ ...previous, [draftKey]: false }));
-        setSourcesByRoom(previous => ({ ...previous, [draftKey]: undefined, [targetRoom]: undefined }));
+        drafts.sent(targetRoom);
         setCandidatesByRoom(previous => ({ ...previous, [draftKey]: [], [targetRoom]: [] }));
-        setDrafts((previous) => ({
-          ...previous,
-          [draftKey]: "",
-          [targetRoom]: "",
-        }));
-        setMentionsByRoom((previous) => ({
-          ...previous,
-          [draftKey]: [],
-          [targetRoom]: [],
-        }));
       }
-      atBottom.current = true;
+      reading.latest(targetRoom);
       void workspace.refreshRooms().catch(() => {
         /* Polling will refresh the room title. */
       });
@@ -399,6 +390,8 @@ export function Workspace({
     }
   };
   const messages = snapshot?.messages ?? [];
+  const lastFinal = new Map<string, string>();
+  for (const item of messages) if (item.kind === "final") lastFinal.set(item.taskId, item.id);
   const title =
     snapshot?.room.title ??
     rooms.find((room) => room.id === roomId)?.title ??
@@ -406,6 +399,7 @@ export function Workspace({
   const executing = agents.filter(
     (agent) => agentStatus(agent.id, snapshot, connected) === "执行中",
   );
+  const status = latestTask && statusContent(latestTask, connected, executing);
   const working = task && !["waitingHuman", "stopping"].includes(task.phase)
     && (!task.supervision || ['running', 'repairing'].includes(task.supervision.status))
     && (!task.modelNetwork || executing.length > 0);
@@ -454,22 +448,28 @@ export function Workspace({
             新建群聊<span>⌘ N</span>
           </Button>
           <div className="sidebar-section-title room-list-tabs" role="group" aria-label="群聊分类">
-            <Button aria-pressed={!showArchived} onClick={() => setShowArchived(false)}>群聊</Button>
-            <Button aria-pressed={showArchived} onClick={() => setShowArchived(true)}>已归档{archivedCount ? ` ${archivedCount}` : ''}</Button>
+            <Button aria-pressed={roomFilter === 'all'} onClick={() => setRoomFilter('all')}>群聊</Button>
+            <Button aria-pressed={roomFilter === 'attention'} onClick={() => setRoomFilter('attention')}>
+              待我处理{attentionRooms.length ? ` ${attentionRooms.length}` : ''}
+            </Button>
+            <Button aria-pressed={showArchived} onClick={() => setRoomFilter('archive')}>已归档{archivedCount ? ` ${archivedCount}` : ''}</Button>
           </div>
           <nav className="room-list" aria-label={showArchived ? '归档群聊列表' : '群聊列表'}>
             {visibleRooms.length ? (
               visibleRooms.map((room) => (
-                <div className="room-row" key={room.id}>
+                <div className="room-row" key={room.id} data-room-status={room.status}>
                 <Button
                   className={`room-button ${room.id === roomId ? "selected" : ""}`}
                   onClick={() => chooseRoom(room.id)}
                   aria-current={room.id === roomId ? "page" : undefined}
+                  aria-describedby={room.status ? `room-status-${room.id}` : undefined}
+                  title={room.title}
                 >
                   <Hash size={16} />
                   <span>{room.title}</span>
-                  {room.id === roomId && <i />}
+                  {room.id === roomId && !room.status && <i />}
                 </Button>
+                {room.status && <span className="room-status" id={`room-status-${room.id}`}>{roomStatus[room.status]}</span>}
                 <IconButton label={`${showArchived ? '恢复' : '归档'}群聊 ${room.title}`} className="room-archive-action"
                   disabled={!!roomAction || !connected || sending || !!room.deletion}
                   onClick={() => { void organizeRoom(room.id, !showArchived); }}>
@@ -480,7 +480,7 @@ export function Workspace({
                 </div>
               ))
             ) : (
-              <p className="no-rooms">{showArchived ? '暂无已归档群聊' : '暂无群聊'}</p>
+              <p className="no-rooms">{showArchived ? '暂无已归档群聊' : roomFilter === 'attention' ? '暂无待处理的群聊' : '暂无群聊'}</p>
             )}
           </nav>
           <div className="sidebar-section-title members-title">
@@ -590,19 +590,13 @@ export function Workspace({
           )}
           <div
             className="chat-scroll"
-            ref={chat}
+            ref={reading.chat}
+            data-room-id={snapshot?.room.id}
             role="log"
             aria-label="群聊消息"
             aria-live="polite"
             aria-relevant="additions"
-            onScroll={() => {
-              const el = chat.current;
-              if (el) {
-                atBottom.current =
-                  el.scrollHeight - el.scrollTop - el.clientHeight < 100;
-                setShowScrollDown(!atBottom.current);
-              }
-            }}
+            onScroll={reading.onScroll}
           >
             {roomId && !snapshot ? (
               <div className="loading">
@@ -643,6 +637,7 @@ export function Workspace({
                     <Button
                       className="starter-prompt"
                       key={prompt.title}
+                      disabled={!!text || sending || deleting}
                       onClick={() => {
                         setText(prompt.text);
                         textarea.current?.focus();
@@ -674,6 +669,8 @@ export function Workspace({
                   const isUser = message.kind === "user";
                   const displayText = isUser ? message.text : compactMessage(message.text);
                   const messageTask = snapshot?.tasks.find((item) => item.id === message.taskId);
+                  const label = message.kind === "final"
+                    ? finalLabel(messageTask, message.id, lastFinal.get(message.taskId) === message.id) : null;
                   const help = (message.kind === "help" || message.kind === "notice")
                     ? snapshot?.tasks.find((item) => item.id === message.taskId)?.assists?.find(
                       (item) => item.id === message.requestId && item.target === message.recipient,
@@ -681,6 +678,8 @@ export function Workspace({
                   return (
                     <article
                       key={message.id}
+                      data-message-id={message.id}
+                      tabIndex={-1}
                       className={`message ${isUser ? "from-user" : ""} ${message.kind === "notice" ? "notice-message" : ""}`}
                     >
                       {isUser ? (
@@ -728,12 +727,10 @@ export function Workspace({
                             </Button>
                           )}
                           <time>{time(message.at)}</time>
-                          {message.kind === "final" && (
-                            <span className="delivery-label">
-                              {messageTask?.outcome === "complete" ? <Check size={10} /> : <CircleAlert size={10} />}
-                              {messageTask?.outcome === "partial" ? "部分交付"
-                                : messageTask?.outcome === "failed" ? "未完成"
-                                  : messageTask?.outcome === "stopped" ? "已停止" : "交付"}
+                          {label && (
+                            <span className="delivery-label" data-complete={label === '交付'}>
+                              {label === '交付' ? <Check size={13} /> : <CircleAlert size={13} />}
+                              {label}
                             </span>
                           )}
                         </div>
@@ -774,19 +771,14 @@ export function Workspace({
               </div>
             )}
           </div>
-          {showScrollDown && (
-            <Button
-              className="scroll-to-bottom"
-              aria-label="滚动到最新消息"
-              onClick={() => {
-                chat.current?.scrollTo({
-                  top: chat.current.scrollHeight,
-                  behavior: "smooth",
-                });
-              }}
-            >
-              <ArrowDown size={16} />
-            </Button>
+          {roomId && reading.away && (
+            <div className="reading-jumps">
+              {reading.unread > 0 && <Button className="first-unread" onClick={reading.firstUnread}
+                aria-label={`${reading.unread} 条新消息，跳到第一条`}>{reading.unread} 条新消息</Button>}
+              <Button className="scroll-to-bottom" aria-label="滚动到最新消息" onClick={() => reading.latest(roomId)}>
+                <ArrowDown size={16} />
+              </Button>
+            </div>
           )}
           <div className="composer-area">
             {roomId && snapshot && task?.modelNetwork && !deleting && <ModelNetworkRecovery
@@ -797,77 +789,79 @@ export function Workspace({
               && (command.canRequest || command.retry && ['pending', 'active', 'awaitingApproval', 'running', 'uncertain'].includes(command.retry.status))).slice(-2).map(command =>
               <HostRetryButton key={`${roomId}:${command.operationId}`} roomId={roomId} command={command} connected={connected} />)}
             {roomId && <HostApprovals key={roomId} roomId={roomId} requests={deleting ? [] : snapshot?.hostApprovals ?? []} sessions={deleting ? [] : snapshot?.hostSessions ?? []} connected={connected} />}
-            {roomId && <HumanBlockers key={`blockers:${roomId}`} roomId={roomId} blockers={snapshot?.blockers ?? []} connected={connected}
-              availableHostApprovalIds={snapshot?.hostApprovals?.map(request => request.approvalId) ?? []}
-              expiredTaskIds={snapshot?.tasks.filter(item => item.supervision?.hardDeadlineAt != null
-                && item.supervision.hardDeadlineAt <= snapshot.serverTime).map(item => item.id) ?? []} />}
-            {task?.phase === 'waitingHuman' && task.usage.ordinary >= task.limits.ordinary && !deleting && <div className="host-session" aria-label="明确追加任务额度">
-              <label>追加执行额度<input aria-label="追加执行额度" type="number" min="1" step="1" value={extraOrdinary} disabled={sending || !connected}
-                onChange={event => setExtraOrdinary(event.target.value)} /></label>
-              <Button disabled={sending || !connected} onClick={() => {
-                const amount = Number(extraOrdinary);
-                if (!Number.isSafeInteger(amount) || amount <= 0) { setError('追加额度应为正整数。'); return; }
-                void send(true, amount);
-              }}>增加额度并继续</Button>
-            </div>}
-            {latestTask && (
-              <div className="task-status-row">
-                <Button
-                  className="task-status-button"
-                  onClick={() => {
-                    setSelectedAgent(null);
-                    setDetailTarget(latestTask ? { taskId: latestTask.id } : null);
-                    setDetailOpen(true);
-                  }}
-                >
-                  <span
-                    className={`task-status-icon ${working && connected ? "is-working" : ""}`}
-                  >
-                    {working && connected ? (
-                      <LoaderCircle size={13} className="spin" />
-                    ) : latestTask.outcome === "complete" ? (
-                      <Check size={13} />
-                    ) : (
-                      <CircleAlert size={13} />
-                    )}
-                  </span>
-                  <strong>
-                    {connected ? phaseLabel(latestTask) : "连接中断"}
-                  </strong>
-                  <span className="status-summary">
-                    {latestTask.supervision?.reason || (executing.length && connected
-                      ? `${executing.map((agent) => agent.name).join("、")}正在工作`
-                      : latestTask.goal)}
-                  </span>
-                  <ChevronRight size={12} />
-                </Button>
-                {task && task.phase !== "stopping" ? (
+            <div className="task-controls">
+              {roomId && <HumanBlockers key={`blockers:${roomId}`} roomId={roomId} blockers={snapshot?.blockers ?? []} connected={connected}
+                dismissed={dismissedBlockers.current} composerRef={textarea} onClarificationReply={focusCurrentReply}
+                inlineClarification={inlineClarificationFor(snapshot?.blockers, task, snapshot?.serverTime)}
+                availableHostApprovalIds={snapshot?.hostApprovals?.map(request => request.approvalId) ?? []}
+                expiredTaskIds={snapshot?.tasks.filter(item => item.supervision?.hardDeadlineAt != null
+                  && item.supervision.hardDeadlineAt <= snapshot.serverTime).map(item => item.id) ?? []} />}
+              {task?.phase === 'waitingHuman' && task.usage.ordinary >= task.limits.ordinary && !deleting && <div className="host-session" aria-label="明确追加任务额度">
+                <label>追加执行额度<input aria-label="追加执行额度" type="number" min="1" step="1" value={extraOrdinary} disabled={sending || !connected}
+                  onChange={event => setExtraOrdinary(event.target.value)} /></label>
+                <Button disabled={sending || !connected} onClick={() => {
+                  const amount = Number(extraOrdinary);
+                  if (!Number.isSafeInteger(amount) || amount <= 0) { setError('追加额度应为正整数。'); return; }
+                  void send(true, amount);
+                }}>增加额度并继续</Button>
+              </div>}
+              {latestTask && status && (
+                <div className="task-status-row">
                   <Button
-                    className="stop-button"
+                    className="task-status-button" data-tone={status.tone}
                     onClick={() => {
-                      void stop();
+                      setSelectedAgent(null);
+                      setDetailTarget(latestTask ? { taskId: latestTask.id } : null);
+                      setDetailOpen(true);
                     }}
-                    disabled={stopping || !connected}
                   >
-                    <Square size={9} fill="currentColor" />
-                    停止
+                    <span
+                      className={`task-status-icon ${working && connected ? "is-working" : ""}`}
+                    >
+                      {working && connected ? (
+                        <LoaderCircle size={13} className="spin" />
+                      ) : latestTask.outcome === "complete" ? (
+                        <Check size={13} />
+                      ) : (
+                        <CircleAlert size={13} />
+                      )}
+                    </span>
+                    <span className="task-status-copy" role="status" aria-atomic="true">
+                      <strong>{status.label}</strong>
+                      {status.summary && <span className="status-summary">{status.summary}</span>}
+                    </span>
+                    <span className="status-action">{status.action}</span>
+                    <ChevronRight size={12} />
                   </Button>
-                ) : latestTask &&
-                  ["waitingHuman", "ended"].includes(latestTask.phase) &&
-                  latestTask.outcome !== "complete" ? (
-                  <Button
-                    className="continue-button"
-                    onClick={() => {
-                      setContinueOpen(true);
-                    }}
-                    disabled={sending || !connected}
-                  >
-                    继续执行
-                    <ArrowUpRight size={12} />
-                  </Button>
-                ) : null}
-              </div>
-            )}
+                  {task && task.phase !== "stopping" ? (
+                    <Button
+                      className="stop-button"
+                      onClick={() => {
+                        void stop();
+                      }}
+                      disabled={stopping || !connected}
+                    >
+                      <Square size={9} fill="currentColor" />
+                      停止
+                    </Button>
+                  ) : latestTask &&
+                    ["waitingHuman", "ended"].includes(latestTask.phase) &&
+                    latestTask.outcome !== "complete" ? (
+                    <Button
+                      className="continue-button"
+                      onClick={() => {
+                        setContinueTarget(latestTask.id);
+                        setRevisionRequest('');
+                      }}
+                      disabled={sending || !connected}
+                    >
+                      继续执行
+                      <ArrowUpRight size={12} />
+                    </Button>
+                  ) : null}
+                </div>
+              )}
+            </div>
             {error && (
               <div className="error-banner" role="alert">
                 <CircleAlert size={15} />
@@ -892,10 +886,31 @@ export function Workspace({
               <Button className="icon-button" aria-label="移除产物引用" disabled={sending} onClick={removeSource}><X size={14} /></Button>
             </div>}
             <div className={`composer ${mentionOpen ? "mention-is-open" : ""}`}>
+              {changedTarget ? (
+                <div className="draft-target changed" role="status" id="draft-target">
+                  <span>原任务或问题已变更，请重新选择草稿的发送目标。</span>
+                  {task && <span className="draft-goal">当前 · {taskBlocker?.question ?? task.goal}</span>}
+                  {task && <Button disabled={sending || !connected || deleting} onClick={() => {
+                    drafts.retarget();
+                    textarea.current?.focus();
+                  }}>{task.phase === 'waitingHuman' ? '改为回复当前问题' : '改为补充当前任务'}</Button>}
+                  {!drafts.hasNewDraft && <Button disabled={sending || !connected || deleting} onClick={() => {
+                    drafts.convertToNew();
+                    textarea.current?.focus();
+                  }}>转为新委托</Button>}
+                </div>
+              ) : (newTask || (task && !isRevision)) && (
+                <div className="draft-target" id="draft-target">
+                  <strong>{newTask ? '独立新委托' : task?.phase === 'waitingHuman' ? '回复' : '补充'}</strong>
+                  {!newTask && <span className="draft-goal" title={task?.goal}>{task?.goal}</span>}
+                </div>
+              )}
               <textarea
                 ref={textarea}
                 value={text}
                 maxLength={32000}
+                readOnly={loadingRoom}
+                aria-describedby={changedTarget || newTask || (task && !isRevision) ? 'draft-target' : undefined}
                 onChange={(event) => {
                   setText(event.target.value);
                   const match = /@([\w-]*)$/.test(event.target.value);
@@ -977,17 +992,16 @@ export function Workspace({
                   </Popover.Portal>
                 </Popover.Root>
                 <div className="composer-right">
-                  {(task || newTask) && <Button className="mention-trigger" aria-label="新委托"
+                  {(task || newTask || drafts.hasNewDraft) && <Button className="mention-trigger" aria-label="新委托"
                     aria-pressed={newTask} disabled={sending || !connected || deleting} onClick={() => {
-                      setNewTaskByRoom(previous => ({ ...previous, [draftKey]: !newTask }));
-                      textarea.current?.focus();
+                      switchDraft(!newTask);
                     }}>新委托</Button>}
                   <span className="send-hint">
                     Enter 发送 <span>·</span> Shift + Enter 换行
                   </span>
                   <Button
                     className="send-button"
-                    disabled={!text.trim() || sending || !connected || deleting}
+                    disabled={!text.trim() || changedTarget || loadingRoom || sending || !connected || deleting}
                     aria-label="发送消息"
                     onClick={() => {
                       void send();
@@ -1038,7 +1052,7 @@ export function Workspace({
           </>
         )}
       </div>
-      <Dialog.Root open={continueOpen} onOpenChange={setContinueOpen}>
+      <Dialog.Root open={continueTarget !== null} onOpenChange={open => { if (!open) setContinueTarget(null); }}>
         <Dialog.Portal><Dialog.Backdrop className="host-approval-backdrop" />
           <Dialog.Popup className="host-approval-dialog" aria-busy={sending}>
             <div className="host-approval-heading">
@@ -1046,13 +1060,19 @@ export function Workspace({
               <Dialog.Close aria-label="关闭继续确认"><X size={18} /></Dialog.Close>
             </div>
             <Dialog.Description>继续会沿用原处理窗口。原窗口已耗尽时，只有明确授权新的时长才会建立新窗口。</Dialog.Description>
+            {continueTarget !== latestTask?.id || task ? <p role="status">任务状态已改变，请返回群聊查看最新状态。</p>
+              : <p className="continue-goal">{latestTask.goal}</p>}
+            <label className="revision-request">修订要求（可选）
+              <textarea rows={3} maxLength={32000} aria-label="修订要求" placeholder="例如，只调整正文中的统计口径，保留摘要和附件。"
+                value={revisionRequest} onChange={event => setRevisionRequest(event.target.value)} disabled={sending} />
+            </label>
             <label>新处理时长（分钟）<input type="number" min="1" step="1" aria-label="新处理时长（分钟）"
               value={continueMinutes} onChange={event => setContinueMinutes(event.target.value)} disabled={sending} /></label>
             {error && <p role="alert">{error}</p>}
             <div className="host-approval-actions">
               <Dialog.Close disabled={sending}>取消继续</Dialog.Close>
-              <Button disabled={sending || !connected || deleting} onClick={() => { void send(true); }}>沿用原窗口继续</Button>
-              <Button className="primary" disabled={sending || !connected || deleting} onClick={() => {
+              <Button disabled={sending || !connected || deleting || continueTarget !== latestTask?.id || !!task} onClick={() => { void send(true); }}>沿用原窗口继续</Button>
+              <Button className="primary" disabled={sending || !connected || deleting || continueTarget !== latestTask?.id || !!task} onClick={() => {
                 const minutes = Number(continueMinutes);
                 if (!Number.isSafeInteger(minutes) || minutes <= 0 || !Number.isSafeInteger(minutes * 60_000)) {
                   setError('新处理时长必须为正整数分钟。'); return;

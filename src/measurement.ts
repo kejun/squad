@@ -7,7 +7,7 @@ export const initialModelRequestId = '__initial_reserved_request__';
 
 export type ModelOutputField = 'text' | 'artifactIds' | 'backgroundArtifactIds' | 'summary' | 'artifacts' | 'status';
 
-type Usage = { input: number | null; output: number | null; total: number | null; cacheRead?: number; cacheWrite?: number };
+type Usage = { input: number | null; output: number | null; total: number | null; cacheRead?: number; cacheWrite?: number; openRouterCredits?: number };
 export type ModelObservation = { requestId: string } & (
   | { phase: 'model.transport'; serviceId: string; model: string }
   | { phase: 'model.response'; status: number; providerRequestId: string | null }
@@ -118,8 +118,13 @@ export function deliveryObservations(before: TaskContext, after: TaskContext, ev
   return events;
 }
 
-export function providerUsage(data: unknown): Usage {
+export function providerUsage(data: unknown, providerOrigin?: string): Usage {
   const fields = usageRecord(usageRecord(data).usage);
+  // OpenRouter documents usage.cost as the account charge in credits. Other
+  // compatible endpoints may use different units. Upstream costs are separate.
+  const cost = fields.cost;
+  const credits = providerOrigin === 'https://openrouter.ai' && typeof cost === 'number'
+    && cost >= 0 && cost <= Number.MAX_SAFE_INTEGER ? cost : undefined;
   const details = usageRecord(fields.prompt_tokens_details);
   const billing = usageRecord(usageRecord(fields.opencode).tokens);
   const count = (value: unknown) => typeof value === 'number' && Number.isSafeInteger(value) && value >= 0 ? value : null;
@@ -138,6 +143,7 @@ export function providerUsage(data: unknown): Usage {
   const input = separateBilling ? fullInput : consistentTokenCount(count(fields.prompt_tokens), hitMissInput);
   return { input, output,
     total: fullInput !== null && output !== null ? count(fullInput + output) : count(fields.total_tokens),
+    ...(credits === undefined ? {} : { openRouterCredits: credits }),
     ...(cacheRead === null ? {} : { cacheRead }), ...(cacheWrite === null ? {} : { cacheWrite }) };
 }
 

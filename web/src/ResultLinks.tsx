@@ -28,9 +28,15 @@ export function taskArtifacts(task?: WebTask) {
   return { current: reports.filter(artifact => selected.has(artifact.id)), history: reports.filter(artifact => !selected.has(artifact.id)) };
 }
 
+// Mirror resolveArtifactSource's UTF-8 byte limit for immediate feedback. The server rechecks on submit.
+export function referenceAvailability(task: WebTask | undefined, artifact: Artifact) {
+  if (task?.phase !== "ended" || task.outcome !== "complete" || !task.currentArtifactIds?.includes(artifact.id)
+    || !/\.(?:md|markdown)$/i.test(artifact.name) || !artifact.content.trim()) return;
+  return new TextEncoder().encode(artifact.content).byteLength > 32 * 1024 ? "tooLarge" : "available";
+}
+
 export function canReferenceArtifact(task: WebTask | undefined, artifact: Artifact) {
-  return task?.phase === "ended" && task.outcome === "complete" && /\.(?:md|markdown)$/i.test(artifact.name)
-    && !!artifact.content.trim() && !!task.currentArtifactIds?.includes(artifact.id);
+  return referenceAvailability(task, artifact) === "available";
 }
 
 export function artifactsForAgent(snapshot: RoomSnapshot | null, agentId: string) {

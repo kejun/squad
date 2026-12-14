@@ -863,7 +863,7 @@ export class OpenAICompatibleAdapter implements WorkAdapter {
     const finalOutput = finalOutputInstruction(outputSchema(workOutputs));
     const bot = this.config.bots.find(b => b.id === work.target);
     const providerHeaders: Record<string, string> = {};
-    const hostname = new URL(service.baseUrl).hostname;
+    const { hostname, origin } = new URL(service.baseUrl);
     if (hostname === 'opencode.ai') {
       // OpenCode Go requires a stable session and our own client identity on every model path.
       // Hash it so room names/IDs never become public headers, and arbitrary input remains header-safe.
@@ -1321,7 +1321,7 @@ export class OpenAICompatibleAdapter implements WorkAdapter {
         if (lateReadCutoff()) continue;
         throw new WorkFailure(`Invalid model response (${serviceId})`, !!materials && retryTransport, false, materials ? { code: 'CHECK_INVALID_RESULT' } : undefined);
       } finally { responseBody(bodyTransportCode); }
-      report({ phase: 'model.usage', requestId, usage: providerUsage(data) });
+      report({ phase: 'model.usage', requestId, usage: providerUsage(data, response.redirected ? undefined : origin) });
       assertWorkActive();
       if (!data || typeof data !== 'object') {
         protocol(false, 'invalid_response_body');

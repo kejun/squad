@@ -1,8 +1,8 @@
 {
   "syncCommit": "5de9db1603b3b54ef3e49a5ec9eff9c5c8dd30e7",
   "files": {
-    "package-lock.json": "e9ca64122ae0513557d986c170a4fdcf2bbb028736a1d5078718b0c63323ee7c",
-    "package.json": "4533e262fb23be8ed6ef13485d4f8e6b47700c0bc06152614fa230af3948cee2",
+    "package-lock.json": "4b0ea8b38f4c3c42a6de34de45e0b77a89c8839e735fcf4b0632d9ea6c771cee",
+    "package.json": "84163d1ab8543f966a1297645afb2d958fda79ea4ab0753675d0c062f76d3e62",
     "src/acquisition-readers.ts": "657c07d24c9efd59eddd721715a7c9021a3b020865367a13d90de729a21fa1bd",
     "src/agent-behavior.ts": "992067470792d027f09f78fd0d012aa2cec5f4ac664045fc1860c04079ce5642",
     "src/artifact-request.ts": "3ccc1cfe62e57165481ac452938942c9c7c9c9ffa904edf3118ee319a0da7427",
@@ -41,8 +41,8 @@
     "src/local-skills.ts": "f722df387374781075379579682efabdcc324bc3b1347463e60cc6cee2969eb8",
     "src/local-stdin.ts": "3ba3b53ee6583598f78edc2abb1e164897e0fc0b5523cb6344ebffb7e1faaf6d",
     "src/measurement-report.ts": "ab1a8463b2b3664ca4172809f0d94b826496539481916ea12d12167f438f0a0e",
-    "src/measurement.ts": "86fc4d8e4e0981a6679b160298dabe978c2f1c67fe922b3c8f2658f051975729",
-    "src/model-adapter.ts": "021d1389f91ca182c22137da69ac25f3621a8cc061107d3d89b7e040320e8806",
+    "src/measurement.ts": "9d5eeff292ff0c68aa550e98ccb3b92644c0b8c835e5f986026df29ebd1fb73a",
+    "src/model-adapter.ts": "dd99f4e2f55377fdb7fbab581fef027a096ffe06c5f7bca408109a3b8619300d",
     "src/model-config.ts": "154ff18366132b4acd963767d2a522b0b37e1f960442ecb3e6eabd036d2b321e",
     "src/model-env.ts": "eba7d8b4bf4c8425b7ab84e6a7d5ae6af5c5933a813f2127a0d2702a87ff4523",
     "src/model-inventory-format.ts": "6f22e2ef4319c1b7a1cbb7a5f7995277f7022cb2eeac4d4cd7298a0128744b23",
@@ -120,11 +120,13 @@
     "src/tool-call-purpose.ts": "d25fc49ef746090f4a6b51be9c616627718708ed23430b3bac3bd62d0d02932a",
     "src/types.ts": "4327ff980b88ed747b47e9a0843538bec7ec5a7ff5c3318e13d3671baad7def8",
     "src/web-tools.ts": "f305909e95af6c926b7c82e2e93a3ccde029a06096090301ba56dedf14092cb2",
-    "src/web/contracts.ts": "1a725cc562e99931d4768ae0cc985aac5a62ff41a49fe9f42a5263eeafc380e5",
+    "src/web/contracts.ts": "ec41e591ece6821611dd2ca943061f45e4dbdef7c1428de2cb5733f55faa7b0a",
     "src/web/debug-journal.ts": "5894a650d045569bdfe5e161a54ace71d2e2a89d30a50b2a4c84a6249106eebe",
     "src/web/http.ts": "b1ba142cab17763c04e6b75af234df4d9a91030bb09ee8b0657abf72db532640",
     "src/web/service-lifecycle.ts": "4f5a76926ff291149feba2f3177578145c5476ddddfa62fca862200034979644",
-    "src/web/service.ts": "6327c56da776d0fd66702b46b1e3f86db3a10a2bc855a12b3328cd88e853cd4a",
+    "src/pi-durable.ts": "92af8a8c71d65637788c061dc9164ddd5cb0212a69079d80279ef439d9d6010b",
+    "src/pi-reconciliation.ts": "a63684bdd600a4e9962af332d5f8671bed8b4aee0a77b63682a9e3371330137f",
+    "src/web/service.ts": "0d0e8f52ed5668ef4360fda2676ad16d6bdfb96294821510ad429f7531232374",
     "src/yuque-cli.ts": "5f636cd6fc2ad69b10916c92f76593a5dd8c6275341e2e1f1bc119d9f6db2425",
     "team.config.ts": "206948c33c5f921fe6c909739ab8406c9e26dc888885dfe68b412e027697577f",
     "tests/authority-composition-fixture.ts": "9e18bf9b0c4bb0e6da452eeb19ad342743329df5f93975af887038e3d5191eee",
@@ -138,7 +140,8 @@
     "src/task/read-prerequisite-scheduling.ts": "0057d2efc7c7d483191b13919f8cf2d1387d78ae7260719434a6504c61959b01",
     "src/task/publication-repair.ts": "d7109fad7b580e8418ff66f6a0fda00f5fd7cd84629eae88f7f7259b8cc6fc1d",
     "src/publication-edits.ts": "38308ef353aeaced50809337be1d1fb10b606d0ae01f9958e19eee1a50a0b19d",
-    "src/task/publication-review.ts": "92626f5791a788bd4732ecff0eeecb1810c068b25462c98301fb20a588312466"
+    "src/task/publication-review.ts": "92626f5791a788bd4732ecff0eeecb1810c068b25462c98301fb20a588312466",
+    "src/web/task-presentation.ts": "96aaa5c204dd0a23f1be305a66ec5ca626ff33caa1247b4cac02cde59dfeb4de"
   },
   "maintenanceReviews": [
     {

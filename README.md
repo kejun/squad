@@ -4,11 +4,11 @@
 
 squad 是一个群聊协作工作台，依据中文 Gherkin 规格以 TypeScript/XState 实现。核心负责任务、协助、监督、黑板、预算与人类控制；外部模型和工具通过 WorkAdapter 接入。
 
-当前交付包含 React/Base UI 群聊网页、本地 HTTP 宿主、可执行状态机、真实 SQLite 事务存储、操作驱动器、OpenAI 兼容模型适配器、输入意图解析、回归测试和 Gherkin 的 Cucumber 步骤绑定。Pi Durable 适配器尚未实现。模型协议使用受控 HTTP 验证；真实供应商效果另行评估。
+当前交付包含 React/Base UI 群聊网页、本地 HTTP 宿主、可执行状态机、真实 SQLite 事务存储、操作驱动器、OpenAI 兼容模型适配器、输入意图解析、回归测试和 Gherkin 的 Cucumber 步骤绑定。可选的 Pi Durable 后端提供持久派发和唤醒。模型协议使用受控 HTTP 验证；真实供应商效果另行评估。
 
 ## 运行
 
-需要 Node.js 22.18+（22.x）或 24.11+，以满足 Agents SDK 的依赖要求。本轮使用 Node.js 24.22.1。应用状态机固定为 XState `6.0.0-beta.5`，依赖版本和完整性由 package-lock.json 记录。完整检查还需要 Python 3、Playwright、Chromium 和可显示中文的字体，CI 已固定准备这些依赖。 [迁移契约](docs/requirements/xstate-v6.md) · [浏览器验收环境](.agents/skills/verify-squad/SKILL.md#launch)
+需要 Node.js 22.19+（22.x）或 24.11+，以满足 Agents SDK 和 Pi Durable 的依赖要求。本轮使用 Node.js 24.22.1。应用状态机固定为 XState `6.0.0-beta.5`，依赖版本和完整性由 package-lock.json 记录。完整检查还需要 Python 3、Playwright、Chromium 和可显示中文的字体，CI 已固定准备这些依赖。 [迁移契约](docs/requirements/xstate-v6.md) · [浏览器验收环境](.agents/skills/verify-squad/SKILL.md#launch)
 
 ```sh
 npm ci
@@ -102,6 +102,10 @@ npm start
 | scripts/spec-coverage.ts | 区分回归关联、原场景直接通过和待绑定范围 |
 
 ## 状态模型
+
+可选 Pi Durable 后端只负责持久派发和唤醒，业务状态仍由 XState 持有。费用属于只读观测。参见[持久派发、恢复和费用](docs/state-diagrams.md#持久派发恢复和费用)及[逐项核查](docs/requirements/durable-and-cost.md)。
+
+[协作工作区的阅读与交付](docs/state-diagrams.md#协作工作区的阅读与交付)覆盖草稿归属、待处理事项、分工进度和核检版本（BT_U23–U35）。[调研与验收依据](docs/requirements/workspace-interactions.md)
 
 负责人可根据已保存的输入在执行中开启分片，归并结果随后交回原负责人。阶段的成果版本、失败和交接可恢复。见[负责人执行中的阶段分工](docs/state-diagrams.md#负责人执行中的阶段分工)（BT_Q72–BT_Q79）。
 
@@ -474,11 +478,27 @@ mentions 是编辑器实际点名得到的成员身份；不要从引用资料�
 
 宿主通过 WorkRunner 领取已提交的操作，并调用 WorkAdapter.execute。适配器必须保留 intent.id 作为稳定逻辑身份，将模型输出校验为 WorkOutput，并遵守 AbortSignal。涉及外部写入时，还要提供幂等操作或结果核对。
 
-领取操作预占首次执行额度。一个适配器内部若继续执行多轮模型或工具请求，必须在每个额外请求之前调用第三参数 scope.authorizeAdditionalRequest，并为该请求提供稳定身份；拒绝时禁止发出请求。该钩子也检查轮次和目标版本。真实 Pi Durable 适配器需把钩子接到每次实际调用之前，不能把一整段无限运行只计为一次操作。
+领取操作预占首次执行额度。一个适配器内部若继续执行多轮模型或工具请求，必须在每个额外请求之前调用第三参数 scope.authorizeAdditionalRequest，并为该请求提供稳定身份；拒绝时禁止发出请求。该钩子也检查轮次和目标版本。Pi Durable 沿用 WorkRunner 对每次实际调用的授权与计量。
 
 格式修正还需先调用 scope.regenerateModelOutput 保存受控问题代码及重试扣费，再通过上述请求授权钩子发起后续调用；自定义宿主未提供修正授权时拒绝重新生成。无效响应原文不会作为修正反馈或结果保存，已有工具资料保留在本次工作上下文中。
 
-宿主启动后调用 recover；运行时依据 nextWake 安排 tick。必需人类门待答时仍保留原处理窗口首次到期的预算观察，观察后只保留独立清理等必要唤醒；该计时不调用模型、不反复询问，也不代替用户决定。状态机本身不启动隐藏轮询线程。真实 Pi Durable 接入时，需将这些宿主动作对应到锁定版本的持久执行和唤醒接口。
+宿主启动后调用 recover；运行时依据 nextWake 安排 tick。必需人类门待答时仍保留原处理窗口首次到期的预算观察，观察后只保留独立清理等必要唤醒；该计时不调用模型、不反复询问，也不代替用户决定。状态机本身不启动隐藏轮询线程。启用 Pi Durable 后，宿主恢复时重读业务意图，按原身份接续未决执行，期限到达时重新核对业务状态。
+
+## 启用 Pi Durable
+
+默认仍以 SQLite 和 XState 运行。启动时设置环境变量即可使用锁定的 Pi Durable 1.4.0 持久派发与唤醒。
+
+```sh
+SQUAD_PI_DURABLE=1 npm start
+```
+
+使用文件形式的 `WEB_DATABASE`，例如默认的 `team.sqlite`。Pi 在同目录创建 `team.sqlite.pi.sqlite`，只持久化派发关联摘要、任务状态和期限，不保存委托正文。每套数据库只运行一个宿主。备份或恢复前停止宿主，同时保留两个数据库及其 SQLite 日志。无需迁移原业务库。持久接纳失败会停止新增派发并影响健康检查，恢复存储后重启宿主。
+
+同一 Pi 任务连续五次中断且未提交新进度时，Pi 会暂停该任务。启动报 `PI_DURABLE_BLOCKED` 时，先停止自动重启、备份两库，再根据错误中的任务编号和原因排查。仅重启不会解除 `restart_limit`。排除崩溃原因并核对外部操作后，由维护人员按 Pi 的恢复流程处理暂停的任务。Squad 不会自动清零重启计数。
+
+安全请求中断后可能再次调用提供方。外部写入缺回执时保留未确认状态，嵌入式宿主可用 `queryReceipt` 接入只读回执查询。未配置查询或无法确认时等待人工核对。
+
+任务详情按已记录的请求列出模型费用。当前仅采信 OpenRouter 官方 HTTPS 端点报告的 `usage.cost` 点数。未提供可靠单位、缺报或仍在途的请求显示未知。停止任务保留已有记录。额度和令牌数不折算成金额。观测写入失败时记录可能不全，实际扣费以提供方账单为准。
 
 ## 可靠性机制
 
@@ -502,9 +522,9 @@ Gherkin 已直接覆盖消息路由、协助、监督、黑板、人类控制、
 
 BT_U01、U02、U03、U09 的原网页契约与 BT_U20、U21 的跨群回执、快照隔离均通过真实 Chromium 逐条执行，进入默认 Gherkin 检查。BT_K03–K07 使用真实服务和 SQLite 检查启动、关闭与故障边界；BT_V41 用生产 Inspector 控制器枚举两代装载顺序。独立驱动、故障检出与实际证据类型见[网页验证技能](.agents/skills/verify-squad/SKILL.md#kej-108-组合验证入口)。其余新增场景为 BT_J01–J06、BT_L81–L84、BT_L90–L93、BT_M50–M51、BT_F50–F53、BT_N30–N32 和 BT_K01–K02，各自执行层见组合索引，回归标签不替代直接执行。
 
-尚待验收的要求保持原文并逐项记录原因：features/06_durability.feature 要求真实 Pi Durable 接入；BT_F06 仍需费用及未知费用展示。当前 SQLite 故障回归不冒充 Pi Durable 接入验收。
+BT_D01–D13 的 21 个例子使用真实 Pi Durable 后端。BT_F06 使用受控模型传输和真实 SQLite，覆盖未知费用、明确零值和停止时在途请求。[验收依据](docs/requirements/durable-and-cost.md)
 
-后续集成工作集中在 Pi Durable 的 WorkAdapter 与宿主唤醒、真实供应商联调与通用工具接入、自然语言目标/意图提取。网页已提供已有产物的下载入口；文件是否实际生成仍取决于 WorkAdapter，不能把模型声称的文件当作产物。核心状态与 Gherkin 基线可继续复用。
+网页已提供已有产物的下载入口；文件是否实际生成仍取决于 WorkAdapter，不能把模型声称的文件当作产物。核心状态与 Gherkin 基线可继续复用。
 
 ## 设计依据
 

@@ -68,7 +68,7 @@ export class ResilientWorkspaceBrowserFixture {
       return implementation.execute(work, ...args);
     } };
     this.config = config; this.adapter = adapter;
-    this.service = new WebService(config, this.database, adapter, undefined, true, this.options.localRuntime);
+    this.service = new WebService(config, this.database, adapter, undefined, true, this.options.localRuntime, undefined, this.options.backend);
     await this.service.ready();
     this.server = createWebServer(this.service, join(root, 'dist/web'));
     this.server.listen(0, '127.0.0.1');
@@ -81,6 +81,13 @@ export class ResilientWorkspaceBrowserFixture {
     signal?.throwIfAborted();
     this.context = await this.browser.newContext({ viewport: { width: 1440, height: 980 }, acceptDownloads: true });
     await this.context.tracing.start({ screenshots: true, snapshots: true, sources: true });
+    await this.openPage(signal);
+    await this.log('opened', { chromium: this.browser.version(), source: this.source.source, modelBoundary: 'controlled adapter' });
+    return this;
+  }
+
+  /** A new tab keeps the room selection but gets fresh page state and the same request auditing. */
+  async openPage(signal) {
     this.page = await this.context.newPage();
     this.page.setDefaultTimeout(8000);
     this.page.on('console', message => { if (message.type() === 'error') this.consoleErrors.push(message.text()); });
@@ -100,8 +107,6 @@ export class ResilientWorkspaceBrowserFixture {
     await this.page.route('https://fonts.gstatic.com/**', route => route.abort());
     await this.page.goto(this.url, { signal });
     await this.page.getByRole('button', { name: '新建群聊', exact: false }).waitFor({ signal });
-    await this.log('opened', { chromium: this.browser.version(), source: this.source.source, modelBoundary: 'controlled adapter' });
-    return this;
   }
 
   async log(action, detail = {}) {
@@ -223,7 +228,7 @@ export class ResilientWorkspaceBrowserFixture {
       await this.options.localRuntime?.close();
       this.options.localRuntime = await this.options.reopenLocalRuntime();
     }
-    this.service = new WebService(this.config, this.database, this.adapter, undefined, true, this.options.localRuntime);
+    this.service = new WebService(this.config, this.database, this.adapter, undefined, true, this.options.localRuntime, undefined, this.options.backend);
     await this.service.ready();
     this.server = createWebServer(this.service, join(root, 'dist/web'));
     this.server.listen(port, '127.0.0.1'); await once(this.server, 'listening');

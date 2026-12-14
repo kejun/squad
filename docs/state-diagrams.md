@@ -3124,3 +3124,69 @@ flowchart LR
 ```
 
 主工作区在副本准备后更新，不会覆盖该工作的固定文件。旧读取意图仅持有读权限时，只能使用先前已准备的副本。停止、过期、租约冲突和旧尝试沿用现有领取与结算约束。 [正文查读契约](requirements/evidence-read-convergence.md)
+
+### 协作工作区的阅读与交付
+
+UI 投影。所有者为 React 工作区及只读 WebService 快照，BT_U23–U35。连接、群选择、阅读、草稿和详情各自变化。群列表仅需状态摘要，未读与待回复分别判断。
+
+```mermaid
+flowchart TD
+    A[选择群] --> B{之前离底阅读}
+    B -->|是| C[恢复锚点并定位未读]
+    B -->|否| D[跟随最新消息]
+    A --> E[起草并绑定任务和回复对象]
+    E -->|另开委托| F[独立草稿]
+    E -->|对象改变| G[保留原文并重新选择目标]
+    G --> E
+    F --> H[明确发送]
+    E -->|当前目标匹配| H
+    H -->|受理| I[清理对应草稿]
+    H -->|失败| E
+    A --> J{当前决定}
+    J -->|输入澄清| K[转到主输入]
+    J -->|需显式处理| L[提示或按需重开]
+    L -->|暂时关闭| M[保持待办]
+    M -->|用户重开| L
+    A --> N[当前任务状态]
+    N --> O[分片和真实阶段]
+    N --> P[核检版本与问题]
+    P -->|修订停止且允许继续| Q[填入修订要求并明确续办]
+    N --> R[按历史结果和来源查看版本]
+    R --> S[复制成稿或导出任务记录]
+```
+
+复用 taskMachine 的 USER_INPUT、WAIT_USER、检查、修订、停止和 CONTINUE，以及已落库的分片、判定和文件。不引入业务事件或执行器，预算与权限仍由原命令处理。服务未提供依据时省略数字、旧版结论或比较。输入焦点、阅读锚点、复制和颜色没有独立业务模型路径，由页面验收。跨群回复与审批仍以宿主的身份及版本核验为准。
+
+### 持久派发、恢复和费用
+
+BT_D01–D13、BT_F06。TeamEngine 继续持有业务提交、领取和结果消费，Pi Durable 的任务不能单独授予执行权限。
+
+```mermaid
+flowchart TD
+    Submit[已去重的委托] --> Saved[事务保存意图与等待关系]
+    Saved --> Admit[按群、任务和工作身份持久接纳]
+    Admit -->|重投| Find[查找同一未决执行]
+    Find --> Recheck
+    Admit --> Recheck{重新核对原意图并领取}
+    Recheck -->|已停或过期| Drop[不发起外部调用]
+    Recheck -->|通过| Run[WorkRunner 执行已授权尝试]
+    Run --> Result[保存回执和回传意图]
+    Result --> Parent[事务消费结果并提交后继]
+    Run -->|中断| Inspect{重开检查 Pi 任务}
+    Inspect -->|被阻止调度| Halt
+    Inspect -->|可调度| Recovery[执行 RECOVER]
+    Recovery -->|安全恢复| Admit
+    Recovery -->|写入结果未知| Query[核对原操作回执或查询实际结果]
+    Query -->|匹配| Confirm[RECONCILE 记录确认]
+    Query -->|无证据| Wait[明确等待人工]
+    Recovery -->|等待或检查期限| Sleep[恢复唤醒后重读权威状态]
+    Admit -->|存储失败| Halt[停止新派发并报告故障]
+    Halt -->|关闭宿主| Detach[释放在途等待后关闭 Pi，保留故障与原记录]
+    Run --> Usage[按物理请求观测费用]
+    Usage -->|可靠金额与单位| Show[展示已报费用]
+    Usage -->|缺报或中断| Missing[未知]
+    Show --> Stop[停止保留已发请求记录]
+    Missing --> Stop
+```
+
+复用现有 CLAIM、RECOVER、RECORD_RESULT、HELP_RESULT、RECONCILE、STOP 和 TICK。宿主在恢复后依照可执行意图重新接入，过期的唤醒仅触发重查。模型允许安全请求再次占用额度，禁止将逻辑去重宣称为只请求提供方一次。费用观测不判断资源、不驱动任务转移，缺失时不推定为零。

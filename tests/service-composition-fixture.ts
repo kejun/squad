@@ -60,7 +60,11 @@ export class ServiceCompositionFixture {
       : { type: 'deliver', text: '宿主故障后沿原窗口完成的真实服务结果', artifactIds: [] };
     return { type: 'askUser', question: '等待明确的下一步' };
   } };
-  private start(local?: LocalRuntime) { this.service = new WebService(this.config, this.database, this.adapter, undefined, false, local); return this.service; }
+  private start(local?: LocalRuntime) {
+    this.service = new WebService(this.config, this.database, this.adapter, undefined, false, local, undefined,
+      this.order === 'pi-durable' ? { piDurable: true } : undefined);
+    return this.service;
+  }
   async prepare() {
     this.report.modelGate = verifyServiceCompositionModel();
     this.root = await mkdtemp(join(tmpdir(), 'squad-service-composition-')); this.database = join(this.root, 'team.sqlite');
@@ -82,10 +86,12 @@ export class ServiceCompositionFixture {
       return;
     }
     assert.equal(this.scenario, 'BT_K07');
+    assert.equal(!!service.piDurableHost?.healthy, this.order === 'pi-durable');
     this.probe.hostRoom = this.rooms[0]!;
     this.tasks = [service.submit(this.rooms[0]!, { id: 'host-error', text: '宿主调度边界故障' }).taskId!];
     await until(() => service.snapshot(this.rooms[0]!).tasks[0]?.supervision?.status === 'faulted', 'non-storage host error');
     assert(this.probe.hostThrown); assert.equal(this.calls.length, 0, 'Host failure must precede the adapter, not be an adapter WorkFailure');
+    assert(service.health().healthy, 'A room-local runner fault must not poison the shared execution backend');
     const context = service.engine.view(this.rooms[0]!, this.tasks[0]!)!.context;
     assert.equal(context.resilience!.window.openedAt, context.messages[0]!.at);
     assert.equal(context.resilience!.window.hardDeadline, context.messages[0]!.at + 60_000);

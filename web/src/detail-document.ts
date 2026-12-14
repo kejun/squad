@@ -48,6 +48,35 @@ export function artifactDocument(artifact: Pick<Artifact, "id" | "name" | "conte
   };
 }
 
+export function latestFinal(snapshot: RoomSnapshot, task: WebTask) {
+  return snapshot.messages.filter(message => message.taskId === task.id && message.kind === "final").at(-1);
+}
+
+/** Historical fallbacks from taskArtifacts are browsable, but cannot attest to a publication. */
+export function hasPublication(task: WebTask) {
+  return task.phase === "ended" && task.outcome === "complete" && !!task.currentArtifactIds
+    && !task.deliveryGaps?.length && task.delivery?.status !== "incomplete"
+    && (!task.publicationReview || task.publicationReview.status === "approved");
+}
+
+export function isPublishedArtifact(task: WebTask, artifact: Artifact) {
+  return hasPublication(task) && task.currentArtifactIds!.includes(artifact.id)
+    && artifact.id !== task.delivery?.reportArtifactId;
+}
+
+export function publicationText(snapshot: RoomSnapshot, task: WebTask, message?: Message): DetailDocument | null {
+  if (!hasPublication(task) || task.currentArtifactIds!.length || task.delivery) return null;
+  const final = latestFinal(snapshot, task);
+  if (!final || (message && message.id !== final.id) || final.author !== task.owner || final.artifactIds?.length
+    || (task.finalOutcomes && task.finalOutcomes[final.id] !== "complete")) return null;
+  const content = final.detailText ?? final.text;
+  return content.trim() ? {
+    id: JSON.stringify([snapshot.room.id, "text", task.id, final.id]),
+    name: safeDownloadName(`${task.goal}-成稿.md`),
+    content, mimeType: markdownType,
+  } : null;
+}
+
 function fence(text: string): string {
   let length = 3;
   for (const match of text.matchAll(/`+/g)) length = Math.max(length, match[0].length + 1);
@@ -58,31 +87,48 @@ function stamp(at: number): string {
   const date = new Date(at);
   return Number.isNaN(date.getTime()) ? "时间未知" : date.toISOString();
 }
+const outcomeLabels = { complete: "已完成", partial: "部分完成", failed: "执行失败", stopped: "已停止" };
 function taskStatus(task: WebTask): string {
-  if (task.phase === "ended") return ({ complete: "已完成", partial: "部分完成", failed: "执行失败", stopped: "已停止" })[task.outcome ?? "failed"];
+  if (task.phase === "ended") return outcomeLabels[task.outcome ?? "failed"];
   return ({ queued: "已排队", interpreting: "正在理解输入", running: "正在执行", waitingAssistance: "等待协助", coordinating: "正在协调", waitingHuman: "等待回复", checking: "检查交付", stopping: "正在停止" })[task.phase];
 }
 function nameOf(snapshot: RoomSnapshot, id: string): string {
   return snapshot.agents.find((agent) => agent.id === id)?.name ?? id;
 }
 function reportSections(artifacts: Pick<Artifact, "name" | "content">[]): string[] {
-  return artifacts.length ? ["## 交付产物", ...artifacts.map((artifact) =>
+  return artifacts.length ? ["## 任务文件", ...artifacts.map((artifact) =>
     `### ${line(artifact.name)}\n\n${/\.(?:md|markdown)$/i.test(artifact.name) ? artifact.content : fence(artifact.content)}`)] : [];
 }
 function eventSections(events: ExecutionEvent[]): string[] {
   return events.length ? ["## 执行记录", ...events.map((event) =>
     `### ${line(event.title)}\n\n时间：${stamp(event.at)}\n\n${fence(event.detail || "没有附加内容")}`)] : [];
 }
+export function requestFees(task: WebTask) {
+  const credits = task.openRouterCreditsByRequest ?? [];
+  const known = credits.filter(value => value !== null).length;
+  const items = credits.map(value => value === null ? "未知" : `${value} OpenRouter 点数`);
+  const summary = !known ? "未知" : items.length === 1 ? `已报告 1 笔 · ${items[0]}`
+    : known === items.length ? `已报告 ${known} 笔` : `${known} 笔已报告 · ${items.length - known} 笔未知`;
+  const note = "仅列出已记录的请求，实际扣费以提供方账单为准。停止任务不会撤销已发请求产生的费用。";
+  return { summary, items, note };
+}
 function taskSections(snapshot: RoomSnapshot, task: WebTask, message?: Message): string[] {
   const artifacts = message
     ? task.artifacts.filter((artifact) => message.artifactIds?.includes(artifact.id))
     : task.artifacts;
+  const historical = message?.kind === "final" && (task.phase !== "ended" || latestFinal(snapshot, task)?.id !== message.id);
+  const outcome = message?.kind === "final" && task.finalOutcomes?.[message.id];
+  const status = outcome ? outcomeLabels[outcome] : historical ? "历史结果" : taskStatus(task);
+  const result = message ?? (task.phase === "ended" ? latestFinal(snapshot, task) : undefined);
+  const fees = requestFees(task);
+  const breakdown = fees.items.length > 1 ? "\n\n" + fees.items.map((item, i) => `${i + 1}. ${item}`).join("\n") : "";
   return [
     `# ${message ? "消息详情" : "任务详情"}`,
     `## 目标\n\n${task.goal}`,
-    `- 群聊：${line(snapshot.room.title)}\n- 任务：${line(task.id)}\n- 状态：${taskStatus(task)}\n- 负责人：${line(nameOf(snapshot, task.owner))}\n- 执行请求：${task.usage.ordinary} / ${task.limits.ordinary}${task.deliveryReport !== "summary" ? `\n- 交付检查：${task.usage.checks} / ${task.limits.checks}` : ""}`,
-    ...(message ? [`## 结果\n\n作者：${line(nameOf(snapshot, message.author))}\n\n${message.detailText ?? message.text}`] : []),
-    ...(task.reason ? [`## 任务说明\n\n${task.reason}`] : []),
+    `- 群聊：${line(snapshot.room.title)}\n- 任务：${line(task.id)}\n- 状态：${status}\n- 负责人：${line(nameOf(snapshot, task.owner))}\n- 执行请求：${task.usage.ordinary} / ${task.limits.ordinary}${task.deliveryReport !== "summary" ? `\n- 交付检查：${task.usage.checks} / ${task.limits.checks}` : ""}`,
+    ...(!historical ? [`## 模型费用 · ${fees.summary}\n\n${fees.note}${breakdown}`] : []),
+    ...(result ? [`## ${historical ? "历史结果" : "结果"}\n\n作者：${line(nameOf(snapshot, result.author))}\n\n${result.detailText ?? result.text}`] : []),
+    ...(!historical && task.reason ? [`## 任务说明\n\n${task.reason}`] : []),
     ...(task.inputAnalyses?.length ? ["## 输入理解", ...task.inputAnalyses.map(input =>
       `### ${line(input.id)}\n\n状态：${input.status}\n\n原始输入：\n\n${input.rawText}${input.spec ? `\n\n${fence(JSON.stringify(input.spec, null, 2))}` : ""}`)] : []),
     ...reportSections(artifacts),
