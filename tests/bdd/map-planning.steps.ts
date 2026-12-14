@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { After, Given, Then, When } from '@cucumber/cucumber';
 import type { SpecWorld } from './steps.js';
-import { InputIntentFixture, parsedIntent } from '../input-intent-fixture.js';
+import { InputIntentFixture, intentConfig, parsedIntent } from '../input-intent-fixture.js';
 import { documentUrls, groupedIntent } from '../map-capacity-fixture.js';
 import { modelResponse } from '../model-regeneration-fixture.js';
 
@@ -49,6 +49,24 @@ const tasks = new Map([
   ['多人完成欧洲旅行攻略', '制定一份三人 14 天的欧洲自由行攻略。请多名成员一起完成，由负责人汇总各自实际产出。'],
 ]);
 const plans = new Map([['主笔直达', website], ['组合轻量核对', shortMaterials], ['独立攻略分工', collaborativeTrip]]);
+const weeks = documentUrls.slice(0, 4);
+const topics = ['科技', '财经', '体育'];
+for (const [task, plan, objective, scopes, result, synthesis] of [
+  ['四份周报写月报', '按周提取', `根据四份周报写月报，保留出处。\n${weeks.join('\n')}`, weeks, '成果、风险和出处', '跨周去重，整理进度变化'],
+  ['三类新闻', '按主题调查', '总结本周科技、财经和体育新闻', topics, '重要事件、时间和来源', '跨栏目去重并分主题摘要'],
+  ['欧洲自由行攻略', '按维度调研', '制定一份欧洲 15 天自由行攻略', ['城际交通', '住宿', '景点', '餐饮'], '可选方案及费用估算', '合并逐日行程和预算'],
+] as const) {
+  tasks.set(task, objective);
+  plans.set(plan, parsedIntent('request', {
+    objective, constraints: [], expectedOutputs: [synthesis], acceptanceCriteria: [],
+    collaboration: { mode: 'parallel', reason: '各范围可独立核对' },
+    decomposition: {
+      kind: 'mapReduce', synthesis,
+      sharedInputs: [task === '欧洲自由行攻略' ? '暂定巴黎7晚、罗马7晚' : objective],
+      partitions: scopes.map((scope, i) => ({ id: String(i + 1), objective: scope, expectedOutput: result })),
+    },
+  }));
+}
 const fixtures = new WeakMap<SpecWorld, InputIntentFixture>();
 const fixture = (world: SpecWorld) => fixtures.get(world)!;
 
@@ -72,7 +90,7 @@ When('宿主在一次理解请求中取得「{word}」', async function (this: S
   assert.deepEqual(run.context().inputAnalyses?.at(-1)?.spec, spec);
 });
 
-Then('模型应收到比较分工开销、识别可直做草案并优先保留显式协作要求的指引', function (this: SpecWorld) {
+Then('模型应收到按空闲人数优先安排独立工作并保留显式协作要求的指引', function (this: SpecWorld) {
   const [request] = fixture(this).requests;
   assert.equal(request!.context.maxPartitions, 8);
   assert.equal(request!.context.maxConcurrentPartitions, 4);
@@ -81,7 +99,9 @@ Then('模型应收到比较分工开销、识别可直做草案并优先保留�
   assert(/choose singleOwner for a short/i.test(prompt), '简单任务应交给负责人');
   assert(/omit decomposition in clarify and singleOwner/i.test(prompt), '负责人直做不应提供分片');
   assert.match(prompt, /group.+same short check.+each source separately traceable/i);
-  assert.match(prompt, /use singleOwner when stated assumptions and a few focused checks can produce a useful first draft/i);
+  assert.match(prompt, /default to parallel.*even when the owner can draft alone/i);
+  assert.match(prompt, /use every available slot.*independent packages/i);
+  assert.doesNotMatch(prompt, /use singleOwner when stated assumptions|prefer two distinct contributions/i);
   assert.match(prompt, /explicit verification.*fixed sources.*still apply/i);
   assert.match(prompt, /explicitly requires multiple members.*preserve.*constraint/i);
   assert.match(prompt, /choose parallel even if an owner could draft alone/i);
@@ -119,7 +139,7 @@ Then('宿主应保留全部要求并按计划派发「两名成员按共同口�
   assert.equal(new Set(pending.map(work => work.target)).size, 2);
   assert.deepEqual(pending.map(work => work.payload.partition), collaborativeTrip.decomposition!.partitions);
   assert.deepEqual(pending.map(work => (work.payload.inputIntents as { spec: unknown }[]).at(-1)?.spec), [collaborativeTrip, collaborativeTrip]);
-  assert.match(run.requests[0]!.messages[0]!.content, /first-pass advisory plan.*two distinct contributions/i);
+  assert.match(run.requests[0]!.messages[0]!.content, /avoid duplicate work.*fill slots/i);
   run.response = request => modelResponse({ type: 'answer', status: 'success', text: `按共同假设整理${(request.context.partition as { id: string }).id}` });
   assert(await run.run());
   assert(await run.run());
@@ -132,4 +152,53 @@ Then('宿主应保留全部要求并按计划派发「两名成员按共同口�
     assert.match(prompt, /skip optional lookups/i);
     assert.match(prompt, /explicitly required sources.*material feasibility/i);
   }
+});
+
+Then(/^宿主应保留全部要求并按计划派发「(四人各核对一周|三人各调查一类|四人分别调研行程材料)」$/, function (this: SpecWorld, outcome: string) {
+  const run = fixture(this);
+  const pending = run.engine.pending(run.room, run.task);
+  const count = outcome.startsWith('三') ? 3 : 4;
+  assert.equal(pending.length, count);
+  assert.equal(new Set(pending.map(work => work.target)).size, count);
+  assert(pending.every(work => work.kind === 'assistance' && work.target !== run.context().owner));
+  assert.deepEqual(pending.map(work => work.payload.partition), run.context().inputAnalyses?.at(-1)?.spec?.decomposition?.partitions);
+});
+
+Given('月报需要逐份提取四周进展且有{int}名空闲协作者', function (this: SpecWorld, slots: number) {
+  const config = intentConfig();
+  config.bots = config.bots.slice(0, slots + 1);
+  const run = new InputIntentFixture(config);
+  fixtures.set(this, run);
+  assert(run.submit(tasks.get('四份周报写月报')!).ok);
+  assert.equal(run.work.payload.maxConcurrentPartitions, slots);
+});
+
+When('主笔按四个独立周报分片收取各项进展', async function (this: SpecWorld) {
+  const run = fixture(this);
+  run.replies.push({ type: 'interpretation', spec: plans.get('按周提取') });
+  assert(await run.run());
+  run.response = request => {
+    assert.equal(request.kind, 'assistance');
+    const week = (request.context.partition as { objective: string }).objective;
+    return modelResponse({ type: 'answer', status: 'success', text: '进展来自 ' + week });
+  };
+  for (let remaining = weeks.length; remaining > 0; --remaining) {
+    const pending = run.engine.pending(run.room, run.task);
+    assert.equal(pending.length, Math.min(run.config.bots.length - 1, remaining));
+    assert(pending.every(w => w.kind === 'assistance' && w.target !== run.context().owner));
+    assert.equal(new Set(pending.map(w => w.target)).size, pending.length);
+    assert(await run.run());
+  }
+});
+
+Then('每轮应充分利用空闲成员且每份周报只核对一次', function (this: SpecWorld) {
+  const sent = fixture(this).requests.slice(1);
+  assert.deepEqual(sent.map(r => (r.context.partition as { objective: string }).objective).sort(), [...weeks].sort());
+});
+
+Then('收齐四份进展后才应发起一次归并', function (this: SpecWorld) {
+  const run = fixture(this);
+  assert.deepEqual(run.engine.pending(run.room, run.task).map(w => w.kind), ['discussionSummary']);
+  assert.equal(run.context().intents.filter(w => w.kind === 'discussionSummary').length, 1);
+  assert.deepEqual(run.context().discussion!.results.map(r => r.answer).sort(), weeks.map(url => '进展来自 ' + url).sort());
 });

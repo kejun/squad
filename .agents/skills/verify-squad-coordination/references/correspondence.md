@@ -305,3 +305,11 @@ LB07 第二阶段最终复验：冻结产品 `e1c29edbc080b4638b34b9406e4e81b057
 ## 发现候选和结构化重写
 
 三路发现只读取已发布元数据，重写通过同一工作提交修正记录。每次模型请求仍经过 `CONSUME`，已领取宿主读取到启动时核对普通执行额度。[范围与源码对应](../../../../docs/requirements/verified-host-reads.md#形式化对应核查)
+
+## 空闲成员与意图分片（GA-10、GA-10-V1）
+
+[首轮 CI](https://github.com/kejun/squad/actions/runs/49200267358) 在检查源码对应时阻断。对照 `634b0cc` 至 `e42c2c3`，九份清单的 1,200 个文件项中，每份仅 `src/model-adapter.ts` 变化。差异限于 interpretation 的系统提示。两个数值来自 `prepareInterpretation` 和领取时刷新的只读容量，旧载荷缺字段时省略这句。模型建议可能改变，成员仍由宿主选择。
+
+- Coordination 的 Shards、InputBoundary 与预算模型仍从原事件和资源条件开始。未改容量公式、计划准入、队列、重试次数或归并时机。原有限域不证明模型会选到合适的分片数。
+- Handoff、Delivery 的目标版本、结果交接、证据与候选冻结不变。Authority、Local Effects、Host Retry 的领取许可、工具边界、请求计费和未决效果处理不变。
+- 保留全部性质、回放、负对照和独立读回，仅同步上述文件指纹。首轮分工由 BT_Q08、BT_Q62、BT_Q83 及[计划样本](../../../../docs/testing/intent-capacity-evaluation/README.md)另验。样本中来源缺失和无效编号仍需单独处理。
