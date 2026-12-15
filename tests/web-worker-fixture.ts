@@ -6,6 +6,7 @@ import { dirname, join, resolve } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { fileURLToPath } from 'node:url';
 import type { TaskContext } from '../src/types.js';
+import { typescriptArgs } from './fixtures/typescript-args.js';
 
 const repository = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const pause = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
@@ -34,9 +35,7 @@ function bootstrapEnvironment(directory: string, port: number, overrides?: NodeJ
 }
 export async function startWorker(directory: string, overrides?: NodeJS.ProcessEnv): Promise<Worker> {
   const port = await freePort();
-  // A killed Web worker must not orphan an external tsx compiler process.
-  const child = spawn(process.execPath, ['--experimental-transform-types', '--loader',
-    join(repository, 'tests/fixtures/typescript-loader.mjs'), join(repository, 'scripts/web.ts')], {
+  const child = spawn(process.execPath, [...typescriptArgs, join(repository, 'scripts/web.ts')], {
     cwd: directory, env: bootstrapEnvironment(directory, port, overrides), stdio: ['ignore', 'pipe', 'pipe'],
   });
   let logs = '';

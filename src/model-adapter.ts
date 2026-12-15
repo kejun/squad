@@ -731,8 +731,9 @@ const modelTransportCodes = new Set(['UND_ERR_CONNECT_TIMEOUT', 'UND_ERR_HEADERS
 const savedTransportCode = (error: unknown) => transportDetails(error).find(code => modelTransportCodes.has(code));
 
 function openModelTransport(timeouts: { headersTimeout: number; bodyTimeout: number }): ClosableTransport {
-  const symbol = Symbol.for('undici.globalDispatcher.1');
-  const installed = () => Reflect.get(globalThis, symbol) as { constructor?: new (options: { headersTimeout: number; bodyTimeout: number }) => ClosableTransport } | undefined;
+  // Undici 8 exposes a compatibility wrapper at .1. Only its .2 Agent accepts timeout options.
+  const installed = () => (Reflect.get(globalThis, Symbol.for('undici.globalDispatcher.2'))
+    ?? Reflect.get(globalThis, Symbol.for('undici.globalDispatcher.1'))) as { constructor?: new (options: typeof timeouts) => ClosableTransport } | undefined;
   // Node installs its bundled dispatcher on the first fetch. An already-aborted probe does that without a network request.
   if (!installed()?.constructor) {
     const probe = new AbortController();

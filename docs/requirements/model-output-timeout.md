@@ -1,5 +1,15 @@
 # 模型默认输出额度与非流式传输时限
 
+### PR #127 的运行时兼容性核查
+
+OUT-08　当 Web 宿主在支持的 Node 版本上发起已授权的请求时，适配器应把原有响应头和正文时限交给该运行时的 HTTP 客户端。核查通过。沿用 OUT-03 至 OUT-07、BT_Y176–Y179、BT_D12 和 BT_D14–D19 的传输及恢复契约。Node 26 的旧版全局标识指向兼容包装器，无法用时限参数构造客户端。修正前在 26.15.0 上直接运行 BT_D12 和 BT_Y177 的四例，回环服务均未收到请求。问题发生在取得执行许可后、发送 HTTP 前。
+
+实现范围限于选择现有客户端的构造器。保持原有探测、请求、销毁、超时、重试、模型协议和执行授权。九组形式化清单均包含 `src/model-adapter.ts`，逐项核对该文件的唯一改动，模型输入和状态转移不变。原有模型不能证明具体 Node 版本的 HTTP 兼容性，该项由真实回环传输验收。
+
+在 `987bb5a` 上先用 `node --import tsx tests/<名称>.ts` 分别复验 `maximum-budget-model-gate`、`model-response-model-gate` 和 `model-network-recovery-model-fixture`，三项通过。预算耗尽或停止后不再重试，停止后的迟到结果被拒绝，网络恢复保留原有持久化证据。修正后在 26.15.0 上重跑上述四例全部通过，在 26.0.0 上直接执行持久化、Pi 宿主及传输时限的 47 个非浏览器场景全部通过。
+
+同步 handoff、authority、coordination 的基础与组合清单，以及 delivery、local-effects、host-retry。local-effects 还覆盖 SQLite 和本地操作崩溃夹具。Node 26 移除了原生类型转换参数，子进程改为按运行时能力选择进程内转换方式，两个共用加载文件纳入清单。原有事务屏障、回执和 SIGKILL 注入点保持不变。Node 26.0.0 上 SQLite 六个正例通过，两个破坏原子性的负对照均被检出，本地操作的 `beforeReceipt` 和 `authorized` 中断测试通过。
+
 原始要求：默认 `maxTokens` 从既有环境变量读取，缺省 384000；不要另开一条配置路径。生产现象是方案师（qwen4-max-preview）没有报错退出，而是被 300 秒固定上限连续卡住后人工停止。300000 毫秒是 Node fetch（undici）默认 `headersTimeout`。当前请求 `stream: false`，提供方要等整段生成结束才发送响应头，所以等响应头等于等整段生成。默认输出额度提到 384000 后，单轮生成更容易超过 300 秒。
 
 | 编号 | EARS 要求 | 验收 |

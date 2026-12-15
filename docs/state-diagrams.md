@@ -2784,7 +2784,8 @@ flowchart LR
 flowchart LR
   Claim[已领取的模型意图] --> Limit[读取响应头和响应体时限]
   Limit -->|非法时限 / 不发出请求| Reject[WORK_FAILED]
-  Limit --> Wait[stream false 等待完整响应头]
+  Limit --> Client[选择运行时的 Undici Agent 并传入原有时限]
+  Client --> Wait[stream false 等待完整响应头]
   Wait -->|时限内完整正文且协议通过| Result[既有结果事件]
   Wait -->|协议不通过| Repair[既有格式修复或失败]
   Wait -->|超过客户端时限| Net[WORK_FAILED 可重试网络失败]

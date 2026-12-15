@@ -11,6 +11,7 @@ import { processingWindow, taskHumanGate } from '../../src/task/resilience.js';
 import type { WorkAdapter } from '../../src/runner.js';
 import type { Intent } from '../../src/types.js';
 import { hostUntil } from '../host-approval-fixture.js';
+import { typescriptArgs } from '../fixtures/typescript-args.js';
 import { piFixture, type PiFixture } from '../pi-fixture.js';
 import type { SpecWorld } from './steps.js';
 
@@ -43,7 +44,7 @@ class Recovery {
   async interrupt(point: 'stopped' | 'inflight') {
     const f = this.f;
     await f.close();
-    const child = spawnSync(process.execPath, ['--experimental-transform-types', '--loader', './tests/fixtures/typescript-loader.mjs',
+    const child = spawnSync(process.execPath, [...typescriptArgs,
       'tests/pi-recovery-child.ts', point, f.path, f.piPath, f.room, f.task, this.owner], { encoding: 'utf8', timeout: 15_000 });
     assert.ifError(child.error);
     assert.equal(child.signal, 'SIGKILL', child.stderr);
