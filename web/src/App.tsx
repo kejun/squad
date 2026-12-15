@@ -3,6 +3,7 @@ import {
   Suspense,
   useCallback,
   useEffect,
+  useLayoutEffect,
   useRef,
   useState,
   type KeyboardEvent,
@@ -38,6 +39,7 @@ import {
 } from "lucide-react";
 import type { ArtifactReference, ArtifactSourceMetadata, Message } from "../../src/types";
 import { parseArtifactRequest } from "../../src/artifact-request";
+import { coordinatorNotice } from './coordinator-report-presentation';
 import { compactMessage } from "../../src/presentation";
 import type { WebAgent, WebAssistance } from "../../src/web/contracts";
 import { AssistanceRetry, assistanceRetrySubmission } from "./AssistanceRetry";
@@ -52,7 +54,7 @@ import { useWorkspaceDrafts } from './use-workspace-drafts';
 import { HostApprovals } from './HostApprovals';
 import { HostRetryButton } from './HostRetryButton';
 import { RoomDeletion, RoomDeletionStatus } from './RoomDeletion';
-import { finalLabel, statusContent } from './TaskProgress';
+import { compactGoal, finalLabel, statusContent } from './TaskProgress';
 import { HumanBlockers, inlineClarificationFor } from './HumanBlockers';
 import { ModelNetworkRecovery } from './ModelNetworkRecovery';
 
@@ -61,7 +63,7 @@ const MessageText = lazy(() =>
 );
 const Details = lazy(() => import("./Details").then((module) => ({ default: module.Details })));
 const TaskDebug = lazy(() => import("./TaskDebug").then(module => ({ default: module.TaskDebug })));
-const roomStatus = { attention: '待我处理', fault: '异常', running: '进行中', complete: '已完成' };
+const roomStatus = { partial: '部分交付', attention: '待我处理', fault: '异常', running: '进行中', complete: '已完成' };
 
 export function App() {
   const workspace = useWorkspace();
@@ -121,7 +123,14 @@ export function Workspace({
   const textarea = useRef<HTMLTextAreaElement>(null);
   const dismissedBlockers = useRef(new Set<string>());
   const navigationToggle = useRef<HTMLButtonElement>(null);
-  const detailsToggle = useRef<HTMLDivElement>(null);
+  const detailsToggle = useRef<HTMLButtonElement>(null);
+  const focusAfterClose = useRef<HTMLElement | null>(null);
+  useLayoutEffect(() => {
+    // On mobile the conversation stays inert until the detail overlay unmounts.
+    if (detailOpen) return;
+    focusAfterClose.current?.focus();
+    focusAfterClose.current = null;
+  }, [detailOpen]);
   const reading = useRoomReading(roomId, snapshot, workspace.deletedRooms);
   const sendIdentities = useRef<Record<string, {
     payload: string;
@@ -148,8 +157,12 @@ export function Workspace({
     blocker.taskId === task.id && blocker.scope === 'task' && blocker.requiredHuman && blocker.status === 'open' && !blocker.source) : undefined;
   const drafts = useWorkspaceDrafts(draftKey, task, taskBlocker, workspace.deletedRooms);
   const { newTask, draft: { text, mentions, source: sourceArtifact } } = drafts;
-  const isRevision = !!sourceArtifact || !!parseArtifactRequest(text.trim());
-  const changedTarget = drafts.changed && !isRevision && !!snapshot;
+  const artifactRequest = parseArtifactRequest(text.trim());
+  const isRevision = !!sourceArtifact || !!artifactRequest;
+  // A plain filename can fall back to the active task if no published file matches.
+  const changedTarget = drafts.changed && !!snapshot && !sourceArtifact && !artifactRequest?.explicit;
+  const showTarget = newTask || (task && !isRevision && !drafts.question);
+  const draftSwitch = newTask ? '返回原草稿' : drafts.hasNewDraft ? '打开独立草稿' : '另写新委托';
   const loadingRoom = !!roomId && !snapshot;
   const selected = agents.find((agent) => agent.id === selectedAgent) ?? null;
   const activeAgents = agents.filter((agent) => !agent.retired);
@@ -176,7 +189,6 @@ export function Workspace({
     setCandidatesByRoom(previous => ({ ...previous, [draftKey]: [] }));
     delete sendIdentities.current[draftKey];
     setError("");
-    textarea.current?.focus();
   };
   const removeSource = () => {
     if (sending) return;
@@ -225,10 +237,11 @@ export function Workspace({
     setSidebarOpen(false);
     navigationToggle.current?.focus();
   };
-  const closeDetails = () => {
+  const dismissDetails = (target: HTMLElement | null) => {
+    focusAfterClose.current = target;
     setDetailOpen(false);
-    detailsToggle.current?.querySelector<HTMLButtonElement>("button")?.focus();
   };
+  const closeDetails = () => dismissDetails(detailsToggle.current);
   const addMention = (agent: WebAgent) => {
     const withoutQuery = text.replace(/@[\w-]*$/, "");
     setText(
@@ -400,9 +413,18 @@ export function Workspace({
     (agent) => agentStatus(agent.id, snapshot, connected) === "执行中",
   );
   const status = latestTask && statusContent(latestTask, connected, executing);
+  const pendingReply = connected && !!drafts.question && task?.phase === 'waitingHuman' && status?.tone !== 'fault';
   const working = task && !["waitingHuman", "stopping"].includes(task.phase)
     && (!task.supervision || ['running', 'repairing'].includes(task.supervision.status))
     && (!task.modelNetwork || executing.length > 0);
+  const openContinue = () => {
+    if (!latestTask || task || sending || deleting || !connected) return;
+    setContinueTarget(latestTask.id);
+    setRevisionRequest('');
+  };
+  const revision = !task && latestTask?.phase === 'ended' && latestTask.outcome === 'partial'
+    && latestTask.publicationReview?.status === 'stopped' && connected && !deleting && !sending
+    ? { taskId: latestTask.id, open: openContinue } : undefined;
   const navigationExpanded = panels.layout.mobile ? sidebarOpen : !panels.leftCollapsed;
   const toggleNavigation = () => {
     if (panels.layout.mobile) setSidebarOpen((open) => !open);
@@ -445,7 +467,9 @@ export function Workspace({
             disabled={creating || !connected}
           >
             <Plus size={16} />
-            新建群聊<span>⌘ N</span>
+            新建群聊
+            {typeof window !== 'undefined' && window.matchMedia?.('(display-mode: standalone) and (pointer: fine)').matches &&
+              <span>{/Mac/.test(navigator.platform) ? '⌘ N' : 'Ctrl + N'}</span>}
           </Button>
           <div className="sidebar-section-title room-list-tabs" role="group" aria-label="群聊分类">
             <Button aria-pressed={roomFilter === 'all'} onClick={() => setRoomFilter('all')}>群聊</Button>
@@ -554,12 +578,13 @@ export function Workspace({
             <div className="chat-title">
               <h1>{title}</h1>
             </div>
-            <div className="header-actions" ref={detailsToggle}>
+            <div className="header-actions">
               <span className={`connection-label ${connected ? "" : "disconnected"}`} role="status">
                 {connected ? <><span className="tiny-dot" />已连接</> : <><WifiOff size={12} />连接中断</>}
               </span>
               {debugEnabled && <IconButton label="打开状态机调试" onClick={() => setDebugOpen(true)}><Bug size={18} /></IconButton>}
               <IconButton
+                ref={detailsToggle}
                 label={detailOpen ? "收起详情" : "查看任务详情"}
                 onClick={() => {
                   if (detailOpen && !selectedAgent) closeDetails();
@@ -667,7 +692,7 @@ export function Workspace({
                     (agent) => agent.id === message.author,
                   );
                   const isUser = message.kind === "user";
-                  const displayText = isUser ? message.text : compactMessage(message.text);
+                  const displayText = isUser ? message.text : compactMessage(coordinatorNotice(message, agents));
                   const messageTask = snapshot?.tasks.find((item) => item.id === message.taskId);
                   const label = message.kind === "final"
                     ? finalLabel(messageTask, message.id, lastFinal.get(message.taskId) === message.id) : null;
@@ -728,7 +753,7 @@ export function Workspace({
                           )}
                           <time>{time(message.at)}</time>
                           {label && (
-                            <span className="delivery-label" data-complete={label === '交付'}>
+                            <span className="delivery-label" data-complete={label === '交付'} data-outcome={messageTask?.finalOutcomes?.[message.id]}>
                               {label === '交付' ? <Check size={13} /> : <CircleAlert size={13} />}
                               {label}
                             </span>
@@ -808,29 +833,36 @@ export function Workspace({
               {latestTask && status && (
                 <div className="task-status-row">
                   <Button
-                    className="task-status-button" data-tone={status.tone}
+                    className="task-status-button" data-tone={pendingReply ? 'details' : status.tone}
                     onClick={() => {
                       setSelectedAgent(null);
                       setDetailTarget(latestTask ? { taskId: latestTask.id } : null);
                       setDetailOpen(true);
                     }}
                   >
-                    <span
-                      className={`task-status-icon ${working && connected ? "is-working" : ""}`}
-                    >
-                      {working && connected ? (
-                        <LoaderCircle size={13} className="spin" />
-                      ) : latestTask.outcome === "complete" ? (
-                        <Check size={13} />
-                      ) : (
-                        <CircleAlert size={13} />
-                      )}
-                    </span>
-                    <span className="task-status-copy" role="status" aria-atomic="true">
-                      <strong>{status.label}</strong>
-                      {status.summary && <span className="status-summary">{status.summary}</span>}
-                    </span>
-                    <span className="status-action">{status.action}</span>
+                    {pendingReply ? <span>{status.action}</span> : <>
+                      <span
+                        className={`task-status-icon ${working && connected ? "is-working" : ""}`}
+                      >
+                        {working && connected ? (
+                          <LoaderCircle size={13} className="spin" />
+                        ) : latestTask.outcome === "complete" ? (
+                          <Check size={13} />
+                        ) : (
+                          <CircleAlert size={13} />
+                        )}
+                      </span>
+                      <span className="task-status-copy" role="status" aria-atomic="true">
+                        <strong>{status.label}</strong>
+                        {status.summary && <span className="status-summary">
+                          {status.compact ? <>
+                            <span className="status-full">{status.summary}</span>
+                            <span className="status-compact">{status.compact}</span>
+                          </> : status.summary}
+                        </span>}
+                      </span>
+                      <span className="status-action">{status.action}</span>
+                    </>}
                     <ChevronRight size={12} />
                   </Button>
                   {task && task.phase !== "stopping" ? (
@@ -849,11 +881,8 @@ export function Workspace({
                     latestTask.outcome !== "complete" ? (
                     <Button
                       className="continue-button"
-                      onClick={() => {
-                        setContinueTarget(latestTask.id);
-                        setRevisionRequest('');
-                      }}
-                      disabled={sending || !connected}
+                      onClick={openContinue}
+                      disabled={sending || deleting || !connected}
                     >
                       继续执行
                       <ArrowUpRight size={12} />
@@ -877,7 +906,8 @@ export function Workspace({
             )}
             {sourceCandidates.length > 0 && <div className="source-candidates" aria-label="选择来源产物">
               {sourceCandidates.map(source => <Button key={`${source.sourceTaskId}:${source.artifactId}`} className="result-link"
-                aria-label={`选择来源 ${source.name} ${source.sourceTaskId}`} disabled={sending || !connected} onClick={() => selectSource(source)}>
+                aria-label={`选择来源 ${source.name} ${source.sourceTaskId}`} disabled={sending || !connected}
+                onClick={() => { selectSource(source); textarea.current?.focus(); }}>
                 {source.name} · {source.sourceTaskId} · {agents.find(agent => agent.id === source.owner)?.name ?? source.owner} · {new Date(source.publishedAt).toLocaleString()}
               </Button>)}
             </div>}
@@ -888,21 +918,24 @@ export function Workspace({
             <div className={`composer ${mentionOpen ? "mention-is-open" : ""}`}>
               {changedTarget ? (
                 <div className="draft-target changed" role="status" id="draft-target">
-                  <span>原任务或问题已变更，请重新选择草稿的发送目标。</span>
-                  {task && <span className="draft-goal">当前 · {taskBlocker?.question ?? task.goal}</span>}
+                  <strong>发送目标已变更，草稿尚未发送</strong>
+                  {drafts.draft.origin && <span className="draft-goal">{drafts.draft.origin}</span>}
+                  {task && <span className="draft-goal" title={drafts.question ?? task.goal}>
+                    {drafts.question ? '当前问题' : '当前任务'} · {compactGoal(drafts.question ?? task.goal)}
+                  </span>}
                   {task && <Button disabled={sending || !connected || deleting} onClick={() => {
                     drafts.retarget();
                     textarea.current?.focus();
-                  }}>{task.phase === 'waitingHuman' ? '改为回复当前问题' : '改为补充当前任务'}</Button>}
+                  }}>{task.phase === 'waitingHuman' ? '改为回复当前问题' : '补充到当前任务'}</Button>}
                   {!drafts.hasNewDraft && <Button disabled={sending || !connected || deleting} onClick={() => {
                     drafts.convertToNew();
                     textarea.current?.focus();
-                  }}>转为新委托</Button>}
+                  }}>用此草稿新建委托</Button>}
                 </div>
-              ) : (newTask || (task && !isRevision)) && (
+              ) : showTarget && (
                 <div className="draft-target" id="draft-target">
                   <strong>{newTask ? '独立新委托' : task?.phase === 'waitingHuman' ? '回复' : '补充'}</strong>
-                  {!newTask && <span className="draft-goal" title={task?.goal}>{task?.goal}</span>}
+                  {!newTask && task && <span className="draft-goal" title={task.goal}>{compactGoal(task.goal)}</span>}
                 </div>
               )}
               <textarea
@@ -910,7 +943,8 @@ export function Workspace({
                 value={text}
                 maxLength={32000}
                 readOnly={loadingRoom}
-                aria-describedby={changedTarget || newTask || (task && !isRevision) ? 'draft-target' : undefined}
+                aria-describedby={changedTarget || showTarget ? 'draft-target' : undefined}
+                aria-description={!newTask && !changedTarget && !isRevision ? drafts.question : undefined}
                 onChange={(event) => {
                   setText(event.target.value);
                   const match = /@([\w-]*)$/.test(event.target.value);
@@ -922,7 +956,7 @@ export function Workspace({
                 placeholder={
                   newTask ? "输入独立的新委托…" : task
                     ? task.phase === "waitingHuman"
-                      ? "回复成员，帮助团队继续…"
+                      ? drafts.question ? `回复 · ${compactGoal(drafts.question)}` : "回复成员，帮助团队继续…"
                       : "补充当前工作…"
                     : "发送消息，或 @ 点名一位成员…"
                 }
@@ -992,13 +1026,13 @@ export function Workspace({
                   </Popover.Portal>
                 </Popover.Root>
                 <div className="composer-right">
-                  {(task || newTask || drafts.hasNewDraft) && <Button className="mention-trigger" aria-label="新委托"
+                  {(task || newTask || drafts.hasNewDraft) && <Button className="mention-trigger" aria-label={draftSwitch}
                     aria-pressed={newTask} disabled={sending || !connected || deleting} onClick={() => {
                       switchDraft(!newTask);
-                    }}>新委托</Button>}
-                  <span className="send-hint">
+                    }}>{draftSwitch}</Button>}
+                  {!changedTarget && <span className="send-hint">
                     Enter 发送 <span>·</span> Shift + Enter 换行
-                  </span>
+                  </span>}
                   <Button
                     className="send-button"
                     disabled={!text.trim() || changedTarget || loadingRoom || sending || !connected || deleting}
@@ -1043,8 +1077,9 @@ export function Workspace({
               agent={selected}
               connected={connected}
               target={detailTarget ?? undefined}
+              revision={revision}
               onAgent={openAgent}
-              onReference={connected && !sending && !deleting ? source => { selectSource(source); setDetailOpen(false); } : undefined}
+              onReference={connected && !sending && !deleting ? source => { selectSource(source); dismissDetails(textarea.current); } : undefined}
               onClose={closeDetails}
               />
               </Suspense>
@@ -1054,31 +1089,33 @@ export function Workspace({
       </div>
       <Dialog.Root open={continueTarget !== null} onOpenChange={open => { if (!open) setContinueTarget(null); }}>
         <Dialog.Portal><Dialog.Backdrop className="host-approval-backdrop" />
-          <Dialog.Popup className="host-approval-dialog" aria-busy={sending}>
+          <Dialog.Popup className="host-approval-dialog question-dialog" aria-busy={sending}>
             <div className="host-approval-heading">
               <Dialog.Title>继续处理当前任务</Dialog.Title>
               <Dialog.Close aria-label="关闭继续确认"><X size={18} /></Dialog.Close>
             </div>
-            <Dialog.Description>继续会沿用原处理窗口。原窗口已耗尽时，只有明确授权新的时长才会建立新窗口。</Dialog.Description>
-            {continueTarget !== latestTask?.id || task ? <p role="status">任务状态已改变，请返回群聊查看最新状态。</p>
-              : <p className="continue-goal">{latestTask.goal}</p>}
-            <label className="revision-request">修订要求（可选）
-              <textarea rows={3} maxLength={32000} aria-label="修订要求" placeholder="例如，只调整正文中的统计口径，保留摘要和附件。"
-                value={revisionRequest} onChange={event => setRevisionRequest(event.target.value)} disabled={sending} />
-            </label>
-            <label>新处理时长（分钟）<input type="number" min="1" step="1" aria-label="新处理时长（分钟）"
-              value={continueMinutes} onChange={event => setContinueMinutes(event.target.value)} disabled={sending} /></label>
-            {error && <p role="alert">{error}</p>}
-            <div className="host-approval-actions">
-              <Dialog.Close disabled={sending}>取消继续</Dialog.Close>
-              <Button disabled={sending || !connected || deleting || continueTarget !== latestTask?.id || !!task} onClick={() => { void send(true); }}>沿用原窗口继续</Button>
-              <Button className="primary" disabled={sending || !connected || deleting || continueTarget !== latestTask?.id || !!task} onClick={() => {
-                const minutes = Number(continueMinutes);
-                if (!Number.isSafeInteger(minutes) || minutes <= 0 || !Number.isSafeInteger(minutes * 60_000)) {
-                  setError('新处理时长必须为正整数分钟。'); return;
-                }
-                void send(true, undefined, minutes * 60_000);
-              }}>授权新窗口并继续</Button>
+            <div className="question-body">
+              <Dialog.Description>可沿用原处理窗口。若时间已用完，请确认新时长并授权新窗口。</Dialog.Description>
+              {continueTarget !== latestTask?.id || task ? <p role="status">任务状态已改变，请返回群聊查看最新状态。</p>
+                : <p className="continue-goal">{latestTask.goal}</p>}
+              <label>修订要求（可选）
+                <textarea rows={3} maxLength={32000} aria-label="修订要求" placeholder="例如，只调整正文中的统计口径，保留摘要和附件。"
+                  value={revisionRequest} onChange={event => setRevisionRequest(event.target.value)} disabled={sending} />
+              </label>
+              <label>新处理时长（分钟）<input type="number" min="1" step="1" aria-label="新处理时长（分钟）"
+                value={continueMinutes} onChange={event => setContinueMinutes(event.target.value)} disabled={sending} /></label>
+              {error && <p role="alert">{error}</p>}
+              <div className="question-actions continue-actions">
+                <Dialog.Close disabled={sending}>取消继续</Dialog.Close>
+                <Button disabled={sending || !connected || deleting || continueTarget !== latestTask?.id || !!task} onClick={() => { void send(true); }}>沿用原窗口继续</Button>
+                <Button className="primary" disabled={sending || !connected || deleting || continueTarget !== latestTask?.id || !!task} onClick={() => {
+                  const minutes = Number(continueMinutes);
+                  if (!Number.isSafeInteger(minutes) || minutes <= 0 || !Number.isSafeInteger(minutes * 60_000)) {
+                    setError('新处理时长必须为正整数分钟。'); return;
+                  }
+                  void send(true, undefined, minutes * 60_000);
+                }}>授权新窗口并继续</Button>
+              </div>
             </div>
           </Dialog.Popup>
         </Dialog.Portal>

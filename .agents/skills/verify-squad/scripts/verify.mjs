@@ -380,14 +380,14 @@ async function reports() {
   const preview = page.getByRole('complementary', { name: '报告预览', exact: true });
   await preview.getByRole('heading', { name: '验证报告', exact: true }).waitFor();
   await capture('reports-preview');
-  await click('button', '复制详情');
-  await page.getByRole('status').getByText('已复制', { exact: true }).waitFor();
+  await click('button', '复制成稿');
+  await preview.getByRole('status').filter({ hasText: /^已复制成稿$/ }).waitFor();
   const clipboard = await page.evaluate(() => navigator.clipboard.readText());
   assert.equal(clipboard, report);
   writeFileSync(join(evidence, 'clipboard.txt'), clipboard);
   log('clipboard-readback', { matchesReport: true });
   const downloaded = page.waitForEvent('download');
-  await click('button', '导出详情');
+  await click('button', '下载成稿');
   const download = await downloaded;
   assert.equal(download.suggestedFilename(), 'verification-report.md');
   await download.saveAs(join(evidence, 'verification-report.md'));
@@ -455,6 +455,22 @@ async function assistance() {
   await page.getByRole('log').getByText('builder-3 已核查完成', { exact: true }).waitFor();
   await capture('assistance-team-review');
 }
+// Measure rendered, opaque sRGB text against its actual panel background.
+async function checkContrast(selector, panel) {
+  const color = await page.locator(selector).first().evaluate(el => getComputedStyle(el).color);
+  const background = await page.locator(panel).evaluate(el => getComputedStyle(el).backgroundColor);
+  const luminance = rgb => {
+    assert.match(rgb, /^rgb\(\d+, \d+, \d+\)$/);
+    const channels = rgb.match(/\d+/g).map(n => Number(n) / 255)
+      .map(v => v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4);
+    return 0.2126 * channels[0] + 0.7152 * channels[1] + 0.0722 * channels[2];
+  };
+  const [low, high] = [luminance(color), luminance(background)].sort((a, b) => a - b);
+  const ratio = (high + 0.05) / (low + 0.05);
+  log('text-contrast', { selector, color, background, ratio, viewport: page.viewportSize() });
+  assert(ratio >= 4.5, `${selector} contrast: ${ratio}`);
+}
+
 async function layout() {
   await page.setViewportSize({ width: 1440, height: 1000 });
   const room = await newRoom();
@@ -462,6 +478,7 @@ async function layout() {
   await done(room, 'A');
   await page.getByRole('complementary', { name: '群聊和成员' }).getByRole('button', { name: '查看方案师的执行过程' }).click();
   await page.getByRole('complementary', { name: '方案师的执行过程' }).waitFor();
+  await checkContrast('.details-header > span', '.details');
   await capture('layout-before');
   for (const [name, offset] of [['调整导航宽度', 40], ['调整详情宽度', -40]]) {
     const handle = page.getByRole('separator', { name, exact: true });
@@ -490,12 +507,16 @@ async function layout() {
     assert.equal(font, '16px');
     assert.equal(color, 'rgb(39, 49, 66)');
     assert.equal(userColor, 'rgb(39, 49, 66)');
+    await checkContrast('.message:not(.from-user) .message-byline time', '.chat-main');
     log('message-typography', { font, color, userColor, viewport: page.viewportSize() });
   };
   await typography();
   await capture('layout-desktop');
   await page.setViewportSize({ width: 390, height: 844 });
   await typography();
+  const sendTarget = await page.locator('.composer .send-button').boundingBox();
+  assert(sendTarget && sendTarget.width >= 44 && sendTarget.height >= 44);
+  assert.equal(await page.locator('.send-hint').isVisible(), false);
   await click('button', '展开导航');
   await page.getByRole('complementary', { name: '群聊和成员' }).waitFor();
   await capture('layout-mobile');
@@ -638,7 +659,7 @@ async function inputAndContinue() {
   const waiting = await until(() => get(`/api/rooms/${observed.room.id}`), s => s.tasks[0]?.phase === 'waitingHuman' && s.works.filter(work => work.kind === 'owner').length >= 2, 'explicit user question after supplement handoff');
   await closeRequiredPrompt(observed.room, '请确认是否采用追加资料中的来源要求？');
   await timeline().getByText('请确认是否采用追加资料中的来源要求？', { exact: true }).waitFor();
-  assert.match(await page.locator('.task-status-row').innerText(), /等待你的回复/);
+  await page.getByRole('button', { name: '需要你的回复：请确认是否采用追加资料中的来源要求？', exact: true }).waitFor();
   await capture('input-waiting-human');
   await send('确认采用来源要求');
   const completed = await done(observed.room, 'A');
@@ -726,9 +747,11 @@ async function artifactVersion() {
   assert.equal(revisedTask.sourceArtifact.revision, artifact.revision);
   assert.equal(revisedTask.artifacts[0].content, revisedReport);
   assert.equal(revision.tasks[0].artifacts[0].content, report, 'Original version stays unchanged');
-  await taskButton().getByText(revisedTask.goal, { exact: true }).waitFor();
+  await taskButton().getByText('VERIFY_REVISION 根据已引用原报告补齐回执…', { exact: true }).waitFor();
   await taskButton().click();
   const result = page.getByRole('complementary', { name: '结果详情', exact: true });
+  await result.getByText('完整要求', { exact: true }).click();
+  await result.locator('.task-goal').getByText(revisedTask.goal, { exact: true }).waitFor();
   await result.getByRole('button', { name: '查看 verification-report-v2.md', exact: true }).click();
   await preview.getByRole('heading', { name: '修订验证报告', exact: true }).waitFor();
   const sourceLink = preview.getByRole('button', { name: /来源.*verification-report.md/ });

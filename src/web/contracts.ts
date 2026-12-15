@@ -28,7 +28,7 @@ export interface WebRoom {
   archived?: boolean;
   archiveVersion?: number;
   deletion?: WebRoomDeletion;
-  status?: 'attention' | 'fault' | 'running' | 'complete';
+  status?: 'attention' | 'fault' | 'running' | 'complete' | 'partial';
 }
 export interface WebRoomDeletion {
   id: string; version: number; status: 'preparing' | 'waiting' | 'deleting' | 'paused';

@@ -58,7 +58,7 @@ Given('已保存的报告内容类型为{string}', function (this: SpecWorld, va
 });
 When('打开该报告的完整详情', function (this: SpecWorld) { const s = state(this); s.html = renderReportDetails(s.snapshot!, { taskId: 'old', artifactId: 'report' }); });
 Then('应按{string}展示完整正文且保留导出入口', function (this: SpecWorld, expected: string) {
-  const html = state(this).html!; assert(html.includes('aria-label="导出详情"')); assert(!html.includes('<script>')); assert(!html.includes('href="javascript:'));
+  const html = state(this).html!; assert(html.includes('aria-label="下载原件"')); assert(!html.includes('<script>')); assert(!html.includes('href="javascript:'));
   if (expected === '安全Markdown') { assert(html.includes('<h1>完整报告</h1>')); assert(html.includes('href="https://example.com/evidence"')); }
   else { assert.equal(expected, '字面源码'); assert(html.includes('&lt;script&gt;alert(1)&lt;/script&gt;')); assert(html.includes('&lt;body&gt;完整代码&lt;/body&gt;')); }
 });

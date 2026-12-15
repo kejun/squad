@@ -35,6 +35,8 @@ export function usePanelLayout(rightOpen: boolean) {
     typeof window === "undefined" ? 1280 : window.innerWidth || 1280);
   const effective = preview ?? saved;
   const layout = resolvePanelLayout(effective, width, rightOpen);
+  // Reading borrows available space without committing a panel resize.
+  const readingWidth = Math.min(760, layout.rightBounds.max);
   const cancel = useCallback(() => {
     previewRef.current = null;
     setPreview(null);
@@ -93,6 +95,8 @@ export function usePanelLayout(rightOpen: boolean) {
     style: {
       "--sidebar-width": `${layout.left}px`,
       "--details-width": `${layout.right}px`,
+      "--reading-width": `${Math.max(layout.right, readingWidth)}px`,
+      "--expand-display": layout.right < readingWidth ? "inline-flex" : "none",
     } as CSSProperties,
     resize,
     resizeByKey,

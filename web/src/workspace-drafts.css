@@ -21,29 +21,35 @@
 .draft-target.changed {
   flex-wrap: wrap;
   color: #7b4816;
+  margin-bottom: 10px;
+}
+.draft-target.changed strong {
+  flex-basis: 100%;
+  color: inherit;
+}
+.draft-target.changed .draft-goal {
+  max-width: 100%;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  color: #53635b;
 }
 .draft-target.changed button {
-  padding: 3px 8px;
+  min-height: 32px;
+  padding: 4px 8px;
   border: 1px solid #d5dfd8;
   border-radius: 6px;
   background: #f6f9f7;
   color: #315640;
 }
+.draft-target.changed button:hover:not(:disabled) { background: #e5efe8; }
+@container (max-width: 580px) {
+  .draft-target.changed .draft-goal { flex-basis: 100%; }
+}
+@media (pointer: coarse), (max-width: 480px) {
+  .draft-target.changed button { min-height: 44px; }
+}
 .starter-prompt:disabled {
   cursor: default;
   transform: none;
   box-shadow: none;
-}
-.revision-request {
-  display: grid;
-  gap: 8px;
-  margin: 16px 0;
-}
-.revision-request textarea {
-  padding: 10px;
-  resize: vertical;
-  max-height: 30dvh;
-  border: 1px solid #b5c4ba;
-  border-radius: 8px;
-  line-height: 1.55;
 }

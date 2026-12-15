@@ -1,4 +1,4 @@
-import type { CSSProperties, ReactNode } from "react";
+import type { CSSProperties, ReactNode, Ref } from "react";
 import { Button } from "@base-ui/react/button";
 import { Tooltip } from "@base-ui/react/tooltip";
 import { ScrollArea } from "@base-ui/react/scroll-area";
@@ -43,12 +43,14 @@ export function AgentAvatar({
   );
 }
 export function IconButton({
+  ref,
   label,
   children,
   onClick,
   className = "",
   disabled = false,
 }: {
+  ref?: Ref<HTMLButtonElement>;
   label: string;
   children: ReactNode;
   onClick?: () => void;
@@ -60,6 +62,7 @@ export function IconButton({
       <Tooltip.Trigger
         render={
           <Button
+            ref={ref}
             className={`icon-button ${className}`}
             aria-label={label}
             onClick={onClick}
@@ -107,7 +110,7 @@ export const phaseLabel = (task: WebTask | undefined) =>
     : task.phase === "ended"
       ? {
           complete: "已完成",
-          partial: "部分完成",
+          partial: "部分交付",
           failed: "执行失败",
           stopped: "已停止",
         }[task.outcome ?? "failed"]

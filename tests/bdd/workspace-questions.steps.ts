@@ -19,3 +19,10 @@ Given('用户暂时关闭了当前的必需决定提示', timeout, async functio
 });
 When('用户切群后返回同一未变更的请求', timeout, async function (this: SpecWorld) { await cases.get(this)!.act(); });
 Then('该请求仍可主动打开且不再次自动打断或代答', timeout, async function (this: SpecWorld) { await cases.get(this)!.verify(); });
+
+Given('用户收到必须回复的资料选择问题', timeout, async function (this: SpecWorld) {
+  const fixture = new WorkspaceQuestions('BT_U39'); cases.set(this, fixture);
+  await fixture.given();
+});
+When('用户在没有填写回复时选择稍后处理并返回该问题', timeout, async function (this: SpecWorld) { await cases.get(this)!.act(); });
+Then('页面可辨认跳过的后果且没有提交空答复或跳过决定', timeout, async function (this: SpecWorld) { await cases.get(this)!.verify(); });

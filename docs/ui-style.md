@@ -24,3 +24,9 @@ node node_modules/vitest/vitest.mjs run tests/ui-style.test.ts --maxWorkers=1
 需要真实浏览器样式验收时，按仓库 `verify-squad` 技能运行 `layout` 流程。既有证据 `reports/verify-squad/2026-10-30T00-29-05.067Z-24012/` 在桌面与手机读取普通及用户消息 16px、`rgb(35, 35, 35)`，状态 verified，清理项全部为 true；这是原 BT_U15 迁移前的历史证据，此次规格清理不声称重新运行浏览器。
 
 原场景 BT_U15、BT_P10、BT_P20 的退出原因与检查映射登记在 [features/README.md](../features/README.md)。Markdown 的换行、语义和安全约束仍由 BT_U10–BT_U13 验收。
+
+### 协作工作区 UI-V01
+
+运行中用蓝色，成功用绿色，待处理和部分交付用琥珀色，失败用红色。队列保留文字和图形，不依赖颜色区分进度。分工进度条只计算已成功项，全部分工完成不表示成稿通过核检。时间、详情标题和空状态文字与底色的对比度目标至少为 4.5 比 1，依据 [WCAG 普通文字对比度](https://www.w3.org/WAI/WCAG22/Understanding/contrast-minimum.html)。
+
+触屏和手机布局隐藏键盘提示，发送和详情图标按钮至少有 44×44 CSS 像素的点击区域，参照 [WCAG 增强目标尺寸](https://www.w3.org/WAI/WCAG22/Understanding/target-size-enhanced.html)。浏览器通常会截获新窗口快捷键，新建群聊仅在使用精确指针的独立应用模式显示对应平台提示。报告临时展开不覆盖用户保存的面板尺寸。样式测试与真实 Chromium 分别核查，窄屏模拟不表示真机键盘或读屏验证。

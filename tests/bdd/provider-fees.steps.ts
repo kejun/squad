@@ -65,7 +65,8 @@ async function viewFees(snapshot: RoomSnapshot) {
   try {
     await fixture.mount();
     const panel = fixture.dom.query('[aria-label="模型费用"]');
-    assert.match(panel.querySelector('strong')!.textContent!, /2 笔已报告 · 2 笔未知/);
+    assert.match(panel.textContent!, /2 笔已报告 · 2 笔未知/);
+    assert.equal(panel.querySelector('strong')!.textContent, '0.003125 OpenRouter 点数');
     panel.querySelector('summary')!.click();
     assert(panel.querySelector('details')!.open);
     assert.deepEqual([...panel.querySelectorAll('li')].map(row => row.textContent), [
@@ -89,8 +90,12 @@ Then('费用应显示为未知或明确标注的估算', async function (this: S
   const s = cases.get(this)!;
   await viewFees(s.after!);
   const task = s.after!.tasks[0]!;
-  assert.equal(requestFees({ ...task, openRouterCreditsByRequest: [0] }).summary, '已报告 1 笔 · 0 OpenRouter 点数');
-  assert.equal(requestFees({ ...task, openRouterCreditsByRequest: [null] }).summary, '未知');
+  const zero = requestFees({ ...task, openRouterCreditsByRequest: [0] });
+  assert.equal(zero.summary, '1 笔已报告');
+  assert.equal(zero.subtotal, '0 OpenRouter 点数');
+  const missing = requestFees({ ...task, openRouterCreditsByRequest: [null] });
+  assert.equal(missing.summary, '0 笔已报告 · 1 笔未知');
+  assert.equal(missing.subtotal, '未知');
   for (const cost of [null, -1, Infinity, '0', { amount: 1 }])
     assert.equal(providerUsage({ usage: { cost } }, 'https://openrouter.ai').openRouterCredits, undefined);
   assert.equal(providerUsage({ usage: { cost: 1 } }, 'https://other.example').openRouterCredits, undefined);

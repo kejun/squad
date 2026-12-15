@@ -40,9 +40,10 @@
   border-radius: 50%;
   background: currentColor;
 }
-[data-room-status="attention"] .room-status { color: #89520b; font-weight: 600; }
-[data-room-status="fault"] .room-status { color: #a6413a; }
-[data-room-status="running"] .room-status { color: #34658f; }
+[data-room-status="attention"] .room-status { color: var(--waiting); font-weight: 600; }
+[data-room-status="fault"] .room-status { color: var(--failure); }
+[data-room-status="running"] .room-status { color: var(--running); }
+[data-room-status="partial"] .room-status { color: var(--waiting); }
 [data-room-status="complete"] .room-status { color: #426956; }
 
 .reading-jumps {

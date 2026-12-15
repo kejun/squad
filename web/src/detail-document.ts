@@ -87,7 +87,7 @@ function stamp(at: number): string {
   const date = new Date(at);
   return Number.isNaN(date.getTime()) ? "时间未知" : date.toISOString();
 }
-const outcomeLabels = { complete: "已完成", partial: "部分完成", failed: "执行失败", stopped: "已停止" };
+const outcomeLabels = { complete: "已完成", partial: "部分交付", failed: "执行失败", stopped: "已停止" };
 function taskStatus(task: WebTask): string {
   if (task.phase === "ended") return outcomeLabels[task.outcome ?? "failed"];
   return ({ queued: "已排队", interpreting: "正在理解输入", running: "正在执行", waitingAssistance: "等待协助", coordinating: "正在协调", waitingHuman: "等待回复", checking: "检查交付", stopping: "正在停止" })[task.phase];
@@ -103,14 +103,34 @@ function eventSections(events: ExecutionEvent[]): string[] {
   return events.length ? ["## 执行记录", ...events.map((event) =>
     `### ${line(event.title)}\n\n时间：${stamp(event.at)}\n\n${fence(event.detail || "没有附加内容")}`)] : [];
 }
+// Only OpenRouter charges in the provider's accepted range have a known unit.
+// Expand small values such as 1e-7 so each line and the subtotal use the same decimals.
+function decimalCredits(value: number | null) {
+  if (typeof value !== "number" || !Number.isFinite(value) || value < 0 || value > Number.MAX_SAFE_INTEGER) return null;
+  const [base, exponent] = String(value).split("e-");
+  return exponent ? `0.${"0".repeat(Number(exponent) - 1)}${base!.replace(".", "")}` : base!;
+}
+
+// Sum the displayed decimals at their shared precision without rounding the bill.
+function knownSubtotal(amounts: string[]) {
+  if (!amounts.length) return "未知";
+  const parts = amounts.map(amount => amount.split("."));
+  const places = parts.reduce((max, [, fraction = ""]) => Math.max(max, fraction.length), 0);
+  const units = parts.reduce((sum, [whole, fraction = ""]) =>
+    sum + BigInt(whole + fraction.padEnd(places, "0")), 0n);
+  const digits = units.toString().padStart(places + 1, "0");
+  const decimal = places ? `${digits.slice(0, -places)}.${digits.slice(-places)}`.replace(/\.?0+$/, "") : digits;
+  return `${decimal} OpenRouter 点数`;
+}
+
 export function requestFees(task: WebTask) {
-  const credits = task.openRouterCreditsByRequest ?? [];
-  const known = credits.filter(value => value !== null).length;
+  const credits = (task.openRouterCreditsByRequest ?? []).map(decimalCredits);
+  const known = credits.filter(value => value !== null);
   const items = credits.map(value => value === null ? "未知" : `${value} OpenRouter 点数`);
-  const summary = !known ? "未知" : items.length === 1 ? `已报告 1 笔 · ${items[0]}`
-    : known === items.length ? `已报告 ${known} 笔` : `${known} 笔已报告 · ${items.length - known} 笔未知`;
+  const summary = !items.length ? "暂无调用记录" : known.length === items.length ? `${known.length} 笔已报告`
+    : `${known.length} 笔已报告 · ${items.length - known.length} 笔未知`;
   const note = "仅列出已记录的请求，实际扣费以提供方账单为准。停止任务不会撤销已发请求产生的费用。";
-  return { summary, items, note };
+  return { summary, items, note, subtotal: knownSubtotal(known) };
 }
 function taskSections(snapshot: RoomSnapshot, task: WebTask, message?: Message): string[] {
   const artifacts = message
@@ -125,8 +145,8 @@ function taskSections(snapshot: RoomSnapshot, task: WebTask, message?: Message):
   return [
     `# ${message ? "消息详情" : "任务详情"}`,
     `## 目标\n\n${task.goal}`,
-    `- 群聊：${line(snapshot.room.title)}\n- 任务：${line(task.id)}\n- 状态：${status}\n- 负责人：${line(nameOf(snapshot, task.owner))}\n- 执行请求：${task.usage.ordinary} / ${task.limits.ordinary}${task.deliveryReport !== "summary" ? `\n- 交付检查：${task.usage.checks} / ${task.limits.checks}` : ""}`,
-    ...(!historical ? [`## 模型费用 · ${fees.summary}\n\n${fees.note}${breakdown}`] : []),
+    `- 群聊：${line(snapshot.room.title)}\n- 任务：${line(task.id)}\n- 状态：${status}\n- 负责人：${line(nameOf(snapshot, task.owner))}\n- 执行额度：${task.usage.ordinary} / ${task.limits.ordinary}${task.deliveryReport !== "summary" ? `\n- 核检额度：${task.usage.checks} / ${task.limits.checks}` : ""}`,
+    ...(!historical ? [`## 模型费用 · ${fees.summary}\n\n已知费用小计：${fees.subtotal}\n\n${fees.note}${breakdown}`] : []),
     ...(result ? [`## ${historical ? "历史结果" : "结果"}\n\n作者：${line(nameOf(snapshot, result.author))}\n\n${result.detailText ?? result.text}`] : []),
     ...(!historical && task.reason ? [`## 任务说明\n\n${task.reason}`] : []),
     ...(task.inputAnalyses?.length ? ["## 输入理解", ...task.inputAnalyses.map(input =>

@@ -105,7 +105,7 @@ npm start
 
 可选 Pi Durable 后端只负责持久派发和唤醒，业务状态仍由 XState 持有。费用属于只读观测。参见[持久派发、恢复和费用](docs/state-diagrams.md#持久派发恢复和费用)及[逐项核查](docs/requirements/durable-and-cost.md)。
 
-[协作工作区的阅读与交付](docs/state-diagrams.md#协作工作区的阅读与交付)覆盖草稿归属、待处理事项、分工进度和核检版本（BT_U23–U35）。[调研与验收依据](docs/requirements/workspace-interactions.md)
+[协作工作区的阅读与交付](docs/state-diagrams.md#协作工作区的阅读与交付)覆盖草稿归属、待处理事项、分工进度、核检续修、成稿阅读和费用展示（BT_U23–U44）。[调研与验收依据](docs/requirements/workspace-interactions.md)
 
 负责人可根据已保存的输入在执行中开启分片，归并结果随后交回原负责人。阶段的成果版本、失败和交接可恢复。见[负责人执行中的阶段分工](docs/state-diagrams.md#负责人执行中的阶段分工)（BT_Q72–BT_Q79）。
 
