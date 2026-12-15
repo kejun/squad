@@ -8,11 +8,12 @@ import { SqliteStore, TeamEngine, type TaskEvent } from '../src/index.js';
 import { configuration } from './helpers.js';
 import { FULL_REPORT } from './artifact-fixture.js';
 import type { TransactionBoundary, TransactionOperation } from './fixtures/sqlite-transaction-child.js';
+import { typescriptArgs } from './fixtures/typescript-args.js';
 
 interface Records { rooms: { id: string; data: string }[]; receipts: { room_id: string; id: string; fingerprint: string; result: string }[]; leases: { key: string; owner: string }[] }
 interface Prepared { operation: TransactionOperation; boundary: TransactionBoundary; baseline: Records; room: string; task: string; workId: string; operationId?: string; event: TaskEvent }
 interface Barrier { pid: number; operation: TransactionOperation; boundary: TransactionBoundary; writes: string[]; splitReceipt: boolean; records: Records }
-export const crashWriterArguments = ['--experimental-transform-types', '--loader', './tests/fixtures/typescript-loader.mjs', 'tests/fixtures/crash.ts'];
+export const crashWriterArguments = [...typescriptArgs, 'tests/fixtures/crash.ts'];
 const readJson = <T>(path: string) => JSON.parse(readFileSync(path, 'utf8')) as T;
 function records(file: string): Records {
   const db = new DatabaseSync(file, { readOnly: true });

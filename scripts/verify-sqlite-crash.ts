@@ -6,7 +6,8 @@ import { crashEvidenceDirectory, SqliteTransactionCrash, verifyAtomicityNegative
 
 const root = crashEvidenceDirectory('suite');
 mkdirSync(root, { recursive: true });
-const source = ['src/store.ts', 'src/engine.ts', 'tests/fixtures/crash.ts', 'tests/fixtures/sqlite-transaction-child.ts', 'tests/fixtures/typescript-loader.mjs', 'tests/sqlite-transaction-crash.ts'];
+const source = ['src/store.ts', 'src/engine.ts', 'tests/fixtures/crash.ts', 'tests/fixtures/sqlite-transaction-child.ts',
+  'tests/fixtures/typescript-args.ts', 'tests/fixtures/typescript-loader.mjs', 'tests/fixtures/register-typescript.mjs', 'tests/sqlite-transaction-crash.ts'];
 const run = { status: 'running', node: process.version,
   sha: execFileSync('git', ['rev-parse', 'HEAD'], { encoding: 'utf8' }).trim(),
   diff: execFileSync('git', ['status', '--short'], { encoding: 'utf8' }),

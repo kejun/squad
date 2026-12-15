@@ -7,6 +7,7 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { setTimeout as delay } from 'node:timers/promises';
+import { typescriptArgs } from './fixtures/typescript-args.js';
 import { LocalRuntime } from '../src/local-runtime.js';
 import { OpenAICompatibleAdapter } from '../src/model-adapter.js';
 import { WebService } from '../src/web/service.js';
@@ -120,7 +121,7 @@ export async function localEffectCrashAcceptance(mode: Mode = 'beforeReceipt') {
   try {
     if (authorized) assert.deepEqual(externalLedger(ledger, true), { effects: [], charges: [] });
     const childFixture = authorized ? 'authorized-effect-crash-host' : 'local-effect-crash-host';
-    child = spawn(process.execPath, ['--experimental-transform-types', '--loader', './tests/fixtures/typescript-loader.mjs', `tests/fixtures/${childFixture}.ts`, root,
+    child = spawn(process.execPath, [...typescriptArgs, `tests/fixtures/${childFixture}.ts`, root,
       mode === 'afterJournal' ? 'afterJournal' : 'beforeReceipt'], { cwd: process.cwd(), detached: true,
       env: { PATH: process.env.PATH, TSX_TSCONFIG_PATH: 'tests/bdd/tsconfig.json',
         MODEL_BASE_URL: 'http://127.0.0.1:1/v1', MODEL_NAME: 'crash-fixture', MODEL_NO_AUTH: 'true' }, stdio: ['ignore', 'pipe', 'pipe', 'ipc'] });

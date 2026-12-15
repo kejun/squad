@@ -4,6 +4,7 @@ import { DatabaseSync } from 'node:sqlite';
 import type { CommandResult } from '../src/engine.js';
 import type { Intent, TaskContext } from '../src/types.js';
 import type { PiFixture } from './pi-fixture.js';
+import { typescriptArgs } from './fixtures/typescript-args.js';
 
 const message = { id: 'M1', text: '核查月报来源', mentions: ['A'] };
 const answer = '第三周已补齐。';
@@ -122,7 +123,7 @@ export class PiHandoff {
   private async crash(point: 'accepted' | 'beforeCommit' | 'afterCommit') {
     const f = this.f;
     await f.close();
-    const child = spawnSync(process.execPath, ['--experimental-transform-types', '--loader', './tests/fixtures/typescript-loader.mjs',
+    const child = spawnSync(process.execPath, [...typescriptArgs,
       'tests/fixtures/pi-handoff-child.ts', point, f.path, f.piPath, f.room, f.task, this.helpId],
     { encoding: 'utf8', timeout: 15_000 });
     assert.ifError(child.error);

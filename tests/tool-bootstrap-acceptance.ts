@@ -1,91 +1,17 @@
 import assert from 'node:assert/strict';
-import { spawn, type ChildProcess } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
-import { dirname, join, resolve } from 'node:path';
-import { DatabaseSync } from 'node:sqlite';
-import { fileURLToPath, pathToFileURL } from 'node:url';
+import { join } from 'node:path';
+import { pathToFileURL } from 'node:url';
 import type { CliAcquisitionReader } from '../src/acquisition-readers.js';
-import type { TaskContext } from '../src/types.js';
 import { currentToolVersion } from '../src/task/protocol.js';
+import { bounded, healthy, request, sqliteTask, startWorker, stopWorker, type SavedTask, type Worker } from './web-worker-fixture.js';
 
-const repository = resolve(dirname(fileURLToPath(import.meta.url)), '..');
-const pause = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
-interface SavedTask { context: TaskContext; value: unknown }
-interface Worker { child: ChildProcess; origin: string; logs: () => string; exit: Promise<{ code: number | null; signal: NodeJS.Signals | null }> }
-
-async function freePort() {
-  const socket = createServer();
-  await new Promise<void>(resolve => socket.listen(0, '127.0.0.1', resolve));
-  const port = (socket.address() as { port: number }).port;
-  await new Promise<void>((resolve, reject) => socket.close(error => error ? reject(error) : resolve()));
-  return port;
-}
-async function bounded<T>(promise: Promise<T>, message: string, milliseconds = 10_000) {
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  try { return await Promise.race([promise, new Promise<never>((_, reject) => { timer = setTimeout(() => reject(Error(message)), milliseconds); })]); }
-  finally { if (timer) clearTimeout(timer); }
-}
-function bootstrapEnvironment(directory: string, port: number, readersFile: string, catalogFile: string) {
-  const env = { ...process.env };
-  for (const key of Object.keys(env)) if (/^(?:SQUAD_|WEB_)|(?:^|_)MODEL(?:_|$)/.test(key)) delete env[key];
-  delete env.NODE_OPTIONS;
-  return { ...env, WEB_PORT: String(port), WEB_DATABASE: join(directory, 'team.sqlite'),
-    SQUAD_LOCAL_DATA_DIR: join(directory, 'runtime'), SQUAD_LOCAL_TOOLS_ENABLED: 'false',
-    SQUAD_WEB_TOOLS_ENABLED: 'false', SQUAD_DEBUG: 'true',
-    SQUAD_ACQUISITION_READERS_FILE: readersFile, SQUAD_CLI_CATALOG_FILE: catalogFile };
-}
-async function startWorker(directory: string, readersFile: string, catalogFile: string): Promise<Worker> {
-  const port = await freePort();
-  const child = spawn(process.execPath, ['--import', join(repository, 'node_modules/tsx/dist/loader.mjs'), join(repository, 'scripts/web.ts')], {
-    cwd: directory, env: bootstrapEnvironment(directory, port, readersFile, catalogFile), stdio: ['ignore', 'pipe', 'pipe'],
-  });
-  let logs = '';
-  const capture = (data: Buffer) => { logs = (logs + data.toString()).slice(-256_000); };
-  child.stdout!.on('data', capture); child.stderr!.on('data', capture);
-  const exit = new Promise<{ code: number | null; signal: NodeJS.Signals | null }>((resolve, reject) => {
-    child.once('error', reject); child.once('exit', (code, signal) => resolve({ code, signal }));
-  });
-  return { child, origin: `http://127.0.0.1:${port}`, logs: () => logs, exit };
-}
-async function healthy(worker: Worker) {
-  const deadline = Date.now() + 10_000;
-  while (Date.now() < deadline) {
-    assert.equal(worker.child.exitCode, null, 'scripts/web.ts exited before becoming healthy');
-    try {
-      const response = await fetch(`${worker.origin}/api/health`, { signal: AbortSignal.timeout(500) });
-      if (response.status === 200 && (await response.json() as { healthy: boolean }).healthy) return;
-    } catch { /* Startup has not bound its local port yet. */ }
-    await pause(20);
-  }
-  throw Error('scripts/web.ts did not expose a healthy local HTTP service');
-}
-async function request<T>(worker: Worker, path: string, body?: unknown): Promise<T> {
-  const response = await fetch(worker.origin + path, { signal: AbortSignal.timeout(2000),
-    ...(body === undefined ? {} : { method: 'POST', headers: { origin: worker.origin, 'content-type': 'application/json' }, body: JSON.stringify(body) }) });
-  const text = await response.text();
-  assert(response.ok, `Public HTTP request ${path} failed with ${response.status}`);
-  return JSON.parse(text) as T;
-}
 async function taskSnapshot(worker: Worker, roomId: string, taskId: string): Promise<SavedTask> {
   const feed = await request<{ current: { taskId: string; snapshot: SavedTask } }>(worker,
     `/api/debug/rooms/${roomId}?task=${encodeURIComponent(taskId)}`);
   assert.equal(feed.current.taskId, taskId); return feed.current.snapshot;
-}
-function sqliteTask(directory: string, roomId: string, taskId: string): SavedTask {
-  const database = new DatabaseSync(join(directory, 'team.sqlite'), { readOnly: true });
-  try {
-    const row = database.prepare('SELECT data FROM rooms WHERE id=?').get(roomId) as { data: string };
-    return (JSON.parse(row.data) as { tasks: Record<string, { snapshot: SavedTask }> }).tasks[taskId]!.snapshot;
-  } finally { database.close(); }
-}
-async function stopWorker(worker: Worker, directory: string) {
-  assert(worker.child.kill('SIGTERM'));
-  const result = await bounded(worker.exit, 'scripts/web.ts did not exit after SIGTERM');
-  assert.equal(result.code, 0); assert.equal(result.signal, null);
-  assert.equal(existsSync(join(directory, 'runtime/service.lock')), false, 'Graceful shutdown must release the cleanup runtime service lock');
 }
 function reader(version: string): CliAcquisitionReader {
   return { id: 'bootstrap-reader', version, command: 'document-reader', argsPrefix: ['document'], format: 'json-document',
@@ -109,12 +35,13 @@ async function submitTask(worker: Worker, title: string) {
 export async function verifyToolBootstrapAcceptance() {
   const directory = mkdtempSync(join(tmpdir(), 'squad-tool-bootstrap-'));
   const readersFile = join(directory, 'readers.json'), catalogFile = join(directory, 'catalog.json');
+  const files = { SQUAD_ACQUISITION_READERS_FILE: readersFile, SQUAD_CLI_CATALOG_FILE: catalogFile };
   const workers: Worker[] = [];
   writeFileSync(catalogFile, JSON.stringify([{ execution: 'sandbox', domains: ['docs.example.com'], description: '读取专用文档服务', command: 'document-reader' }]));
   assert.equal(existsSync(join(directory, '.env')), false, 'Child cwd must not load the repository model .env');
   try {
     writeFileSync(readersFile, JSON.stringify([reader('1')]));
-    const first = await startWorker(directory, readersFile, catalogFile); workers.push(first); await healthy(first);
+    const first = await startWorker(directory, files); workers.push(first); await healthy(first);
     assert(existsSync(join(directory, 'runtime/service.lock')), 'Local tools disabled still needs a cleanup runtime owner');
     assert(first.logs().includes('CLI sandbox: unavailable'));
     assert.equal((await request<{ enabled: boolean }>(first, '/api/debug')).enabled, true);
@@ -128,7 +55,7 @@ export async function verifyToolBootstrapAcceptance() {
 
     // Catalog observations can change across a real restart without changing the execution contract.
     writeFileSync(catalogFile, JSON.stringify([{ command: 'document-reader', description: '更新后的目录说明', domains: ['docs.example.com'], execution: 'host' }]));
-    const metadataOnly = await startWorker(directory, readersFile, catalogFile); workers.push(metadataOnly); await healthy(metadataOnly);
+    const metadataOnly = await startWorker(directory, files); workers.push(metadataOnly); await healthy(metadataOnly);
     const metadataRecovered = await taskSnapshot(metadataOnly, original.roomId, original.taskId);
     assert.equal(metadataRecovered.context.config.toolVersion, expectedToolVersion('1'));
     assert(!metadataRecovered.context.resilience?.gates.some(gate => gate.cause === 'incompatibleExecution' && gate.status === 'open'),
@@ -139,7 +66,7 @@ export async function verifyToolBootstrapAcceptance() {
     const changed = reader('2');
     writeFileSync(readersFile, JSON.stringify([{ resource: changed.resource, format: changed.format, argsPrefix: changed.argsPrefix,
       command: changed.command, version: changed.version, id: changed.id }]));
-    const second = await startWorker(directory, readersFile, catalogFile); workers.push(second); await healthy(second);
+    const second = await startWorker(directory, files); workers.push(second); await healthy(second);
     const recovered = await taskSnapshot(second, original.roomId, original.taskId);
     const gate = recovered.context.resilience?.gates.find(item => item.cause === 'incompatibleExecution' && item.scope === 'task' && item.status === 'open');
     assert(gate, 'Changed administrator reader configuration must open the old task required incompatibility gate');
@@ -157,7 +84,7 @@ export async function verifyToolBootstrapAcceptance() {
 
     const syntheticSensitiveValue = 'synthetic-bootstrap-sensitive-do-not-print-7e29';
     writeFileSync(readersFile, JSON.stringify([{ ...reader('3'), apiKey: syntheticSensitiveValue }]));
-    const invalid = await startWorker(directory, readersFile, catalogFile); workers.push(invalid);
+    const invalid = await startWorker(directory, files); workers.push(invalid);
     const rejected = await bounded(invalid.exit, 'Invalid reader file must reject startup before listening');
     assert.notEqual(rejected.code, 0); assert.equal(rejected.signal, null);
     assert(invalid.logs().includes('正文校验器配置无效'));

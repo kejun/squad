@@ -6,6 +6,9 @@ import { barrier, ResilientWorkspaceBrowserFixture } from './resilient-workspace
 const goal = '请整理本周项目进展。';
 const result = '项目进展已整理完毕。';
 const cases = new WeakMap();
+// The adapter can start after the server serialized a pending work item.
+// Wait for the claim in the same HTTP snapshot that we use to check its Pi ID.
+const inflightWork = (snapshot, kind) => snapshot.works.find(w => w.kind === kind && w.status === 'inflight');
 
 export function piBrowser(world) {
   if (!cases.has(world)) cases.set(world, new PiReentryBrowser());
@@ -44,7 +47,7 @@ export class PiReentryBrowser {
   }
 
   async activeTask(snapshot, kind) {
-    const work = snapshot.works.find(w => w.kind === kind && w.status === 'inflight');
+    const work = inflightWork(snapshot, kind);
     assert.equal(work?.taskId, this.taskId);
     const id = await this.host.service.piDurableHost.activeTaskId(this.room.id, this.taskId, work.id);
     assert(Number.isSafeInteger(id), 'Expected a durable task for ' + kind);
@@ -55,7 +58,8 @@ export class PiReentryBrowser {
   async running() {
     this.room = await this.host.createRoom();
     await this.host.send(goal);
-    const before = await this.host.until(() => this.snapshot(), s => this.ownerSignal && s.tasks[0]?.phase === 'running', 'owner running');
+    const before = await this.host.until(() => this.snapshot(),
+      s => this.ownerSignal && s.tasks[0]?.phase === 'running' && inflightWork(s, 'owner'), 'owner running');
     this.taskId = before.activeTaskId;
     assert(this.taskId);
     this.original = before.messages.find(m => m.kind === 'user' && m.taskId === this.taskId);
@@ -71,7 +75,8 @@ export class PiReentryBrowser {
     assert.equal(this.host.context.pages().length, 0);
     // The backend must advance while no browser is connected. Hold the new phase for the fresh page.
     this.owner.release();
-    const offline = await this.host.until(() => this.snapshot(), s => this.checkSignal && s.tasks[0]?.phase === 'checking', 'check without a page');
+    const offline = await this.host.until(() => this.snapshot(),
+      s => this.checkSignal && s.tasks[0]?.phase === 'checking' && inflightWork(s, 'check'), 'check without a page');
     this.checkId = await this.activeTask(offline, 'check');
     await this.host.openPage();
     assert(first.isClosed());
