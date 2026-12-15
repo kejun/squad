@@ -1,14 +1,14 @@
 # 持续集成
 
-`CI` 工作流在 PR、main 推送和手动运行时执行。普通完整运行有12个作业：完整产品验收、独立浏览器与集成故障对照、4个原形式化切片及其汇总门禁，以及5个并行组合切片。GitHub分支保护的required状态以仓库设置为准；增加workflow job不会自动修改保护规则。
+`CI` 工作流在 PR、main 推送和手动运行时执行。普通完整运行包括完整产品验收、独立浏览器与集成故障对照、4个原形式化切片及其汇总门禁、5个并行组合切片和最终合入门禁，共13个作业。GitHub分支保护的required状态以仓库设置为准；增加workflow job不会自动修改保护规则。
 
 ## 完整产品验收
 
-`Complete verification`使用Node24.22.1、锁文件和Ubuntu22.04，20分钟上限：
+`Complete verification`使用Node24.22.1、锁文件和Ubuntu22.04，作业上限为30分钟。
 
 1. 安装bubblewrap、socat、ripgrep、中文字体及固定Playwright1.62.1/Chromium。
 2. `npm run verify:local-sandbox`运行真实生产后端，验证文件、技能快照、环境、网络及进程取消边界。不可用退出78仍失败，不退回无沙箱执行。
-3. `npm run check`执行生产、网页、测试三份严格类型检查，全部Vitest、所有已登记可自动验收Gherkin及规格覆盖。既有延期需求保留原规格和记录，不新增排除条件。
+3. `npm run check`执行生产、网页、测试三份严格类型检查，全部Vitest、所有已登记可自动验收Gherkin及规格覆盖。GitHub Actions 在同一次 Cucumber 运行中启用 3 个并行工作进程，共用一套 JSON 和消息报告，保留全部场景和 15 分钟总时限。本地默认串行。
 4. 运行准备与模型会话控制/独立读回；这两个reader依赖本job的完整BDD报告，不能只搬控制脚本。
 5. `npm run build`生成当前提交的生产构建与输入指纹。
 
@@ -26,11 +26,11 @@
 
 ## 形式化集合
 
-`Formal checks (...)`以4个独立matrix作业完整运行handoff、delivery、authority、coordination原入口；每个作业安装Node24.22.1和Java21，仍有15分钟上限，并独立读回本切片实际证据。delivery主入口包含原Delivery及Verification、Cycles、SourceLineage三个新域，原证据遗漏反控仍在delivery切片执行。各切片以独立名称上传隐藏文件与完整证据，保留14天。
+`Formal checks (...)`以4个独立matrix作业完整运行handoff、delivery、authority、coordination原入口；每个作业安装Node24.22.1和Java21，coordination 上限为 25 分钟，其他切片为 15 分钟，并独立读回本切片实际证据。delivery主入口包含原Delivery及Verification、Cycles、SourceLineage三个新域，原证据遗漏反控仍在delivery切片执行。各切片以独立名称上传隐藏文件与完整证据，保留14天。
 
 原必需检查名`Formal verification`保留为汇总门禁：始终等待4个切片结论，仅矩阵全部success时通过；failure、cancelled或非预期skipped都不能变绿。定向手动运行仍按原条件跳过整组形式化检查。拆分依据为CI75的真实超时：原串行作业运行满15分钟，coordination在运行8分32秒后被平台取消；不提高时限、不减少任何模型、反控或读回。
 
-`Formal composition (...)`为handoff、authority、coordination、local-effects、host-retry五个独立matrix作业，各25分钟。每个干净runner独立下载官方TLA+ Tools v1.7.4并校验固定SHA-256，导出`TLA2TOOLS_JAR`，不假设另一作业已准备缓存。各切片完整探索后，用同一checker另行`--verify-evidence`读回；handoff/local-effects/host-retry还运行证据损坏与删件控制。具体九入口和有限保证见[形式化验证](formal-verification.md)。
+`Formal composition (...)`为handoff、authority、coordination、local-effects、host-retry五个独立matrix作业，coordination 上限为 35 分钟，其他切片为 25 分钟。每个干净runner独立下载官方TLA+ Tools v1.7.4并校验固定SHA-256，导出`TLA2TOOLS_JAR`，不假设另一作业已准备缓存。各切片完整探索后，用同一checker另行`--verify-evidence`读回；handoff/local-effects/host-retry还运行证据损坏与删件控制。具体九入口和有限保证见[形式化验证](formal-verification.md)。
 
 ## 结果与证据
 

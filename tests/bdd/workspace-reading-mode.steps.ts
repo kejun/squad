@@ -14,6 +14,6 @@ Given('用户在桌面工作区打开了一份已交付的报告', timeout, asyn
 When('用户展开报告阅读后还原并在手机上查看同一报告', timeout, async function (this: SpecWorld) {
   await cases.get(this)!.act();
 });
-Then('桌面恢复先前的面板偏好且手机可以使用整屏阅读并返回详情', timeout, async function (this: SpecWorld) {
+Then('还原保留阅读位置和面板偏好，手机整屏阅读关闭后焦点回到详情按钮或引用输入框', timeout, async function (this: SpecWorld) {
   await cases.get(this)!.verify();
 });

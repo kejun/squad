@@ -17,6 +17,8 @@ export async function runBdd() {
   const run = await runNode([
     '--import', 'tsx', 'node_modules/@cucumber/cucumber/bin/cucumber.js',
     'features', '--import', 'tests/bdd/*.ts', ...tagArgs,
+    // Overlap browser and service I/O in CI while keeping a single pair of coverage reports.
+    ...(process.env.GITHUB_ACTIONS === 'true' ? ['--parallel', '3'] : []),
     '--format', 'progress', '--format', 'json:test-results/cucumber.json',
     // Preserve exact failing case identities even when a run is interrupted before the final JSON flush.
     '--format', 'message:test-results/cucumber.ndjson',

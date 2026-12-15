@@ -170,3 +170,30 @@ When('用户要求在原任务继续并只修订正文', timeout, async function
 Then('继续请求应同时包含原任务归属和具体修订说明', timeout, async function (this: SpecWorld) {
   await revisions.get(this)!.verify();
 });
+
+const pendingMetric = () => ({ activeTaskId: 'month', blockers: [gate('metric', '按什么口径统计？')] });
+
+Given('月报任务正在等待用户澄清统计口径', async function (this: SpecWorld) {
+  const f = new SourceUIFixture();
+  drafts.set(this, f);
+  await f.mount();
+  await f.update({ ...f.snapshot, ...pendingMetric(), tasks: [month('waitingHuman')] });
+  assert.equal(f.dom.query('.task-status-button').getAttribute('data-tone'), 'details');
+});
+When('服务同时报告执行故障', async function (this: SpecWorld) {
+  const f = drafts.get(this)!;
+  await f.update({ ...f.snapshot, ...pendingMetric(), tasks: [{ ...month('waitingHuman'), supervision: {
+    status: 'faulted', reason: '执行服务发生错误，正在自动核查与恢复。', nextWakeAt: null, hardDeadlineAt: null,
+  } }] });
+});
+Then('输入区仍能看到故障原因和原有回复入口', function (this: SpecWorld) {
+  const f = drafts.get(this)!;
+  const status = f.dom.query('.task-status-button');
+  assert.equal(status.getAttribute('data-tone'), 'fault');
+  assert.match(status.textContent!, /执行服务故障/);
+  assert.match(status.textContent!, /正在自动核查与恢复/);
+  const reply = f.dom.query('.question-entry .question-reply');
+  assert.equal(reply.getAttribute('aria-label'), '需要你的回复：按什么口径统计？');
+  assert.equal(reply.hasAttribute('disabled'), false);
+  assert.deepEqual(f.posts, []);
+});

@@ -542,7 +542,10 @@ function ReportNavigation({ onBack, available }: { onBack: () => void; available
   const viewport = () => navigation.current?.closest(".details")?.querySelector<HTMLElement>(".scroll-viewport");
   function toggle() {
     const area = viewport();
-    if (area) readingPosition.current = area.scrollTop / Math.max(1, area.scrollHeight - area.clientHeight);
+    // A report that fits entirely in the expanded pane has no new position to save.
+    if (area && area.scrollHeight > area.clientHeight) {
+      readingPosition.current = area.scrollTop / (area.scrollHeight - area.clientHeight);
+    }
     setExpanded(!expanded);
   }
   // Reflow changes how far the reader can scroll. Keep their place in the same report.

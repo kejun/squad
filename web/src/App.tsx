@@ -3,6 +3,7 @@ import {
   Suspense,
   useCallback,
   useEffect,
+  useLayoutEffect,
   useRef,
   useState,
   type KeyboardEvent,
@@ -122,7 +123,14 @@ export function Workspace({
   const textarea = useRef<HTMLTextAreaElement>(null);
   const dismissedBlockers = useRef(new Set<string>());
   const navigationToggle = useRef<HTMLButtonElement>(null);
-  const detailsToggle = useRef<HTMLDivElement>(null);
+  const detailsToggle = useRef<HTMLButtonElement>(null);
+  const focusAfterClose = useRef<HTMLElement | null>(null);
+  useLayoutEffect(() => {
+    // On mobile the conversation stays inert until the detail overlay unmounts.
+    if (detailOpen) return;
+    focusAfterClose.current?.focus();
+    focusAfterClose.current = null;
+  }, [detailOpen]);
   const reading = useRoomReading(roomId, snapshot, workspace.deletedRooms);
   const sendIdentities = useRef<Record<string, {
     payload: string;
@@ -181,7 +189,6 @@ export function Workspace({
     setCandidatesByRoom(previous => ({ ...previous, [draftKey]: [] }));
     delete sendIdentities.current[draftKey];
     setError("");
-    textarea.current?.focus();
   };
   const removeSource = () => {
     if (sending) return;
@@ -230,10 +237,11 @@ export function Workspace({
     setSidebarOpen(false);
     navigationToggle.current?.focus();
   };
-  const closeDetails = () => {
+  const dismissDetails = (target: HTMLElement | null) => {
+    focusAfterClose.current = target;
     setDetailOpen(false);
-    detailsToggle.current?.querySelector<HTMLButtonElement>("button")?.focus();
   };
+  const closeDetails = () => dismissDetails(detailsToggle.current);
   const addMention = (agent: WebAgent) => {
     const withoutQuery = text.replace(/@[\w-]*$/, "");
     setText(
@@ -405,7 +413,7 @@ export function Workspace({
     (agent) => agentStatus(agent.id, snapshot, connected) === "执行中",
   );
   const status = latestTask && statusContent(latestTask, connected, executing);
-  const pendingReply = connected && !!drafts.question && task?.phase === 'waitingHuman';
+  const pendingReply = connected && !!drafts.question && task?.phase === 'waitingHuman' && status?.tone !== 'fault';
   const working = task && !["waitingHuman", "stopping"].includes(task.phase)
     && (!task.supervision || ['running', 'repairing'].includes(task.supervision.status))
     && (!task.modelNetwork || executing.length > 0);
@@ -570,12 +578,13 @@ export function Workspace({
             <div className="chat-title">
               <h1>{title}</h1>
             </div>
-            <div className="header-actions" ref={detailsToggle}>
+            <div className="header-actions">
               <span className={`connection-label ${connected ? "" : "disconnected"}`} role="status">
                 {connected ? <><span className="tiny-dot" />已连接</> : <><WifiOff size={12} />连接中断</>}
               </span>
               {debugEnabled && <IconButton label="打开状态机调试" onClick={() => setDebugOpen(true)}><Bug size={18} /></IconButton>}
               <IconButton
+                ref={detailsToggle}
                 label={detailOpen ? "收起详情" : "查看任务详情"}
                 onClick={() => {
                   if (detailOpen && !selectedAgent) closeDetails();
@@ -897,7 +906,8 @@ export function Workspace({
             )}
             {sourceCandidates.length > 0 && <div className="source-candidates" aria-label="选择来源产物">
               {sourceCandidates.map(source => <Button key={`${source.sourceTaskId}:${source.artifactId}`} className="result-link"
-                aria-label={`选择来源 ${source.name} ${source.sourceTaskId}`} disabled={sending || !connected} onClick={() => selectSource(source)}>
+                aria-label={`选择来源 ${source.name} ${source.sourceTaskId}`} disabled={sending || !connected}
+                onClick={() => { selectSource(source); textarea.current?.focus(); }}>
                 {source.name} · {source.sourceTaskId} · {agents.find(agent => agent.id === source.owner)?.name ?? source.owner} · {new Date(source.publishedAt).toLocaleString()}
               </Button>)}
             </div>}
@@ -1069,7 +1079,7 @@ export function Workspace({
               target={detailTarget ?? undefined}
               revision={revision}
               onAgent={openAgent}
-              onReference={connected && !sending && !deleting ? source => { selectSource(source); setDetailOpen(false); } : undefined}
+              onReference={connected && !sending && !deleting ? source => { selectSource(source); dismissDetails(textarea.current); } : undefined}
               onClose={closeDetails}
               />
               </Suspense>

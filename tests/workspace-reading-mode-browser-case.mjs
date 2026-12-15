@@ -4,10 +4,14 @@ import { fixtureCheck } from './delivery-protocol-fixture.ts';
 import { ResilientWorkspaceBrowserFixture } from './resilient-workspace-browser-fixture.mjs';
 
 const name = '11 月产品月报.md';
-const report = '# 11 月产品月报\n\n本月交付 12 项改进，整理效率和交付质量均有提升。\n\n'
-  + '## 协作效率\n\n四份周报可以并行整理。月报生成耗时从 40 分钟降至 25 分钟。\n\n'
-  + '## 交付质量\n\n30 份报告中有 27 份通过首轮核检，另外 3 份已补齐来源说明。\n\n'
-  + '## 12 月计划\n\n### 移动端\n\n优化手机端的长报告阅读体验。';
+const report = '# 11 月产品月报\n\n本月交付 12 项改进，整理效率和交付质量均有提升。'
+  + '团队把每周整理进度时最常遇到的问题分成两类，分别跟踪月报生成耗时和首轮核检结果。\n\n'
+  + '## 协作效率\n\n四份周报可以并行整理。月报生成耗时从 40 分钟降至 25 分钟。'
+  + '各组提交周报后即可开始提取数据，主笔在汇总时统一核对跨周重复的项目。\n\n'
+  + '## 交付质量\n\n30 份报告中有 27 份通过首轮核检，另外 3 份已补齐来源说明。'
+  + '缺失的说明都涉及跨组协作项目，下月会在周报模板中注明各项数据的来源。\n\n'
+  + '## 12 月计划\n\n### 移动端\n\n优化手机端的长报告阅读体验。'
+  + '重点观察读者从对话打开成稿、查阅指定章节并返回消息的过程，记录需要反复滑动才能找到内容的情形。';
 
 export class WorkspaceReadingMode {
   constructor() {
@@ -43,15 +47,22 @@ export class WorkspaceReadingMode {
 
   async act() {
     const page = this.host.page;
+    const reader = this.preview.locator('.scroll-viewport');
+    this.position = await reader.evaluate(el => {
+      el.scrollTop = (el.scrollHeight - el.clientHeight) / 2;
+      return el.scrollTop;
+    });
     await this.button('展开阅读').press('Enter');
     await this.button('还原布局').waitFor();
     this.expanded = (await this.preview.boundingBox()).width;
+    this.fits = await reader.evaluate(el => el.scrollHeight === el.clientHeight);
     this.chat = (await page.getByRole('main').boundingBox()).width;
     this.during = await this.preferences();
     await this.host.capture('expanded');
     await this.button('还原布局').click();
     await this.button('展开阅读').waitFor();
     this.restored = (await this.preview.boundingBox()).width;
+    this.restoredPosition = await reader.evaluate(el => el.scrollTop);
     await page.setViewportSize({ width: 390, height: 844 });
     await this.button('展开阅读').waitFor({ state: 'hidden' });
   }
@@ -61,6 +72,9 @@ export class WorkspaceReadingMode {
     assert(this.chat >= 360);
     assert.equal(this.during, this.saved);
     assert.equal(this.restored, this.width);
+    assert(this.position > 0, '窄栏报告应能滚动到中段');
+    assert(this.fits, '展开后应能一屏读完报告');
+    assert(Math.abs(this.restoredPosition - this.position) <= 1, '还原窄栏后应回到原阅读位置');
     const page = this.host.page;
     const { x, width, height } = await this.preview.boundingBox();
     assert.equal(x, 0);
@@ -91,6 +105,16 @@ export class WorkspaceReadingMode {
     assert(await header.evaluate(el => el.scrollWidth <= el.clientWidth), '详情标题栏不能横向溢出');
     await close.click();
     assert.equal(await page.locator('.send-hint').isVisible(), false);
+    const openReport = page.getByRole('log').getByRole('button', { name: '查看 ' + name, exact: true });
+    const focused = el => el === document.activeElement;
+    await openReport.click();
+    await this.button('关闭详情').click();
+    await this.preview.waitFor({ state: 'hidden' });
+    assert(await page.getByRole('button', { name: '查看任务详情', exact: true }).evaluate(focused), '关闭报告后焦点应回到详情按钮');
+    await openReport.click();
+    await this.button('引用到新任务').click();
+    await this.preview.waitFor({ state: 'hidden' });
+    assert(await page.getByRole('textbox', { name: '群聊消息输入框' }).evaluate(focused), '引用后焦点应回到输入框');
     assert.equal(await this.preferences(), this.saved);
     assert.equal(this.host.posts.length, this.posts);
     this.host.completed.push(this.host.scenario);
