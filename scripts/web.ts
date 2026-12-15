@@ -10,6 +10,15 @@ import { createWebServer } from "../src/web/http.js";
 import { WebService } from "../src/web/service.js";
 
 const port = Number(process.env.WEB_PORT ?? 4318);
+const database = process.env.WEB_DATABASE ?? "team.sqlite";
+const piSetting = process.env.SQUAD_PI_DURABLE?.trim().toLowerCase();
+if (piSetting && !["0", "1", "false", "true"].includes(piSetting)) {
+  throw new Error("SQUAD_PI_DURABLE must be 1, 0, true or false");
+}
+const piDurable = piSetting
+  ? piSetting === "1" || piSetting === "true"
+  : database !== ":memory:";
+
 async function acquisitionReadersFromFile() {
   if (!process.env.SQUAD_ACQUISITION_READERS_FILE) return undefined;
   try {
@@ -28,7 +37,7 @@ const config = acquisitionReaders !== undefined ? { ...baseConfig,
   toolVersion: `${baseConfig.toolVersion}:${createHash('sha256').update(canonicalConfiguration({
     acquisitionReadersConfigured: true, acquisitionReaders })).digest('hex')}` } : baseConfig;
 const runtime = await LocalRuntime.create({
-  dataRoot: process.env.SQUAD_LOCAL_DATA_DIR ?? join(dirname(resolve(process.env.WEB_DATABASE ?? "team.sqlite")), ".squad-local"),
+  dataRoot: process.env.SQUAD_LOCAL_DATA_DIR ?? join(dirname(resolve(database)), ".squad-local"),
   ...(config.localTools?.enabled === false ? { skillRoots: [], backend: { available: false, execute: async () => { throw new Error('LOCAL_TOOLS_DISABLED'); } } }
     : process.env.SQUAD_LOCAL_SKILLS_ROOTS ? { skillRoots: process.env.SQUAD_LOCAL_SKILLS_ROOTS.split(delimiter).filter(Boolean) } : {}),
   ...(process.env.SQUAD_WORKSPACE_ROOT ? { workspaceRoot: process.env.SQUAD_WORKSPACE_ROOT } : {}),
@@ -45,7 +54,7 @@ const revision = git(["rev-parse", "HEAD"]);
 const status = revision.status === 0 ? git(["status", "--porcelain", "--untracked-files=normal"]) : undefined;
 const service = new WebService(
   config,
-  process.env.WEB_DATABASE ?? "team.sqlite",
+  database,
   undefined,
   undefined,
   process.env.SQUAD_DEBUG === "1" || process.env.SQUAD_DEBUG === "true",
@@ -55,9 +64,15 @@ const service = new WebService(
     ...(status?.status === 0 ? { dirty: status.stdout.length > 0 } : {}),
     ...(process.env.SQUAD_MEASUREMENT_DATASET ? { dataset: process.env.SQUAD_MEASUREMENT_DATASET } : {}),
   },
-  process.env.SQUAD_PI_DURABLE === "1" ? { piDurable: true } : undefined,
+  piDurable ? { piDurable: true } : undefined,
 );
-await service.ready();
+try {
+  await service.ready();
+} catch (error) {
+  // The process exits on failed recovery. Normal shutdown would STOP existing work.
+  await runtime.close();
+  throw error;
+}
 const server = createWebServer(service, resolve("dist/web"));
 server.listen(port, "127.0.0.1", () =>
   console.log(`Squad API: http://127.0.0.1:${port}`),
@@ -67,8 +82,8 @@ async function shutdown() {
   if (shuttingDown) return;
   shuttingDown = true;
   server.close();
-  await service.close();
-  await runtime?.close();
+  try { await service.close(); }
+  finally { await runtime.close(); }
 }
 process.once("SIGINT", () => {
   void shutdown();

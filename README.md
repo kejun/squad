@@ -4,7 +4,7 @@
 
 squad 是一个群聊协作工作台，依据中文 Gherkin 规格以 TypeScript/XState 实现。核心负责任务、协助、监督、黑板、预算与人类控制；外部模型和工具通过 WorkAdapter 接入。
 
-当前交付包含 React/Base UI 群聊网页、本地 HTTP 宿主、可执行状态机、真实 SQLite 事务存储、操作驱动器、OpenAI 兼容模型适配器、输入意图解析、回归测试和 Gherkin 的 Cucumber 步骤绑定。可选的 Pi Durable 后端提供持久派发和唤醒。模型协议使用受控 HTTP 验证；真实供应商效果另行评估。
+当前交付包含 React/Base UI 群聊网页、本地 HTTP 宿主、可执行状态机、真实 SQLite 事务存储、操作驱动器、OpenAI 兼容模型适配器、输入意图解析、回归测试和 Gherkin 的 Cucumber 步骤绑定。文件数据库默认使用 Pi Durable 持久派发和唤醒。模型协议使用受控 HTTP 验证；真实供应商效果另行评估。
 
 ## 运行
 
@@ -103,7 +103,7 @@ npm start
 
 ## 状态模型
 
-可选 Pi Durable 后端只负责持久派发和唤醒，业务状态仍由 XState 持有。费用属于只读观测。参见[持久派发、恢复和费用](docs/state-diagrams.md#持久派发恢复和费用)及[逐项核查](docs/requirements/durable-and-cost.md)。
+Web 宿主使用文件数据库时默认开启 Pi Durable，负责持久派发和唤醒。业务状态仍由 XState 持有，费用属于只读观测。参见[持久派发、恢复和费用](docs/state-diagrams.md#持久派发恢复和费用)及[逐项核查](docs/requirements/durable-and-cost.md)。
 
 [协作工作区的阅读与交付](docs/state-diagrams.md#协作工作区的阅读与交付)覆盖草稿归属、待处理事项、分工进度、核检续修、成稿阅读和费用展示（BT_U23–U44）。[调研与验收依据](docs/requirements/workspace-interactions.md)
 
@@ -486,13 +486,20 @@ mentions 是编辑器实际点名得到的成员身份；不要从引用资料�
 
 ## 启用 Pi Durable
 
-默认仍以 SQLite 和 XState 运行。启动时设置环境变量即可使用锁定的 Pi Durable 1.4.0 持久派发与唤醒。
+`npm start` 和 `npm run dev` 默认对文件数据库启用 Pi Durable 1.4.0。原有 `team.sqlite` 可以直接使用，无需手工迁移。首次启动会在同目录创建 `team.sqlite.pi.sqlite`，只保存派发关联摘要、任务状态和期限，委托正文仍保存在业务库。自定义路径时，Pi 库名为 `<WEB_DATABASE>.pi.sqlite`。
 
-```sh
-SQUAD_PI_DURABLE=1 npm start
-```
+| 启动时的 `SQUAD_PI_DURABLE` | 行为 |
+| --- | --- |
+| 未设置或空值 | 文件库启用，`:memory:` 直接派发 |
+| `1` 或 `true` | 显式启用，需要文件数据库 |
+| `0` 或 `false` | 直接派发，不打开或删除已有 Pi 库 |
+| 其他值 | Web 子进程报告配置错误并退出 |
 
-使用文件形式的 `WEB_DATABASE`，例如默认的 `team.sqlite`。Pi 在同目录创建 `team.sqlite.pi.sqlite`，只持久化派发关联摘要、任务状态和期限，不保存委托正文。每套数据库只运行一个宿主。备份或恢复前停止宿主，同时保留两个数据库及其 SQLite 日志。无需迁移原业务库。持久接纳失败会停止新增派发并影响健康检查，恢复存储后重启宿主。
+可在项目 `.env` 中设置，进程环境变量优先。切换前停止当前宿主及其监督进程，每套数据库只运行一个宿主。关闭 Pi 的单次启动示例为 `SQUAD_PI_DURABLE=0 npm start`。下次启动前移除该配置即可恢复默认。
+
+- **备份和恢复**。停机后同时保留业务库、已有的 Pi 库和相应 SQLite 日志。升级时确保所在目录可写。
+- **异常退出**。重启会按原业务意图恢复可安全接续的工作。若 Pi 库打不开，Web 子进程会报错退出，监督进程可能再次尝试启动。系统不会自行切换到直接派发。
+- **正常关停**。宿主停止派发，向执行中的普通请求发出停止指令并清理资源。已经停止的工作不会因重启重新执行。等待本地审批的工作保留原有等待规则。
 
 同一 Pi 任务连续五次中断且未提交新进度时，Pi 会暂停该任务。启动报 `PI_DURABLE_BLOCKED` 时，先停止自动重启、备份两库，再根据错误中的任务编号和原因排查。仅重启不会解除 `restart_limit`。排除崩溃原因并核对外部操作后，由维护人员按 Pi 的恢复流程处理暂停的任务。Squad 不会自动清零重启计数。
 
@@ -522,7 +529,7 @@ Gherkin 已直接覆盖消息路由、协助、监督、黑板、人类控制、
 
 BT_U01、U02、U03、U09 的原网页契约与 BT_U20、U21 的跨群回执、快照隔离均通过真实 Chromium 逐条执行，进入默认 Gherkin 检查。BT_K03–K07 使用真实服务和 SQLite 检查启动、关闭与故障边界；BT_V41 用生产 Inspector 控制器枚举两代装载顺序。独立驱动、故障检出与实际证据类型见[网页验证技能](.agents/skills/verify-squad/SKILL.md#kej-108-组合验证入口)。其余新增场景为 BT_J01–J06、BT_L81–L84、BT_L90–L93、BT_M50–M51、BT_F50–F53、BT_N30–N32 和 BT_K01–K02，各自执行层见组合索引，回归标签不替代直接执行。
 
-BT_D01–D13 的 21 个例子使用真实 Pi Durable 后端。BT_F06 使用受控模型传输和真实 SQLite，覆盖未知费用、明确零值和停止时在途请求。[验收依据](docs/requirements/durable-and-cost.md)
+BT_D01–D13 的 21 个例子使用真实 Pi Durable 后端。[BT_D14–D19](features/95_pi_host.feature) 从 Web 启动入口验证默认配置、原库升级、异常恢复、关停与回退。BT_F06 使用受控模型传输和真实 SQLite，覆盖未知费用、明确零值和停止时在途请求。[验收依据](docs/requirements/durable-and-cost.md)
 
 网页已提供已有产物的下载入口；文件是否实际生成仍取决于 WorkAdapter，不能把模型声称的文件当作产物。核心状态与 Gherkin 基线可继续复用。
 

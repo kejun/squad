@@ -3172,7 +3172,25 @@ flowchart TD
 
 ### 持久派发、恢复和费用
 
-BT_D01–D13、BT_F06。TeamEngine 继续持有业务提交、领取和结果消费，Pi Durable 的任务不能单独授予执行权限。
+宿主启动与关停流程（BT_D14–D19）。`scripts/web.ts` 在启动时选择现有后端。`WebService` 沿用原服务生命周期和任务机的 RECOVER、STOP，不增加业务状态。显式配置 1 或 true 开启，0 或 false 关闭。
+
+```mermaid
+flowchart TD
+    Boot[读取启动配置] --> Choice{数据库与开关}
+    Choice -->|文件库默认或显式开启| Open[保留业务库，打开或新建 Pi 库]
+    Choice -->|显式关闭或内存库默认| Direct[仅打开业务库]
+    Choice -->|无效值或内存库强制开启| Fail[启动失败，不接收工作]
+    Open -->|Pi 打开失败，保留未决意图并释放锁| Fail
+    Open --> Recover[恢复原业务意图并绑定未决 Pi 工作]
+    Recover -->|RECOVERED| Ready[允许接收工作]
+    Direct -->|恢复原业务意图，RECOVERED| Ready
+    Ready -->|异常退出后重启| Boot
+    Ready -->|正常关停| Close[停止派发，对在途普通请求发出 STOP]
+    Close --> Release[等待取消，关闭已打开的库并释放宿主锁]
+    Release -->|重新启动，可切换模式| Boot
+```
+
+持久派发流程（BT_D01–D13、BT_F06）。TeamEngine 继续持有业务提交、领取和结果消费，Pi Durable 的任务不能单独授予执行权限。
 
 ```mermaid
 flowchart TD
