@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import { After, Before, Given, Then, When } from '@cucumber/cucumber';
 import type { Message } from '../../src/types.js';
 import { PiHostFixture, type Submission } from '../pi-host-fixture.js';
+import { sqliteTask } from '../web-worker-fixture.js';
 import type { SpecWorld } from './steps.js';
 
 interface HostWorld extends SpecWorld {
@@ -132,6 +133,9 @@ When('运维人员按默认配置启动宿主', timeout, async function (this: H
 Then('宿主应报告存储故障并释放资源且不接收工作', function (this: HostWorld) {
   assert.match(this.rejection, /unable to open database file|SQLITE_CANTOPEN/i);
   assert.deepEqual(this.host.owners, [this.inflight.work]);
+  const { room, task, work } = this.inflight;
+  const saved = sqliteTask(this.host.directory, room, task);
+  assert.equal(saved.context.intents.find(intent => intent.id === work)?.status, 'inflight');
 });
 Then('显式关闭 Pi 后应能按原工作身份完成中断的请求', timeout, async function (this: HostWorld) {
   await this.host.start('0');
